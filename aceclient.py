@@ -1,0 +1,452 @@
+# /// script
+# requires-python = ">=3.10"
+# dependencies = [
+#     "cryptography>=42",
+# ]
+# ///
+"""Minimal Ace Stream live client.
+
+    uv run aceclient.py <content_id | file.acelive | http://.../x.acelive> [-o out.ts | --http PORT]
+
+Writes the MPEG-TS stream to stdout by default (pipe it into mpv/ffplay/vlc).
+Protocol notes in README.md next to this file.
+"""
+import argparse
+import asyncio
+import base64
+import hashlib
+import logging
+import random
+import re
+import socket
+import string
+import struct
+import sys
+import time
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ed25519, padding
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat, load_der_public_key
+
+log = logging.getLogger('ace')
+
+ENGINE_VERSION, ENGINE_CODE = '3.2.11', 3021100
+USER_AGENT = 'Mozilla/5.0 (Linux) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/75.0.1233.67 Safari/537.36'
+
+# transport file (.acelive): b'AceStreamTransport\x00\x02' + AES-128-CBC(bencoded dict), fixed key/iv
+TRANSPORT_MAGIC = b'AceStreamTransport\x00\x02'
+TRANSPORT_KEY = bytes.fromhex('a50c4e33a2f48cc50ce275c9ff3a31bf')
+TRANSPORT_IV = bytes.fromhex('74e9cdd6391bcbd565f99503313329a3')
+# infohash = sha1(bencode([[k, v], ...])) over these keys, in this order, when present
+INFOHASH_KEYS = (b'name', b'authmethod', b'pubkey', b'piece_length', b'chunk_length', b'bitrate',
+                 b'premium', b'commerce', b'provider_key', b'sharing', b'private', b'license')
+
+# content_id -> transport file: GET http://sN.torrentstream.*/gettorrent, request and response are
+# "signed" with sha1(payload + fixed secret)
+RESOLVE_HOSTS = [f's{n}.torrentstream.{tld}' for n in (1, 2, 3) for tld in ('info', 'net', 'org')]
+REQUEST_SECRET = b"H!+:H1NnvvX\\x0bS'(;0/A\\nR{${\\n/3%1\\x0b*[r0o>QzNGKkXT@v\\x0b3DN;gx_66L2 {`F0,\\tKm>XoG~iY(\\x0bu]6E}\\t~07&H;9qE1d?d-A7S("
+RESPONSE_SECRET = b'CNVU\\\\w5S/HGg"pSzY&O"`uGCD18\\x0cfS|h2H4eJBihWumSD7zSv;8,=z2?<\\tl6ka\\n\\x0c*O<3dzOZ|MT11]f0 Xuc| R"$D;SsYm\\rw*..8h7d4k'
+
+# peer wire protocol
+PROTOCOL = b'AceStreamProtocol'
+CHOKE, UNCHOKE, INTERESTED, HAVE, BITFIELD, REQUEST, PIECE, EXTEND, PING, PONG = 0, 1, 2, 4, 5, 6, 7, 0x14, 0x22, 0x23
+
+START_BEHIND = 8.0     # seconds behind the newest piece to start playing
+REQUEST_TIMEOUT = 10.0
+STALL_SKIP = 6.0       # skip a piece nobody has after this many seconds
+MAX_PIECES_PER_PEER = 4
+WINDOW = 16            # pieces ahead of the playhead we request
+
+
+# ---------------------------------------------------------------- bencode
+
+def bencode(x):
+    if isinstance(x, bool) or isinstance(x, int):
+        return b'i%de' % x
+    if isinstance(x, str):
+        x = x.encode()
+    if isinstance(x, bytes):
+        return b'%d:%s' % (len(x), x)
+    if isinstance(x, (list, tuple)):
+        return b'l' + b''.join(map(bencode, x)) + b'e'
+    if isinstance(x, dict):
+        items = sorted((k.encode() if isinstance(k, str) else k, v) for k, v in x.items())
+        return b'd' + b''.join(bencode(k) + bencode(v) for k, v in items) + b'e'
+    raise TypeError(type(x))
+
+
+def bdecode(data):
+    def dec(i):
+        c = data[i:i + 1]
+        if c == b'i':
+            j = data.index(b'e', i)
+            return int(data[i + 1:j]), j + 1
+        if c in (b'l', b'd'):
+            i, out = i + 1, []
+            while data[i:i + 1] != b'e':
+                v, i = dec(i)
+                out.append(v)
+            return (dict(zip(out[::2], out[1::2])) if c == b'd' else out), i + 1
+        j = data.index(b':', i)
+        n = int(data[i:j])
+        return data[j + 1:j + 1 + n], j + 1 + n
+    return dec(0)[0]
+
+
+# ---------------------------------------------------------------- transport file
+
+class Transport:
+    def __init__(self, raw):
+        if not raw.startswith(TRANSPORT_MAGIC):
+            raise ValueError('not an AceStreamTransport v2 file')
+        dec = Cipher(algorithms.AES(TRANSPORT_KEY), modes.CBC(TRANSPORT_IV)).decryptor()
+        plain = dec.update(raw[len(TRANSPORT_MAGIC):]) + dec.finalize()
+        self.meta = m = bdecode(plain[:-plain[-1]])
+        self.content_id = hashlib.sha1(raw).hexdigest()
+        self.infohash = hashlib.sha1(bencode([[k, m[k]] for k in INFOHASH_KEYS if k in m])).digest()
+        self.name = m.get(b'name', b'').decode(errors='replace')
+        self.piece_len, self.chunk_len, self.bitrate = m[b'piece_length'], m[b'chunk_length'], m[b'bitrate']
+        self.trackers = [t.decode() for t in m.get(b'trackers', [])]
+        self.pubkey, self.sig_len = None, 0
+        if m.get(b'authmethod') == b'RSA':
+            self.pubkey = load_der_public_key(m[b'pubkey'])
+            self.sig_len = self.pubkey.key_size // 8
+        elif m.get(b'authmethod') not in (None, b'None'):
+            raise ValueError('unsupported authmethod %r' % m.get(b'authmethod'))
+        self.content_len = self.piece_len - self.sig_len  # each piece = content + signature
+
+    def verify(self, piece):
+        if not self.pubkey:
+            return True
+        try:
+            self.pubkey.verify(piece[self.content_len:], piece[:self.content_len], padding.PKCS1v15(), hashes.SHA1())
+            return True
+        except InvalidSignature:
+            return False
+
+
+def http_get(url, timeout=10):
+    req = urllib.request.Request(url, headers={'User-Agent': USER_AGENT})
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        return r.read()
+
+
+def resolve_content_id(cid):
+    r = str(random.getrandbits(63))
+    q = {'_n': ENGINE_VERSION, '_p': 'linux', '_r': r, '_v': str(ENGINE_CODE), 'pid': cid}
+    q['_s'] = hashlib.sha1('#'.join('%s=%s' % kv for kv in sorted(q.items())).encode() + REQUEST_SECRET).hexdigest()
+    for host in RESOLVE_HOSTS:
+        try:
+            text = http_get('http://%s/gettorrent?%s' % (host, urllib.parse.urlencode(q))).decode()
+            sig = re.search(r' sig="([0-9a-f]{40})"', text)
+            body = text.replace(sig.group(0), '', 1)
+            if hashlib.sha1(body.encode() + RESPONSE_SECRET).hexdigest() != sig.group(1):
+                raise ValueError('bad response signature')
+            root = ET.fromstring(body)
+            if root.get('r') != r:
+                raise ValueError('bad response nonce')
+            raw = base64.b64decode(root.findtext('torrent'))
+            if hashlib.sha1(raw).hexdigest() != cid:
+                raise ValueError('transport checksum mismatch')
+            return raw
+        except Exception as e:
+            log.info('resolve via %s failed: %s', host, e)
+    raise RuntimeError('cannot resolve content id %s' % cid)
+
+
+def load_source(src):
+    src = src.removeprefix('acestream://')
+    if re.fullmatch(r'[0-9a-fA-F]{40}', src):
+        return Transport(resolve_content_id(src.lower()))
+    if src.startswith(('http://', 'https://')):
+        return Transport(http_get(src))
+    with open(src, 'rb') as f:
+        return Transport(f.read())
+
+
+# ---------------------------------------------------------------- trackers
+
+def announce_http(url, infohash, peer_id, port):
+    q = urllib.parse.urlencode({'info_hash': infohash, 'peer_id': peer_id, 'port': port, 'uploaded': 0,
+                                'downloaded': 0, 'left': 1024, 'compact': 1, 'numwant': 200, 'no_peer_id': 1})
+    d = bdecode(http_get(url + ('&' if '?' in url else '?') + q))
+    peers = d.get(b'peers', b'')
+    if isinstance(peers, list):
+        return [(p[b'ip'].decode(), p[b'port']) for p in peers]
+    return [(socket.inet_ntoa(peers[i:i + 4]), struct.unpack('>H', peers[i + 4:i + 6])[0]) for i in range(0, len(peers) - 5, 6)]
+
+
+def announce_udp(url, infohash, peer_id, port):
+    u = urllib.parse.urlsplit(url)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(8)
+        s.connect((u.hostname, u.port))
+        tid = random.getrandbits(32)
+        s.send(struct.pack('>QII', 0x41727101980, 0, tid))
+        _, rtid, conn = struct.unpack('>IIQ', s.recv(16))
+        s.send(struct.pack('>QII20s20sQQQIIIiH', conn, 1, tid, infohash, peer_id, 0, 1024, 0, 2, 0,
+                           random.getrandbits(32), -1, port))
+        d = s.recv(4096)
+        return [(socket.inet_ntoa(d[i:i + 4]), struct.unpack('>H', d[i + 4:i + 6])[0]) for i in range(20, len(d) - 5, 6)]
+
+
+# ---------------------------------------------------------------- peers
+
+class Peer:
+    def __init__(self, swarm, addr):
+        self.swarm, self.addr = swarm, addr
+        self.have, self.choked, self.pending = set(), True, {}  # pending: piece -> request time
+        self.writer = None
+
+    def send(self, msg_id, payload=b''):
+        self.writer.write(struct.pack('>IB', len(payload) + 1, msg_id) + payload)
+
+    async def run(self):
+        sw = self.swarm
+        reader, self.writer = await asyncio.wait_for(asyncio.open_connection(*self.addr), 10)
+        try:
+            self.writer.write(bytes([len(PROTOCOL)]) + PROTOCOL + bytes(8) + sw.t.infohash + sw.peer_id)
+            self.send(EXTEND, b'\x00' + sw.handshake)
+            self.send(INTERESTED)
+            hs = await asyncio.wait_for(reader.readexactly(1 + len(PROTOCOL) + 48), 20)
+            if hs[1:1 + len(PROTOCOL)] != PROTOCOL or hs[26:46] != sw.t.infohash:
+                raise ConnectionError('bad handshake')
+            log.info('connected to %s:%d', *self.addr)
+            last_keepalive = time.monotonic()
+            while True:
+                n, = struct.unpack('>I', await asyncio.wait_for(reader.readexactly(4), 120))
+                if n:
+                    self.on_message(await reader.readexactly(n))
+                if time.monotonic() - last_keepalive > 30:
+                    self.writer.write(bytes(4))
+                    last_keepalive = time.monotonic()
+                await self.writer.drain()
+        finally:
+            self.writer.close()
+
+    def on_message(self, m):
+        sw, k = self.swarm, m[0]
+        if k == PIECE:
+            idx, _ts, chunk = struct.unpack('>QdH', m[1:19])
+            sw.got_chunk(self, idx, chunk, m[19:])
+        elif k == HAVE:
+            self.have.add(struct.unpack('>Q', m[1:9])[0])
+        elif k == BITFIELD:
+            first, count = struct.unpack('>QI', m[1:13])
+            bits = int.from_bytes(m[13:], 'big') >> (len(m[13:]) * 8 - count)
+            self.have.update(first + i for i in range(count) if bits >> (count - 1 - i) & 1)
+        elif k == CHOKE:
+            self.choked = True
+            self.pending.clear()
+        elif k == UNCHOKE:
+            self.choked = False
+        elif k == PING:  # bandwidth probe: answer with the requested amount of padding
+            seq, size = struct.unpack('>II', m[1:9])
+            self.send(PONG, m[1:9] + bytes(min(size, 1 << 20)))
+        sw.schedule()
+
+    def request(self, idx):
+        self.pending[idx] = time.monotonic()
+        for c in range(-(-self.swarm.t.piece_len // self.swarm.t.chunk_len)):
+            self.send(REQUEST, struct.pack('>QH', idx, c))
+
+
+class Swarm:
+    def __init__(self, transport, peers, out):
+        self.t, self.out, self.port = transport, out, random.randint(20000, 60000)  # we never listen
+        self.peer_id = b'R30------' + ''.join(random.choices(string.ascii_letters + string.digits, k=11)).encode()
+        self.handshake = self.signed_handshake()
+        self.known, self.connected, self.failed = set(peers), {}, {}  # failed: addr -> time
+        self.chunks, self.done = {}, {}   # idx -> {chunk: data}, idx -> content
+        self.next = None                  # next piece to write out
+        self.stall_since = None
+
+    def signed_handshake(self):
+        # extended handshake must carry an ed25519 node_id + signature over sha256(bencoded dict)
+        key = ed25519.Ed25519PrivateKey.generate()
+        placeholder = bytes(64)
+        d = {'m': {}, 'p': self.port, 'v': ENGINE_CODE, 'pv': 2, 'platform': 2, 'nt': 1, 'signature': placeholder,
+             'node_id': key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw)}
+        raw = bencode(d)
+        return raw.replace(bencode(placeholder), bencode(key.sign(hashlib.sha256(raw).digest())))
+
+    def got_chunk(self, peer, idx, chunk, data):
+        if idx in self.done or (self.next is not None and idx < self.next):
+            return
+        parts = self.chunks.setdefault(idx, {})
+        parts[chunk] = data
+        if len(parts) * self.t.chunk_len < self.t.piece_len:
+            return
+        piece = b''.join(parts[c] for c in sorted(parts))
+        del self.chunks[idx]
+        peer.pending.pop(idx, None)
+        if self.t.verify(piece):
+            self.done[idx] = piece[:self.t.content_len]
+        else:
+            log.warning('bad signature on piece %d from %s:%d', idx, *peer.addr)
+            peer.have.discard(idx)
+
+    def schedule(self):
+        peers = [p for p in self.connected.values() if p.writer]
+        newest = max((max(p.have) for p in peers if p.have), default=None)
+        if newest is None:
+            return
+        per_piece = self.t.content_len / self.t.bitrate
+        if self.next is None:
+            self.next = max(newest - int(START_BEHIND / per_piece), min(min(p.have) for p in peers if p.have))
+            log.info('starting at piece %d (newest %d)', self.next, newest)
+        # flush in-order pieces
+        while self.next in self.done:
+            self.out(self.done.pop(self.next))
+            self.next += 1
+            self.stall_since = None
+        # skip a piece nobody can give us
+        now = time.monotonic()
+        if not any(self.next in p.have for p in peers) and newest > self.next:
+            self.stall_since = self.stall_since or now
+            if now - self.stall_since > STALL_SKIP:
+                later = [i for i in range(self.next + 1, newest + 1) if i in self.done or any(i in p.have for p in peers)]
+                log.warning('skipping pieces %d..%d', self.next, later[0] - 1)
+                self.next, self.stall_since = later[0], None
+        for d in (self.chunks, self.done):
+            for i in [i for i in d if i < self.next]:
+                del d[i]
+        for p in peers:
+            for i, t0 in list(p.pending.items()):
+                if now - t0 > REQUEST_TIMEOUT or i < self.next:
+                    del p.pending[i]
+            for i in [i for i in p.have if i < self.next - 64]:
+                p.have.discard(i)
+        # request missing pieces in order, each from one unchoked peer that has it
+        busy = {i for p in peers for i in p.pending}
+        for i in range(self.next, min(self.next + WINDOW, newest + 1)):
+            if i in self.done or i in busy:
+                continue
+            cands = [p for p in peers if not p.choked and i in p.have and len(p.pending) < MAX_PIECES_PER_PEER]
+            if cands:
+                min(cands, key=lambda p: len(p.pending)).request(i)
+
+    async def connect(self, addr):
+        peer = self.connected[addr] = Peer(self, addr)
+        try:
+            await peer.run()
+        except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError) as e:
+            log.info('peer %s:%d: %r', *addr, e)
+            self.failed[addr] = time.monotonic()
+        finally:
+            del self.connected[addr]
+
+    async def trackers(self):
+        while True:
+            for url in self.t.trackers:
+                fn = announce_udp if url.startswith('udp:') else announce_http
+                try:
+                    peers = await asyncio.to_thread(fn, url, self.t.infohash, self.peer_id, self.port)
+                    log.info('%s: %d peers', url, len(peers))
+                    self.known.update(peers)
+                except Exception as e:
+                    log.info('%s: %r', url, e)
+            await asyncio.sleep(60 if self.connected else 15)
+
+    async def run(self, max_peers=20):
+        tasks = {asyncio.create_task(self.trackers())}
+        while True:
+            now = time.monotonic()
+            idle = [a for a in self.known - set(self.connected) if now - self.failed.get(a, -1e9) > 30]
+            for addr in idle[:max(0, max_peers - len(self.connected))]:
+                tasks.add(asyncio.create_task(self.connect(addr)))
+            self.schedule()
+            tasks = {t for t in tasks if not t.done()}
+            await asyncio.sleep(1)
+
+
+# ---------------------------------------------------------------- output
+
+class Output:
+    """Fan-out of the stream to consumers; each one starts on an MPEG-TS packet boundary."""
+
+    def __init__(self):
+        self.queues = set()
+
+    def __call__(self, data):
+        for q in self.queues:
+            q.put_nowait(data)
+
+    async def consume(self, send):
+        q = asyncio.Queue()
+        self.queues.add(q)
+        try:
+            buf = b''
+            while True:
+                buf += await q.get()
+                sync = next((i for i in range(min(188, len(buf) - 376)) if buf[i] == buf[i + 188] == buf[i + 376] == 0x47), None)
+                if sync is not None:
+                    break
+            await send(buf[sync:])
+            while True:
+                await send(await q.get())
+        finally:
+            self.queues.discard(q)
+
+
+async def serve_http(out, port):
+    async def handle(reader, writer):
+        async def send(data):
+            writer.write(data)
+            await writer.drain()
+        try:
+            await reader.readuntil(b'\r\n\r\n')
+            await send(b'HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n')
+            await out.consume(send)
+        except (ConnectionError, OSError, asyncio.IncompleteReadError):
+            pass
+        finally:
+            writer.close()
+    server = await asyncio.start_server(handle, '0.0.0.0', port)
+    log.warning('serving on http://127.0.0.1:%d/', port)
+    await server.serve_forever()
+
+
+async def main_async(args):
+    t = await asyncio.to_thread(load_source, args.source)
+    log.warning('%s  content_id=%s infohash=%s piece=%d bitrate=%d trackers=%s',
+                t.name, t.content_id, t.infohash.hex(), t.piece_len, t.bitrate, t.trackers)
+    peers = [(h, int(p)) for h, p in (x.rsplit(':', 1) for x in args.peer)]
+    out = Output()
+    swarm = Swarm(t, peers, out)
+    tasks = [swarm.run()]
+    if args.http:
+        tasks.append(serve_http(out, args.http))
+    else:
+        f = sys.stdout.buffer if args.output == '-' else open(args.output, 'wb')
+
+        def write(data):
+            f.write(data)
+            f.flush()
+        tasks.append(out.consume(lambda data: asyncio.to_thread(write, data)))
+    await asyncio.gather(*tasks)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument('source', help='content id, acestream://id, .acelive path or URL')
+    ap.add_argument('-o', '--output', default='-', help='output file (default: stdout)')
+    ap.add_argument('--http', type=int, metavar='PORT', help='serve the stream over HTTP instead')
+    ap.add_argument('--peer', action='append', default=[], metavar='HOST:PORT', help='extra peer to connect to')
+    ap.add_argument('-v', '--verbose', action='count', default=0)
+    args = ap.parse_args()
+    logging.basicConfig(level=[logging.WARNING, logging.INFO, logging.DEBUG][min(args.verbose, 2)],
+                        format='%(asctime)s %(message)s', stream=sys.stderr)
+    try:
+        asyncio.run(main_async(args))
+    except (KeyboardInterrupt, BrokenPipeError):
+        pass
+
+
+if __name__ == '__main__':
+    main()
