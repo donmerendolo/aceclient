@@ -144,22 +144,21 @@ def resolve_content_id(cid):
         text = ''
         try:
             text = http_get('http://%s/gettorrent?%s' % (host, urllib.parse.urlencode(q))).decode(errors='replace')
-            # sig/nonce only warn: sha1(transport) == content_id below is the real integrity check
             sig = re.search(r' sig="([0-9a-f]{40})"', text)
             body = text.replace(sig.group(0), '', 1) if sig else text
-            if not sig or hashlib.sha1(body.encode() + RESPONSE_SECRET).hexdigest() != sig.group(1):
-                log.info('%s: response signature does not match', host)
             root = ET.fromstring(body)
-            if root.get('r') != r:
-                log.info('%s: response nonce does not match', host)
+            # trust the file if the server's MAC + our nonce check out, or if it hashes to the id
+            signed = bool(sig) and root.get('r') == r and \
+                hashlib.sha1(body.encode() + RESPONSE_SECRET).hexdigest() == sig.group(1)
             raw = base64.b64decode(root.findtext('torrent') or '')
-            # the server may re-serialize the file, so sha1(raw) can differ from the id; it echoes it in <checksum>
-            if cid not in (hashlib.sha1(raw).hexdigest(), (root.findtext('checksum') or '').strip().lower()):
-                raise ValueError('no valid transport file in response')
+            checksum = (root.findtext('checksum') or '').strip().lower()
+            if not (signed or cid in (hashlib.sha1(raw).hexdigest(), checksum)):
+                raise ValueError('unverified response (signed=%s sha1=%s checksum=%r)' % (
+                    signed, hashlib.sha1(raw).hexdigest(), checksum))
             Transport(raw)  # must parse
             return raw
         except Exception as e:
-            log.warning('resolve via %s failed: %r; response: %r', host, e, text[:300])
+            log.warning('resolve via %s failed: %r; response tail: %r', host, e, text[-300:])
     raise RuntimeError('cannot resolve content id %s' % cid)
 
 

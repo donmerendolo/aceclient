@@ -16,7 +16,7 @@ Lo he sacado instrumentando el engine oficial (`live.so`, `Transport.so`, `CoreA
 
 ### content_id → transport file
 
-- `content_id = sha1(fichero .acelive)` tal como se publicó (el servidor puede devolver el fichero re-serializado; el id viene en `<checksum>`).
+- `content_id`: id publicado del canal; la respuesta de `gettorrent` se da por buena si su firma (`sig`) y el nonce `r` cuadran, o si el fichero hashea al id.
 - `GET http://s{1,2,3}.torrentstream.{info,net,org}/gettorrent?_n=3.2.11&_p=linux&_r=<rand>&_v=3021100&pid=<content_id>&_s=<firma>`
   - `_s = sha1("k=v#k=v#..." (claves ordenadas) + REQUEST_SECRET)`.
 - Respuesta: `<response sig=".." r="<_r>"><torrent>base64(acelive)</torrent><checksum>content_id</checksum></response>`
