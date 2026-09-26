@@ -59,6 +59,7 @@ CHOKE, UNCHOKE, INTERESTED, HAVE, BITFIELD, REQUEST, PIECE, EXTEND, PING, PONG =
 START_BEHIND = 8.0     # seconds behind the newest piece to start playing
 REQUEST_TIMEOUT = 10.0
 STALL_SKIP = 6.0       # skip a piece nobody has after this many seconds
+STALL_RESYNC = 15.0    # no progress at all for this long: jump back near the live edge
 MAX_PIECES_PER_PEER = 4
 WINDOW = 16            # pieces ahead of the playhead we request
 
@@ -269,7 +270,7 @@ class Swarm:
         self.known, self.connected, self.failed = set(peers), {}, {}  # failed: addr -> time
         self.chunks, self.done = {}, {}   # idx -> {chunk: data}, idx -> content
         self.next = None                  # next piece to write out
-        self.stall_since = None
+        self.stall_since, self.progress_at = None, 0.0
 
     def signed_handshake(self):
         # extended handshake must carry an ed25519 node_id + signature over sha256(bencoded dict)
@@ -301,23 +302,30 @@ class Swarm:
         newest = max((max(p.have) for p in peers if p.have), default=None)
         if newest is None:
             return
-        per_piece = self.t.content_len / self.t.bitrate
+        behind = int(START_BEHIND * self.t.bitrate / self.t.content_len)
+        now = time.monotonic()
         if self.next is None:
-            self.next = max(newest - int(START_BEHIND / per_piece), min(min(p.have) for p in peers if p.have))
+            self.next = max(newest - behind, min(min(p.have) for p in peers if p.have))
+            self.progress_at = now
             log.info('starting at piece %d (newest %d)', self.next, newest)
         # flush in-order pieces
         while self.next in self.done:
             self.out(self.done.pop(self.next))
             self.next += 1
-            self.stall_since = None
-        # skip a piece nobody can give us
-        now = time.monotonic()
-        if not any(self.next in p.have for p in peers) and newest > self.next:
-            self.stall_since = self.stall_since or now
-            if now - self.stall_since > STALL_SKIP:
-                later = [i for i in range(self.next + 1, newest + 1) if i in self.done or any(i in p.have for p in peers)]
-                log.warning('skipping pieces %d..%d', self.next, later[0] - 1)
-                self.next, self.stall_since = later[0], None
+            self.stall_since, self.progress_at = None, now
+        if newest > self.next:
+            # skip a piece nobody can give us
+            if not any(self.next in p.have for p in peers):
+                self.stall_since = self.stall_since or now
+                if now - self.stall_since > STALL_SKIP:
+                    later = [i for i in range(self.next + 1, newest + 1) if i in self.done or any(i in p.have for p in peers)]
+                    log.warning('piece %d unavailable, skipping to %d', self.next, later[0])
+                    self.next, self.stall_since = later[0], None
+            # peers claim to have it but nothing arrives: jump back near the live edge
+            elif now - self.progress_at > STALL_RESYNC:
+                target = max(self.next + 1, newest - behind)
+                log.warning('stalled %.0fs on piece %d, resyncing at %d', now - self.progress_at, self.next, target)
+                self.next, self.progress_at = target, now
         for d in (self.chunks, self.done):
             for i in [i for i in d if i < self.next]:
                 del d[i]
@@ -340,7 +348,7 @@ class Swarm:
         peer = self.connected[addr] = Peer(self, addr)
         try:
             await peer.run()
-        except (OSError, asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError) as e:
+        except Exception as e:  # a misbehaving peer must never take the client down
             log.info('peer %s:%d: %r', *addr, e)
             self.failed[addr] = time.monotonic()
         finally:
@@ -365,7 +373,10 @@ class Swarm:
             idle = [a for a in self.known - set(self.connected) if now - self.failed.get(a, -1e9) > 30]
             for addr in idle[:max(0, max_peers - len(self.connected))]:
                 tasks.add(asyncio.create_task(self.connect(addr)))
-            self.schedule()
+            try:
+                self.schedule()
+            except Exception:
+                log.exception('scheduler error')
             tasks = {t for t in tasks if not t.done()}
             await asyncio.sleep(1)
 
