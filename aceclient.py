@@ -7,6 +7,7 @@
 """Minimal Ace Stream live client.
 
     uv run aceclient.py <content_id | file.acelive | http://.../x.acelive> [-o out.ts | --http PORT]
+    uv run aceclient.py --http 6878    # engine-like server: /ace/getstream?id=<content_id>
 
 Writes the MPEG-TS stream to stdout by default (pipe it into mpv/ffplay/vlc).
 Protocol notes in README.md next to this file.
@@ -112,7 +113,9 @@ class Transport:
         self.infohash = hashlib.sha1(bencode([[k, m[k]] for k in INFOHASH_KEYS if k in m])).digest()
         self.name = m.get(b'name', b'').decode(errors='replace')
         self.piece_len, self.chunk_len, self.bitrate = m[b'piece_length'], m[b'chunk_length'], m[b'bitrate']
-        self.trackers = [t.decode() for t in m.get(b'trackers', [])]
+        # entries may be lists (announce-list style) or several urls separated by spaces
+        self.trackers = [u for t in m.get(b'trackers', []) for x in (t if isinstance(t, list) else [t])
+                         for u in x.decode().split()]
         self.pubkey, self.sig_len = None, 0
         if m.get(b'authmethod') == b'RSA':
             self.pubkey = load_der_public_key(m[b'pubkey'])
@@ -378,7 +381,12 @@ class Swarm:
             except Exception:
                 log.exception('scheduler error')
             tasks = {t for t in tasks if not t.done()}
-            await asyncio.sleep(1)
+            try:
+                await asyncio.sleep(1)
+            except asyncio.CancelledError:
+                for t in tasks:
+                    t.cancel()
+                raise
 
 
 # ---------------------------------------------------------------- output
@@ -410,52 +418,100 @@ class Output:
             self.queues.discard(q)
 
 
-async def serve_http(out, port):
+class Channel:
+    """One live stream being downloaded, shared by all its viewers."""
+
+    def __init__(self, t, peers=()):
+        self.t, self.out = t, Output()
+        log.warning('%s  content_id=%s infohash=%s piece=%d bitrate=%d trackers=%s',
+                    t.name, t.content_id, t.infohash.hex(), t.piece_len, t.bitrate, t.trackers)
+        self.task = asyncio.create_task(Swarm(t, peers, self.out).run())
+
+    @classmethod
+    async def open(cls, source, peers=()):
+        return cls(await asyncio.to_thread(load_source, source), peers)
+
+
+IDLE_CLOSE = 30  # seconds a channel keeps downloading after its last viewer leaves
+
+
+async def serve_http(port, fixed=None, peers=()):
+    """With a fixed channel any path plays it; otherwise mimics the engine: /ace/getstream?id=<content_id>."""
+    channels = {}  # content_id -> task resolving to a Channel
+
+    async def close_if_idle(cid):
+        await asyncio.sleep(IDLE_CLOSE)
+        task = channels.get(cid)
+        if task and task.done() and not task.exception() and not task.result().out.queues:
+            log.warning('closing idle channel %s', cid)
+            task.result().task.cancel()
+            del channels[cid]
+
     async def handle(reader, writer):
         async def send(data):
             writer.write(data)
             await writer.drain()
+        cid = None
         try:
-            await reader.readuntil(b'\r\n\r\n')
+            request = (await reader.readuntil(b'\r\n\r\n')).decode(errors='replace')
+            method, target = request.split()[:2]
+            if fixed:
+                chan = fixed
+            else:
+                url = urllib.parse.urlsplit(target)
+                q = urllib.parse.parse_qs(url.query)
+                cid = (q.get('id') or q.get('content_id') or [None])[0] or \
+                    next(iter(re.findall(r'[0-9a-fA-F]{40}', url.path)), None)
+                if not cid:
+                    return await send(b'HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n')
+                cid = cid.lower()
+                if cid not in channels or (channels[cid].done() and channels[cid].exception()):
+                    channels[cid] = asyncio.create_task(Channel.open(cid, peers))
+                try:
+                    chan = await asyncio.shield(channels[cid])
+                except Exception as e:
+                    log.warning('cannot open %s: %s', cid, e)
+                    return await send(b'HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n')
             await send(b'HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n')
-            await out.consume(send)
-        except (ConnectionError, OSError, asyncio.IncompleteReadError):
+            if method != 'HEAD':
+                await chan.out.consume(send)
+        except (ConnectionError, OSError, asyncio.IncompleteReadError, ValueError):
             pass
         finally:
             writer.close()
+            if cid:
+                asyncio.create_task(close_if_idle(cid))
+
     server = await asyncio.start_server(handle, '0.0.0.0', port)
-    log.warning('serving on http://127.0.0.1:%d/', port)
+    log.warning('serving on http://127.0.0.1:%d/%s', port, '' if fixed else 'ace/getstream?id=<content_id>')
     await server.serve_forever()
 
 
 async def main_async(args):
-    t = await asyncio.to_thread(load_source, args.source)
-    log.warning('%s  content_id=%s infohash=%s piece=%d bitrate=%d trackers=%s',
-                t.name, t.content_id, t.infohash.hex(), t.piece_len, t.bitrate, t.trackers)
     peers = [(h, int(p)) for h, p in (x.rsplit(':', 1) for x in args.peer)]
-    out = Output()
-    swarm = Swarm(t, peers, out)
-    tasks = [swarm.run()]
+    chan = await Channel.open(args.source, peers) if args.source else None
     if args.http:
-        tasks.append(serve_http(out, args.http))
-    else:
-        f = sys.stdout.buffer if args.output == '-' else open(args.output, 'wb')
+        await serve_http(args.http, chan, peers)
+        return
+    f = sys.stdout.buffer if args.output == '-' else open(args.output, 'wb')
 
-        def write(data):
-            f.write(data)
-            f.flush()
-        tasks.append(out.consume(lambda data: asyncio.to_thread(write, data)))
-    await asyncio.gather(*tasks)
+    def write(data):
+        f.write(data)
+        f.flush()
+    await asyncio.gather(chan.task, chan.out.consume(lambda data: asyncio.to_thread(write, data)))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('source', help='content id, acestream://id, .acelive path or URL')
+    ap.add_argument('source', nargs='?', help='content id, acestream://id, .acelive path or URL '
+                    '(omit with --http to serve any channel via /ace/getstream?id=...)')
     ap.add_argument('-o', '--output', default='-', help='output file (default: stdout)')
     ap.add_argument('--http', type=int, metavar='PORT', help='serve the stream over HTTP instead')
     ap.add_argument('--peer', action='append', default=[], metavar='HOST:PORT', help='extra peer to connect to')
     ap.add_argument('-v', '--verbose', action='count', default=0)
     args = ap.parse_args()
+    if not args.source and not args.http:
+        ap.error('a source is required unless --http is given')
     logging.basicConfig(level=[logging.WARNING, logging.INFO, logging.DEBUG][min(args.verbose, 2)],
                         format='%(asctime)s %(message)s', stream=sys.stderr)
     try:

@@ -10,6 +10,18 @@ uv run aceclient.py canal.acelive -o out.ts           # .acelive local o URL
 
 Opciones: `--peer HOST:PORT` añade peers a mano y `-v`/`-vv` activa el log.
 
+En Windows PowerShell (anterior a 7.4) el `|` entre programas corrompe datos binarios. Usa `--http` o `cmd /c "... | mpv -"`.
+
+### Modo servidor (compatible con el engine: Dispatcharr, IPTV, etc.)
+
+```bash
+uv run aceclient.py --http 6878
+# http://127.0.0.1:6878/ace/getstream?id=<content_id>
+```
+
+- Abre cada canal bajo demanda y lo comparte entre todos los que lo están viendo.
+- Deja de descargarlo cuando lleva 30 s sin nadie viéndolo.
+
 ## Protocolo (engine 3.2.11)
 
 Lo he sacado instrumentando el engine oficial (`live.so`, `Transport.so`, `CoreApp.so`, que son Cython con las cadenas ofuscadas) y validado contra él en local: un nodo emisor oficial (`--stream-source-node`), un cliente oficial y este cliente.
