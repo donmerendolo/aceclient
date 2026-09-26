@@ -153,8 +153,10 @@ def resolve_content_id(cid):
             if root.get('r') != r:
                 log.info('%s: response nonce does not match', host)
             raw = base64.b64decode(root.findtext('torrent') or '')
-            if hashlib.sha1(raw).hexdigest() != cid:
+            # the server may re-serialize the file, so sha1(raw) can differ from the id; it echoes it in <checksum>
+            if cid not in (hashlib.sha1(raw).hexdigest(), (root.findtext('checksum') or '').strip().lower()):
                 raise ValueError('no valid transport file in response')
+            Transport(raw)  # must parse
             return raw
         except Exception as e:
             log.warning('resolve via %s failed: %r; response: %r', host, e, text[:300])
@@ -164,7 +166,9 @@ def resolve_content_id(cid):
 def load_source(src):
     src = src.removeprefix('acestream://')
     if re.fullmatch(r'[0-9a-fA-F]{40}', src):
-        return Transport(resolve_content_id(src.lower()))
+        t = Transport(resolve_content_id(src.lower()))
+        t.content_id = src.lower()
+        return t
     if src.startswith(('http://', 'https://')):
         return Transport(http_get(src))
     with open(src, 'rb') as f:
