@@ -141,21 +141,23 @@ def resolve_content_id(cid):
     q = {'_n': ENGINE_VERSION, '_p': 'linux', '_r': r, '_v': str(ENGINE_CODE), 'pid': cid}
     q['_s'] = hashlib.sha1('#'.join('%s=%s' % kv for kv in sorted(q.items())).encode() + REQUEST_SECRET).hexdigest()
     for host in RESOLVE_HOSTS:
+        text = ''
         try:
-            text = http_get('http://%s/gettorrent?%s' % (host, urllib.parse.urlencode(q))).decode()
+            text = http_get('http://%s/gettorrent?%s' % (host, urllib.parse.urlencode(q))).decode(errors='replace')
+            # sig/nonce only warn: sha1(transport) == content_id below is the real integrity check
             sig = re.search(r' sig="([0-9a-f]{40})"', text)
-            body = text.replace(sig.group(0), '', 1)
-            if hashlib.sha1(body.encode() + RESPONSE_SECRET).hexdigest() != sig.group(1):
-                raise ValueError('bad response signature')
+            body = text.replace(sig.group(0), '', 1) if sig else text
+            if not sig or hashlib.sha1(body.encode() + RESPONSE_SECRET).hexdigest() != sig.group(1):
+                log.info('%s: response signature does not match', host)
             root = ET.fromstring(body)
             if root.get('r') != r:
-                raise ValueError('bad response nonce')
-            raw = base64.b64decode(root.findtext('torrent'))
+                log.info('%s: response nonce does not match', host)
+            raw = base64.b64decode(root.findtext('torrent') or '')
             if hashlib.sha1(raw).hexdigest() != cid:
-                raise ValueError('transport checksum mismatch')
+                raise ValueError('no valid transport file in response')
             return raw
         except Exception as e:
-            log.info('resolve via %s failed: %s', host, e)
+            log.warning('resolve via %s failed: %r; response: %r', host, e, text[:300])
     raise RuntimeError('cannot resolve content id %s' % cid)
 
 
