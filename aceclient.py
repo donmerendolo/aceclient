@@ -16,6 +16,7 @@ Protocol notes in README.md next to this file.
 import argparse
 import asyncio
 import base64
+import contextlib
 import hashlib
 import logging
 import random
@@ -99,7 +100,7 @@ WINDOW = 16  # pieces ahead of the playhead we request
 
 
 def bencode(x):
-    if isinstance(x, bool) or isinstance(x, int):
+    if isinstance(x, (bool, int)):
         return b"i%de" % x
     if isinstance(x, str):
         x = x.encode()
@@ -126,7 +127,9 @@ def bdecode(data):
             while data[i : i + 1] != b"e":
                 v, i = dec(i)
                 out.append(v)
-            return (dict(zip(out[::2], out[1::2])) if c == b"d" else out), i + 1
+            return (
+                dict(zip(out[::2], out[1::2], strict=False)) if c == b"d" else out
+            ), i + 1
         j = data.index(b":", i)
         n = int(data[i:j])
         return data[j + 1 : j + 1 + n], j + 1 + n
@@ -166,7 +169,7 @@ class Transport:
             self.pubkey = load_der_public_key(m[b"pubkey"])
             self.sig_len = self.pubkey.key_size // 8
         elif m.get(b"authmethod") not in (None, b"None"):
-            raise ValueError("unsupported authmethod %r" % m.get(b"authmethod"))
+            raise ValueError(f"unsupported authmethod {m.get(b'authmethod')!r}")
         self.content_len = (
             self.piece_len - self.sig_len
         )  # each piece = content + signature
@@ -202,13 +205,13 @@ def resolve_content_id(cid):
         "pid": cid,
     }
     q["_s"] = hashlib.sha1(
-        "#".join("%s=%s" % kv for kv in sorted(q.items())).encode() + REQUEST_SECRET
+        "#".join(f"{k}={v}" for k, v in sorted(q.items())).encode() + REQUEST_SECRET
     ).hexdigest()
     for host in RESOLVE_HOSTS:
         text = ""
         try:
             text = http_get(
-                "http://%s/gettorrent?%s" % (host, urllib.parse.urlencode(q))
+                f"http://{host}/gettorrent?{urllib.parse.urlencode(q)}"
             ).decode(errors="replace")
             sig = re.search(r' sig="([0-9a-f]{40})"', text)
             body = text.replace(sig.group(0), "", 1) if sig else text
@@ -224,16 +227,16 @@ def resolve_content_id(cid):
             checksum = (root.findtext("checksum") or "").strip().lower()
             if not (signed or cid in (hashlib.sha1(raw).hexdigest(), checksum)):
                 raise ValueError(
-                    "unverified response (signed=%s sha1=%s checksum=%r)"
-                    % (signed, hashlib.sha1(raw).hexdigest(), checksum)
+                    f"unverified response (signed={signed} "
+                    f"sha1={hashlib.sha1(raw).hexdigest()} checksum={checksum!r})"
                 )
             Transport(raw)  # must parse
             return raw
-        except Exception as e:
+        except Exception as e:  # noqa: BLE001 - any failure: try the next host
             log.warning(
                 "resolve via %s failed: %r; response tail: %r", host, e, text[-300:]
             )
-    raise RuntimeError("cannot resolve content id %s" % cid)
+    raise RuntimeError(f"cannot resolve content id {cid}")
 
 
 def load_source(src):
@@ -285,7 +288,7 @@ def announce_udp(url, infohash, peer_id, port):
         s.connect((u.hostname, u.port))
         tid = random.getrandbits(32)
         s.send(struct.pack(">QII", 0x41727101980, 0, tid))
-        _, rtid, conn = struct.unpack(">IIQ", s.recv(16))
+        _, _tid, conn = struct.unpack(">IIQ", s.recv(16))
         s.send(
             struct.pack(
                 ">QII20s20sQQQIIIiH",
@@ -379,7 +382,7 @@ class Peer:
         elif k == UNCHOKE:
             self.choked = False
         elif k == PING:  # bandwidth probe: answer with the requested amount of padding
-            seq, size = struct.unpack(">II", m[1:9])
+            _seq, size = struct.unpack(">II", m[1:9])
             self.send(PONG, m[1:9] + bytes(min(size, 1 << 20)))
         sw.schedule()
 
@@ -513,7 +516,7 @@ class Swarm:
         peer = self.connected[addr] = Peer(self, addr)
         try:
             await peer.run()
-        except Exception as e:  # a misbehaving peer must never take the client down
+        except Exception as e:  # noqa: BLE001 - a bad peer must never take the client down
             log.info("peer %s:%d: %r", *addr, e)
             self.failed[addr] = time.monotonic()
         finally:
@@ -529,7 +532,7 @@ class Swarm:
                     )
                     log.info("%s: %d peers", url, len(peers))
                     self.known.update(peers)
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - a dead tracker is not fatal
                     log.info("%s: %r", url, e)
             await asyncio.sleep(60 if self.connected else 15)
 
@@ -621,6 +624,7 @@ IDLE_CLOSE = 30  # seconds a channel keeps downloading after its last viewer lea
 async def serve_http(port, fixed=None, peers=()):
     """With a fixed channel any path plays it; otherwise mimics the engine: /ace/getstream?id=<content_id>."""
     channels = {}  # content_id -> task resolving to a Channel
+    reapers = set()  # keeps close_if_idle tasks alive until they run
 
     async def close_if_idle(cid):
         await asyncio.sleep(IDLE_CLOSE)
@@ -663,7 +667,7 @@ async def serve_http(port, fixed=None, peers=()):
                     channels[cid] = asyncio.create_task(Channel.open(cid, peers))
                 try:
                     chan = await asyncio.shield(channels[cid])
-                except Exception as e:
+                except Exception as e:  # noqa: BLE001 - reported to the HTTP client as 502
                     log.warning("cannot open %s: %s", cid, e)
                     return await send(
                         b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"
@@ -678,7 +682,9 @@ async def serve_http(port, fixed=None, peers=()):
         finally:
             writer.close()
             if cid:
-                asyncio.create_task(close_if_idle(cid))
+                task = asyncio.create_task(close_if_idle(cid))
+                reapers.add(task)
+                task.add_done_callback(reapers.discard)
 
     server = await asyncio.start_server(handle, "0.0.0.0", port)
     log.warning(
@@ -695,15 +701,24 @@ async def main_async(args):
     if args.http:
         await serve_http(args.http, chan, peers)
         return
-    f = sys.stdout.buffer if args.output == "-" else open(args.output, "wb")
+    to_file = args.output != "-"
+    f = (
+        await asyncio.to_thread(open, args.output, "wb")
+        if to_file
+        else sys.stdout.buffer
+    )
 
     def write(data):
         f.write(data)
         f.flush()
 
-    await asyncio.gather(
-        chan.task, chan.out.consume(lambda data: asyncio.to_thread(write, data))
-    )
+    try:
+        await asyncio.gather(
+            chan.task, chan.out.consume(lambda data: asyncio.to_thread(write, data))
+        )
+    finally:
+        if to_file:
+            f.close()
 
 
 def main():
@@ -736,10 +751,8 @@ def main():
         format="%(asctime)s %(message)s",
         stream=sys.stderr,
     )
-    try:
+    with contextlib.suppress(KeyboardInterrupt, BrokenPipeError):
         asyncio.run(main_async(args))
-    except (KeyboardInterrupt, BrokenPipeError):
-        pass
 
 
 if __name__ == "__main__":
