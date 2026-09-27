@@ -16,6 +16,7 @@ Protocol notes in README.md next to this file.
 import argparse
 import asyncio
 import base64
+import collections
 import contextlib
 import hashlib
 import logging
@@ -87,17 +88,17 @@ CHOKE, UNCHOKE, INTERESTED, HAVE, BITFIELD, REQUEST, PIECE, EXTEND, PING, PONG =
     0x22,
     0x23,
 )
+CLOSE = 0x0D  # peer is hanging up; payload may say why
 
 START_BEHIND = 8.0  # seconds behind the newest piece to start playing
 REQUEST_TIMEOUT = 10.0
 STALL_SKIP = 6.0  # skip a piece nobody has after this many seconds
-STALL_RESYNC = 15.0  # no progress at all for this long: jump back near the live edge
+STALL_RESYNC = 15.0  # no progress at all for this long: jump to near the live edge
 MAX_PIECES_PER_PEER = 4
 WINDOW = 16  # pieces ahead of the playhead we request
 OUTLIER = 64  # ignore HAVE claims this many pieces beyond what most peers report
-MAX_MESSAGE = (
-    1 << 21
-)  # largest peer message we accept (chunks are 16 KiB, PONGs < 1 MiB)
+MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
+MAX_PONG = 1 << 24  # sanity limit on the padding a PING may ask us to send back
 OUTPUT_BACKLOG = 32  # pieces a slow consumer may lag behind before it is dropped
 DEAD_AFTER = 60.0  # no video written for this long: the channel is considered dead
 
@@ -356,6 +357,11 @@ class Peer:
             {},
         )  # pending: piece -> request time
         self.writer = None
+        self.seen = collections.Counter()  # message ids received, for diagnostics
+        self.since = None  # when the handshake completed
+        self.closed_with = (
+            None  # payload of a CLOSE (0x0d) message, if the peer sent one
+        )
 
     def send(self, msg_id, payload=b""):
         self.writer.write(struct.pack(">IB", len(payload) + 1, msg_id) + payload)
@@ -379,6 +385,7 @@ class Peer:
             if hs[1 : 1 + len(PROTOCOL)] != PROTOCOL or hs[26:46] != sw.t.infohash:
                 raise ConnectionError("bad handshake")
             log.info("connected to %s:%d", *self.addr)
+            self.since = time.monotonic()
             keepalive = asyncio.create_task(self.keepalive())
             try:
                 while True:
@@ -403,6 +410,10 @@ class Peer:
     def on_message(self, m):
         """Handle one message; returns True when the scheduler should run."""
         k = m[0]
+        self.seen[k] += 1
+        if k == CLOSE:
+            self.closed_with = m[1:300]
+            log.info("peer %s:%d sent CLOSE: %r", *self.addr, self.closed_with)
         if k == PIECE:
             idx, _ts, chunk = struct.unpack(">QdH", m[1:19])
             return self.swarm.got_chunk(self, idx, chunk, m[19:])
@@ -421,9 +432,14 @@ class Peer:
             self.pending.clear()
         elif k == UNCHOKE:
             self.choked = False
-        elif k == PING:  # bandwidth probe: answer with the requested amount of padding
+        elif k == PING:  # bandwidth probe, sent every ~10 s
+            # the PONG must carry exactly the requested padding (~1-2 s of the stream's
+            # bitrate): a short one gets us disconnected. Only absurd sizes are refused.
             _seq, size = struct.unpack(">II", m[1:9])
-            self.send(PONG, m[1:9] + bytes(min(size, 1 << 20)))
+            log.debug("PING from %s:%d asks for %d bytes", *self.addr, size)
+            if size > MAX_PONG:
+                raise ConnectionError(f"absurd PING size {size}")
+            self.send(PONG, m[1:9] + bytes(size))
             return False
         return k in (HAVE, BITFIELD, CHOKE, UNCHOKE)
 
@@ -580,7 +596,17 @@ class Swarm:
         try:
             await peer.run()
         except Exception as e:  # noqa: BLE001 - a bad peer must never take the client down
-            log.info("peer %s:%d: %r", *addr, e)
+            detail = ""
+            if (
+                peer.since is not None
+            ):  # handshake done: say what it sent before leaving
+                msgs = ", ".join(f"{k:#04x}x{n}" for k, n in sorted(peer.seen.items()))
+                detail = (
+                    f" after {time.monotonic() - peer.since:.0f}s connected; "
+                    f"choked={peer.choked} pieces={len(peer.have)} msgs=[{msgs}]"
+                    + (f" close={peer.closed_with!r}" if peer.closed_with else "")
+                )
+            log.info("peer %s:%d: %r%s", *addr, e, detail)
             self.failed[addr] = time.monotonic()
         finally:
             del self.connected[addr]
