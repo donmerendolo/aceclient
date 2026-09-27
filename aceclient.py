@@ -89,12 +89,13 @@ CHOKE, UNCHOKE, INTERESTED, HAVE, BITFIELD, REQUEST, PIECE, EXTEND, PING, PONG =
     0x23,
 )
 CLOSE = 0x0D  # peer is hanging up; payload may say why
+LOST = 0x0A  # peer dropped a piece from its window (same payload as HAVE)
 
 START_BEHIND = 8.0  # seconds behind the newest piece to start playing
 REQUEST_TIMEOUT = 10.0
 STALL_SKIP = 6.0  # skip a piece nobody has after this many seconds
 STALL_RESYNC = 15.0  # no progress at all for this long: jump to near the live edge
-MAX_PIECES_PER_PEER = 4
+MAX_INFLIGHT = 50  # chunk requests outstanding per peer; the engine never exceeds 50
 WINDOW = 16  # pieces ahead of the playhead we request
 OUTLIER = 64  # ignore HAVE claims this many pieces beyond what most peers report
 MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
@@ -357,6 +358,10 @@ class Peer:
             {},
         )  # pending: piece -> request time
         self.writer = None
+        self.queue = (
+            collections.deque()
+        )  # (piece, chunk) assigned but not yet requested
+        self.inflight = set()  # (piece, chunk) requested, awaiting data
         self.seen = collections.Counter()  # message ids received, for diagnostics
         self.since = None  # when the handshake completed
         self.closed_with = (
@@ -416,9 +421,15 @@ class Peer:
             log.info("peer %s:%d sent CLOSE: %r", *self.addr, self.closed_with)
         if k == PIECE:
             idx, _ts, chunk = struct.unpack(">QdH", m[1:19])
-            return self.swarm.got_chunk(self, idx, chunk, m[19:])
+            self.inflight.discard((idx, chunk))
+            done = self.swarm.got_chunk(self, idx, chunk, m[19:])
+            self.pump()
+            return done
         if k == HAVE:
             self.have.add(struct.unpack(">Q", m[1:9])[0])
+        elif k == LOST:  # never ask for these again
+            for i in range(1, len(m) - 7, 8):
+                self.have.discard(struct.unpack(">Q", m[i : i + 8])[0])
         elif k == BITFIELD:
             first, count = struct.unpack(">QI", m[1:13])
             if count > len(m[13:]) * 8:
@@ -429,7 +440,8 @@ class Peer:
             )
         elif k == CHOKE:
             self.choked = True
-            self.pending.clear()
+            for idx in list(self.pending):
+                self.forget(idx)
         elif k == UNCHOKE:
             self.choked = False
         elif k == PING:  # bandwidth probe, sent every ~10 s
@@ -441,12 +453,26 @@ class Peer:
                 raise ConnectionError(f"absurd PING size {size}")
             self.send(PONG, m[1:9] + bytes(size))
             return False
-        return k in (HAVE, BITFIELD, CHOKE, UNCHOKE)
+        return k in (HAVE, LOST, BITFIELD, CHOKE, UNCHOKE)
 
     def request(self, idx):
+        """Assign a piece to this peer; its chunks go out as the pipeline drains."""
         self.pending[idx] = time.monotonic()
-        for c in range(self.swarm.t.n_chunks):
-            self.send(REQUEST, struct.pack(">QH", idx, c))
+        self.queue.extend((idx, c) for c in range(self.swarm.t.n_chunks))
+        self.pump()
+
+    def pump(self):
+        while self.queue and len(self.inflight) < MAX_INFLIGHT:
+            req = self.queue.popleft()
+            if req[0] in self.pending:
+                self.inflight.add(req)
+                self.send(REQUEST, struct.pack(">QH", *req))
+
+    def forget(self, idx):
+        """Stop expecting a piece from this peer (done elsewhere, timed out, choked)."""
+        self.pending.pop(idx, None)
+        self.queue = collections.deque(r for r in self.queue if r[0] != idx)
+        self.inflight = {r for r in self.inflight if r[0] != idx}
 
 
 class Swarm:
@@ -508,7 +534,7 @@ class Swarm:
         piece = b"".join(parts[c] for c in range(self.t.n_chunks))
         del self.chunks[idx]
         for p in self.connected.values():
-            p.pending.pop(idx, None)
+            p.forget(idx)
         if self.t.verify(piece):
             self.done[idx] = piece[: self.t.content_len]
         else:
@@ -575,18 +601,20 @@ class Swarm:
         for p in peers:
             for i, t0 in list(p.pending.items()):
                 if now - t0 > REQUEST_TIMEOUT or i < self.next:
-                    del p.pending[i]
+                    p.forget(i)
             for i in [i for i in p.have if i < self.next - 64]:
                 p.have.discard(i)
         # request missing pieces in order, each from one unchoked peer that has it
         busy = {i for p in peers for i in p.pending}
+        # enough pieces per peer to keep MAX_INFLIGHT chunk requests going, plus one
+        per_peer = -(-MAX_INFLIGHT // self.t.n_chunks) + 1
         for i in range(self.next, min(self.next + WINDOW, newest + 1)):
             if i in self.done or i in busy:
                 continue
             cands = [
                 p
                 for p in peers
-                if not p.choked and i in p.have and len(p.pending) < MAX_PIECES_PER_PEER
+                if not p.choked and i in p.have and len(p.pending) < per_peer
             ]
             if cands:
                 min(cands, key=lambda p: len(p.pending)).request(i)
