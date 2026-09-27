@@ -21,6 +21,7 @@ uv run aceclient.py --http 6878
 
 - Abre cada canal bajo demanda y lo comparte entre todos los que lo están viendo.
 - Deja de descargarlo cuando lleva 30 s sin nadie viéndolo.
+- Por defecto solo escucha en `127.0.0.1`. Para que llegue desde otra máquina de la LAN o desde Docker (Dispatcharr), añade `--bind 0.0.0.0`.
 
 ## Protocolo (engine 3.2.11)
 

@@ -94,6 +94,11 @@ STALL_SKIP = 6.0  # skip a piece nobody has after this many seconds
 STALL_RESYNC = 15.0  # no progress at all for this long: jump back near the live edge
 MAX_PIECES_PER_PEER = 4
 WINDOW = 16  # pieces ahead of the playhead we request
+OUTLIER = 64  # ignore HAVE claims this many pieces beyond what most peers report
+MAX_MESSAGE = (
+    1 << 21
+)  # largest peer message we accept (chunks are 16 KiB, PONGs < 1 MiB)
+OUTPUT_BACKLOG = 32  # pieces a slow consumer may lag behind before it is dropped
 
 
 # ---------------------------------------------------------------- bencode
@@ -170,9 +175,8 @@ class Transport:
             self.sig_len = self.pubkey.key_size // 8
         elif m.get(b"authmethod") not in (None, b"None"):
             raise ValueError(f"unsupported authmethod {m.get(b'authmethod')!r}")
-        self.content_len = (
-            self.piece_len - self.sig_len
-        )  # each piece = content + signature
+        self.content_len = self.piece_len - self.sig_len  # piece = content + signature
+        self.n_chunks = -(-self.piece_len // self.chunk_len)
 
     def verify(self, piece):
         if not self.pubkey:
@@ -283,18 +287,36 @@ def announce_http(url, infohash, peer_id, port):
 
 def announce_udp(url, infohash, peer_id, port):
     u = urllib.parse.urlsplit(url)
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
-        s.settimeout(8)
-        s.connect((u.hostname, u.port))
-        tid = random.getrandbits(32)
-        s.send(struct.pack(">QII", 0x41727101980, 0, tid))
-        _, _tid, conn = struct.unpack(">IIQ", s.recv(16))
-        s.send(
+    if not u.port:
+        raise ValueError(f"no port in {url}")
+    family, _, _, _, addr = socket.getaddrinfo(
+        u.hostname, u.port, type=socket.SOCK_DGRAM
+    )[0]
+    with socket.socket(family, socket.SOCK_DGRAM) as s:
+        s.connect(addr)
+
+        def call(header, body=b""):  # BEP 15 round trip, retransmitted on loss
+            tid = random.getrandbits(32)
+            for timeout in (3, 6, 9):
+                s.settimeout(timeout)
+                s.send(header + struct.pack(">I", tid) + body)
+                try:
+                    d = s.recv(4096)
+                except TimeoutError:
+                    continue
+                action, rtid = struct.unpack(">II", d[:8])
+                if rtid != tid:
+                    continue
+                if action == 3:
+                    raise ConnectionError(d[8:].decode(errors="replace"))
+                return d
+            raise TimeoutError(f"no answer from {url}")
+
+        conn = struct.unpack(">Q", call(struct.pack(">QI", 0x41727101980, 0))[8:16])[0]
+        d = call(
+            struct.pack(">QI", conn, 1),
             struct.pack(
-                ">QII20s20sQQQIIIiH",
-                conn,
-                1,
-                tid,
+                ">20s20sQQQIIIiH",
                 infohash,
                 peer_id,
                 0,
@@ -305,12 +327,15 @@ def announce_udp(url, infohash, peer_id, port):
                 random.getrandbits(32),
                 -1,
                 port,
-            )
+            ),
         )
-        d = s.recv(4096)
+        step = 18 if family == socket.AF_INET6 else 6
         return [
-            (socket.inet_ntoa(d[i : i + 4]), struct.unpack(">H", d[i + 4 : i + 6])[0])
-            for i in range(20, len(d) - 5, 6)
+            (
+                socket.inet_ntop(family, d[i : i + step - 2]),
+                struct.unpack(">H", d[i + step - 2 : i + step])[0],
+            )
+            for i in range(20, len(d) - step + 1, step)
         ]
 
 
@@ -349,29 +374,39 @@ class Peer:
             if hs[1 : 1 + len(PROTOCOL)] != PROTOCOL or hs[26:46] != sw.t.infohash:
                 raise ConnectionError("bad handshake")
             log.info("connected to %s:%d", *self.addr)
-            last_keepalive = time.monotonic()
-            while True:
-                (n,) = struct.unpack(
-                    ">I", await asyncio.wait_for(reader.readexactly(4), 120)
-                )
-                if n:
-                    self.on_message(await reader.readexactly(n))
-                if time.monotonic() - last_keepalive > 30:
-                    self.writer.write(bytes(4))
-                    last_keepalive = time.monotonic()
-                await self.writer.drain()
+            keepalive = asyncio.create_task(self.keepalive())
+            try:
+                while True:
+                    (n,) = struct.unpack(
+                        ">I", await asyncio.wait_for(reader.readexactly(4), 120)
+                    )
+                    if n > MAX_MESSAGE:
+                        raise ConnectionError(f"oversized message ({n} bytes)")
+                    if n and self.on_message(await reader.readexactly(n)):
+                        sw.schedule()
+                    await self.writer.drain()
+            finally:
+                keepalive.cancel()
         finally:
             self.writer.close()
 
+    async def keepalive(self):
+        while True:
+            await asyncio.sleep(30)
+            self.writer.write(bytes(4))
+
     def on_message(self, m):
-        sw, k = self.swarm, m[0]
+        """Handle one message; returns True when the scheduler should run."""
+        k = m[0]
         if k == PIECE:
             idx, _ts, chunk = struct.unpack(">QdH", m[1:19])
-            sw.got_chunk(self, idx, chunk, m[19:])
-        elif k == HAVE:
+            return self.swarm.got_chunk(self, idx, chunk, m[19:])
+        if k == HAVE:
             self.have.add(struct.unpack(">Q", m[1:9])[0])
         elif k == BITFIELD:
             first, count = struct.unpack(">QI", m[1:13])
+            if count > len(m[13:]) * 8:
+                return False  # malformed: ignore rather than drop the peer
             bits = int.from_bytes(m[13:], "big") >> (len(m[13:]) * 8 - count)
             self.have.update(
                 first + i for i in range(count) if bits >> (count - 1 - i) & 1
@@ -384,11 +419,12 @@ class Peer:
         elif k == PING:  # bandwidth probe: answer with the requested amount of padding
             _seq, size = struct.unpack(">II", m[1:9])
             self.send(PONG, m[1:9] + bytes(min(size, 1 << 20)))
-        sw.schedule()
+            return False
+        return k in (HAVE, BITFIELD, CHOKE, UNCHOKE)
 
     def request(self, idx):
         self.pending[idx] = time.monotonic()
-        for c in range(-(-self.swarm.t.piece_len // self.swarm.t.chunk_len)):
+        for c in range(self.swarm.t.n_chunks):
             self.send(REQUEST, struct.pack(">QH", idx, c))
 
 
@@ -435,26 +471,36 @@ class Swarm:
         )
 
     def got_chunk(self, peer, idx, chunk, data):
-        if idx in self.done or (self.next is not None and idx < self.next):
-            return
+        """Store a requested chunk; returns True when it completed a piece."""
+        size = min(self.t.chunk_len, self.t.piece_len - chunk * self.t.chunk_len)
+        if (
+            idx not in peer.pending
+            or not 0 <= chunk < self.t.n_chunks
+            or len(data) != size
+        ):
+            return False
         parts = self.chunks.setdefault(idx, {})
         parts[chunk] = data
-        if len(parts) * self.t.chunk_len < self.t.piece_len:
-            return
-        piece = b"".join(parts[c] for c in sorted(parts))
+        if len(parts) < self.t.n_chunks:
+            return False
+        piece = b"".join(parts[c] for c in range(self.t.n_chunks))
         del self.chunks[idx]
-        peer.pending.pop(idx, None)
+        for p in self.connected.values():
+            p.pending.pop(idx, None)
         if self.t.verify(piece):
             self.done[idx] = piece[: self.t.content_len]
         else:
             log.warning("bad signature on piece %d from %s:%d", idx, *peer.addr)
             peer.have.discard(idx)
+        return True
 
     def schedule(self):
         peers = [p for p in self.connected.values() if p.writer]
-        newest = max((max(p.have) for p in peers if p.have), default=None)
-        if newest is None:
+        tops = sorted(max(p.have) for p in peers if p.have)
+        if not tops:
             return
+        # live edge: highest claim that isn't wildly beyond what most peers report
+        newest = max(t for t in tops if t <= tops[len(tops) // 2] + OUTLIER)
         behind = int(START_BEHIND * self.t.bitrate / self.t.content_len)
         now = time.monotonic()
         if self.next is None:
@@ -479,9 +525,12 @@ class Swarm:
                     log.warning(
                         "piece %d unavailable, skipping to %d", self.next, later[0]
                     )
-                    self.next, self.stall_since = later[0], None
-            # peers claim to have it but nothing arrives: jump back near the live edge
-            elif now - self.progress_at > STALL_RESYNC:
+                    self.next, self.stall_since, self.progress_at = later[0], None, now
+            # peers claim to have it but nothing arrives: jump ahead to near the live edge
+            else:
+                self.stall_since = None
+                if now - self.progress_at <= STALL_RESYNC:
+                    return self.request_missing(peers, newest, now)
                 target = max(self.next + 1, newest - behind)
                 log.warning(
                     "stalled %.0fs on piece %d, resyncing at %d",
@@ -490,6 +539,9 @@ class Swarm:
                     target,
                 )
                 self.next, self.progress_at = target, now
+        self.request_missing(peers, newest, now)
+
+    def request_missing(self, peers, newest, now):
         for d in (self.chunks, self.done):
             for i in [i for i in d if i < self.next]:
                 del d[i]
@@ -570,29 +622,46 @@ class Output:
         self.queues = set()
 
     def __call__(self, data):
-        for q in self.queues:
-            q.put_nowait(data)
+        for q in list(self.queues):
+            if (
+                q.full()
+            ):  # consumer stopped reading: cut it loose instead of buffering forever
+                self.queues.discard(q)
+                while not q.empty():
+                    q.get_nowait()
+                q.put_nowait(None)
+            else:
+                q.put_nowait(data)
 
     async def consume(self, send):
-        q = asyncio.Queue()
+        q = asyncio.Queue(OUTPUT_BACKLOG)
         self.queues.add(q)
+
+        async def get():
+            data = await q.get()
+            if data is None:
+                raise ConnectionError("consumer too slow, dropped")
+            return data
+
         try:
             buf = b""
             while True:
-                buf += await q.get()
+                buf += await get()
                 sync = next(
                     (
                         i
-                        for i in range(min(188, len(buf) - 376))
+                        for i in range(len(buf) - 376)
                         if buf[i] == buf[i + 188] == buf[i + 376] == 0x47
                     ),
                     None,
                 )
                 if sync is not None:
                     break
+                if len(buf) > 1 << 22:
+                    raise ValueError("no MPEG-TS sync in stream")
             await send(buf[sync:])
             while True:
-                await send(await q.get())
+                await send(await get())
         finally:
             self.queues.discard(q)
 
@@ -621,7 +690,7 @@ class Channel:
 IDLE_CLOSE = 30  # seconds a channel keeps downloading after its last viewer leaves
 
 
-async def serve_http(port, fixed=None, peers=()):
+async def serve_http(port, fixed=None, peers=(), host="127.0.0.1"):
     """With a fixed channel any path plays it; otherwise mimics the engine: /ace/getstream?id=<content_id>."""
     channels = {}  # content_id -> task resolving to a Channel
     reapers = set()  # keeps close_if_idle tasks alive until they run
@@ -677,7 +746,13 @@ async def serve_http(port, fixed=None, peers=()):
             )
             if method != "HEAD":
                 await chan.out.consume(send)
-        except (ConnectionError, OSError, asyncio.IncompleteReadError, ValueError):
+        except (
+            ConnectionError,
+            OSError,
+            ValueError,
+            asyncio.IncompleteReadError,
+            asyncio.LimitOverrunError,
+        ):
             pass
         finally:
             writer.close()
@@ -686,9 +761,10 @@ async def serve_http(port, fixed=None, peers=()):
                 reapers.add(task)
                 task.add_done_callback(reapers.discard)
 
-    server = await asyncio.start_server(handle, "0.0.0.0", port)
+    server = await asyncio.start_server(handle, host, port)
     log.warning(
-        "serving on http://127.0.0.1:%d/%s",
+        "serving on http://%s:%d/%s",
+        host,
         port,
         "" if fixed else "ace/getstream?id=<content_id>",
     )
@@ -699,7 +775,7 @@ async def main_async(args):
     peers = [(h, int(p)) for h, p in (x.rsplit(":", 1) for x in args.peer)]
     chan = await Channel.open(args.source, peers) if args.source else None
     if args.http:
-        await serve_http(args.http, chan, peers)
+        await serve_http(args.http, chan, peers, args.bind)
         return
     to_file = args.output != "-"
     f = (
@@ -734,6 +810,12 @@ def main():
     ap.add_argument("-o", "--output", default="-", help="output file (default: stdout)")
     ap.add_argument(
         "--http", type=int, metavar="PORT", help="serve the stream over HTTP instead"
+    )
+    ap.add_argument(
+        "--bind",
+        default="127.0.0.1",
+        metavar="ADDR",
+        help="address for --http (default 127.0.0.1; 0.0.0.0 to allow LAN/Docker)",
     )
     ap.add_argument(
         "--peer",
