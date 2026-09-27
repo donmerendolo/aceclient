@@ -99,6 +99,11 @@ MAX_MESSAGE = (
     1 << 21
 )  # largest peer message we accept (chunks are 16 KiB, PONGs < 1 MiB)
 OUTPUT_BACKLOG = 32  # pieces a slow consumer may lag behind before it is dropped
+DEAD_AFTER = 60.0  # no video written for this long: the channel is considered dead
+
+
+class ChannelDead(Exception):
+    pass
 
 
 # ---------------------------------------------------------------- bencode
@@ -450,6 +455,7 @@ class Swarm:
         self.chunks, self.done = {}, {}  # idx -> {chunk: data}, idx -> content
         self.next = None  # next piece to write out
         self.stall_since, self.progress_at = None, 0.0
+        self.emitted_at = time.monotonic()  # last time video was actually written
 
     def signed_handshake(self):
         # extended handshake must carry an ed25519 node_id + signature over sha256(bencoded dict)
@@ -512,16 +518,21 @@ class Swarm:
             self.out(self.done.pop(self.next))
             self.next += 1
             self.stall_since, self.progress_at = None, now
+            self.emitted_at = now
         if newest > self.next:
             # skip a piece nobody can give us
-            if not any(self.next in p.have for p in peers):
+            # only unchoked peers can actually send us a piece
+            def available(i):
+                return any(not p.choked and i in p.have for p in peers)
+
+            if not available(self.next):
                 self.stall_since = self.stall_since or now
-                if now - self.stall_since > STALL_SKIP:
-                    later = [
-                        i
-                        for i in range(self.next + 1, newest + 1)
-                        if i in self.done or any(i in p.have for p in peers)
-                    ]
+                later = [
+                    i
+                    for i in range(self.next + 1, newest + 1)
+                    if i in self.done or available(i)
+                ]
+                if later and now - self.stall_since > STALL_SKIP:
                     log.warning(
                         "piece %d unavailable, skipping to %d", self.next, later[0]
                     )
@@ -603,6 +614,14 @@ class Swarm:
                 self.schedule()
             except Exception:
                 log.exception("scheduler error")
+            if now - self.emitted_at > DEAD_AFTER:
+                for t in tasks:
+                    t.cancel()
+                raise ChannelDead(
+                    f"no video for {DEAD_AFTER:.0f}s ({len(self.connected)} peers, "
+                    f"{sum(not p.choked for p in self.connected.values())} unchoked, "
+                    f"{len(self.known)} known)"
+                )
             tasks = {t for t in tasks if not t.done()}
             try:
                 await asyncio.sleep(1)
@@ -623,15 +642,20 @@ class Output:
 
     def __call__(self, data):
         for q in list(self.queues):
-            if (
-                q.full()
-            ):  # consumer stopped reading: cut it loose instead of buffering forever
-                self.queues.discard(q)
-                while not q.empty():
-                    q.get_nowait()
-                q.put_nowait(None)
+            if q.full():  # consumer stopped reading: cut it loose, don't buffer forever
+                self.drop(q)
             else:
                 q.put_nowait(data)
+
+    def drop(self, q):
+        self.queues.discard(q)
+        while not q.empty():
+            q.get_nowait()
+        q.put_nowait(None)
+
+    def close(self):  # stream is over: disconnect every consumer
+        for q in list(self.queues):
+            self.drop(q)
 
     async def consume(self, send):
         q = asyncio.Queue(OUTPUT_BACKLOG)
@@ -640,7 +664,7 @@ class Output:
         async def get():
             data = await q.get()
             if data is None:
-                raise ConnectionError("consumer too slow, dropped")
+                raise ConnectionError("dropped (too slow or stream ended)")
             return data
 
         try:
@@ -681,6 +705,12 @@ class Channel:
             t.trackers,
         )
         self.task = asyncio.create_task(Swarm(t, peers, self.out).run())
+        self.task.add_done_callback(self.ended)
+
+    def ended(self, task):
+        if not task.cancelled():
+            log.warning("channel %s ended: %s", self.t.content_id, task.exception())
+        self.out.close()
 
     @classmethod
     async def open(cls, source, peers=()):
@@ -730,8 +760,11 @@ async def serve_http(port, fixed=None, peers=(), host="127.0.0.1"):
                         b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
                     )
                 cid = cid.lower()
-                if cid not in channels or (
-                    channels[cid].done() and channels[cid].exception()
+                old = channels.get(cid)
+                if (
+                    old is None
+                    or (old.done() and old.exception())
+                    or (old.done() and old.result().task.done())  # died: start over
                 ):
                     channels[cid] = asyncio.create_task(Channel.open(cid, peers))
                 try:
@@ -745,7 +778,25 @@ async def serve_http(port, fixed=None, peers=(), host="127.0.0.1"):
                 b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
             )
             if method != "HEAD":
-                await chan.out.consume(send)
+                # stop as soon as the client hangs up, even if no data is flowing
+                # (a stalled channel never writes, so a dead socket would go unnoticed)
+                async def hung_up():
+                    while await reader.read(1 << 16):
+                        pass
+
+                tasks = [
+                    asyncio.create_task(chan.out.consume(send)),
+                    asyncio.create_task(hung_up()),
+                ]
+                try:
+                    done, _ = await asyncio.wait(
+                        tasks, return_when=asyncio.FIRST_COMPLETED
+                    )
+                finally:
+                    for t in tasks:
+                        t.cancel()
+                for t in done:
+                    t.result()
         except (
             ConnectionError,
             OSError,
@@ -834,7 +885,10 @@ def main():
         stream=sys.stderr,
     )
     with contextlib.suppress(KeyboardInterrupt, BrokenPipeError):
-        asyncio.run(main_async(args))
+        try:
+            asyncio.run(main_async(args))
+        except ChannelDead:
+            sys.exit(1)  # already logged by Channel.ended
 
 
 if __name__ == "__main__":
