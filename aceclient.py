@@ -20,6 +20,7 @@ import collections
 import contextlib
 import hashlib
 import logging
+import os
 import random
 import re
 import socket
@@ -170,12 +171,14 @@ class Transport:
             m[b"bitrate"],
         )
         # entries may be lists (announce-list style) or several urls separated by spaces
-        self.trackers = [
-            u
-            for t in m.get(b"trackers", [])
-            for x in (t if isinstance(t, list) else [t])
-            for u in x.decode().split()
-        ]
+        self.trackers = list(  # dedupe, keeping order: files often repeat trackers
+            dict.fromkeys(
+                u
+                for t in m.get(b"trackers", [])
+                for x in (t if isinstance(t, list) else [t])
+                for u in x.decode().split()
+            )
+        )
         self.pubkey, self.sig_len = None, 0
         if m.get(b"authmethod") == b"RSA":
             self.pubkey = load_der_public_key(m[b"pubkey"])
@@ -477,11 +480,10 @@ class Peer:
 
 class Swarm:
     def __init__(self, transport, peers, out):
-        self.t, self.out, self.port = (
-            transport,
-            out,
-            random.randint(20000, 60000),
-        )  # we never listen
+        self.t, self.out = transport, out
+        # port we announce (we never listen): fixed per stream so trackers keep one
+        # entry for us instead of piling up a new one on every restart
+        self.port = 20000 + int.from_bytes(transport.infohash[:2], "big") % 40000
         self.peer_id = (
             b"R30------"
             + "".join(
@@ -648,7 +650,8 @@ class Swarm:
                         fn, url, self.t.infohash, self.peer_id, self.port
                     )
                     log.info("%s: %d peers", url, len(peers))
-                    self.known.update(peers)
+                    # trackers hand us back our own entry: same port, our public IP
+                    self.known.update(a for a in peers if a[1] != self.port)
                 except Exception as e:  # noqa: BLE001 - a dead tracker is not fatal
                     log.info("%s: %r", url, e)
             await asyncio.sleep(60 if self.connected else 15)
@@ -933,6 +936,15 @@ def main():
     args = ap.parse_args()
     if not args.source and not args.http:
         ap.error("a source is required unless --http is given")
+    if args.source and not (
+        re.fullmatch(r"(acestream://)?[0-9a-fA-F]{40}", args.source)
+        or args.source.startswith(("http://", "https://"))
+        or os.path.isfile(args.source)
+    ):
+        ap.error(
+            f"source {args.source!r} is not a content id, URL or .acelive file "
+            "(note: -v takes no value, repeat it instead: -v / -vv)"
+        )
     logging.basicConfig(
         level=[logging.WARNING, logging.INFO, logging.DEBUG][min(args.verbose, 2)],
         format="%(asctime)s %(message)s",
