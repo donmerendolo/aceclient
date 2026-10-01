@@ -69,4 +69,11 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 ## Límites
 
 - Sin DHT, sin PEX, sin transports HLS/DASH ni VOD. Tampoco sube datos a otros peers.
-- Sin acceso a Internet desde el entorno de desarrollo, solo se ha probado en local contra el engine oficial 3.2.11.
+- No escucha conexiones entrantes. Muchos peers están detrás de NAT (dan timeout), así que en canales con pocos peers puede no encontrar a nadie que tenga vídeo aunque lo haya.
+- Validado en local contra el engine oficial 3.2.11 y probado en la red real con canales que funcionan.
+
+## Ideas pendientes
+
+- `--listen PUERTO` (opcional, con port forwarding manual de un solo puerto TCP hacia la VM, sin UPnP): dejaría que los peers detrás de NAT se conecten a nosotros. Probablemente ayude en canales pequeños. La superficie expuesta sería solo el protocolo de peers (mensajes limitados a 2 MB, sin deserializar objetos ni tocar ficheros).
+- PEX: aprovechar el mensaje `PEERS` (0x0c) para descubrir más peers. Hace falta descifrar su formato binario.
+- MYINFO: los peers mandan uno por segundo y el cliente oficial también. No sé qué significan sus campos, así que no lo envío.
