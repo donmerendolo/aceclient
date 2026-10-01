@@ -103,6 +103,7 @@ MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
 MAX_PONG = 1 << 24  # sanity limit on the padding a PING may ask us to send back
 OUTPUT_BACKLOG = 32  # pieces a slow consumer may lag behind before it is dropped
 DEAD_AFTER = 60.0  # no video written for this long: the channel is considered dead
+TRACKER_TIMEOUTS = (2, 3)  # per UDP attempt; live trackers answer in well under 1 s
 NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, give up
 
 
@@ -283,7 +284,7 @@ def announce_http(url, infohash, peer_id, port):
             "no_peer_id": 1,
         }
     )
-    d = bdecode(http_get(url + ("&" if "?" in url else "?") + q))
+    d = bdecode(http_get(url + ("&" if "?" in url else "?") + q, sum(TRACKER_TIMEOUTS)))
     peers = d.get(b"peers", b"")
     if isinstance(peers, list):
         return [(p[b"ip"].decode(), p[b"port"]) for p in peers]
@@ -308,7 +309,7 @@ def announce_udp(url, infohash, peer_id, port):
 
         def call(header, body=b""):  # BEP 15 round trip, retransmitted on loss
             tid = random.getrandbits(32)
-            for timeout in (3, 6, 9):
+            for timeout in TRACKER_TIMEOUTS:
                 s.settimeout(timeout)
                 s.send(header + struct.pack(">I", tid) + body)
                 try:
