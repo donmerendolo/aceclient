@@ -103,6 +103,7 @@ MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
 MAX_PONG = 1 << 24  # sanity limit on the padding a PING may ask us to send back
 OUTPUT_BACKLOG = 32  # pieces a slow consumer may lag behind before it is dropped
 DEAD_AFTER = 60.0  # no video written for this long: the channel is considered dead
+NO_PEERS_ROUNDS = 2  # full tracker rounds with no peer at all: give up early
 
 
 class ChannelDead(Exception):
@@ -500,6 +501,7 @@ class Swarm:
         self.next = None  # next piece to write out
         self.stall_since, self.progress_at = None, 0.0
         self.emitted_at = time.monotonic()  # last time video was actually written
+        self.rounds = 0  # completed tracker rounds
 
     def signed_handshake(self):
         # extended handshake must carry an ed25519 node_id + signature over sha256(bencoded dict)
@@ -654,6 +656,7 @@ class Swarm:
                     self.known.update(a for a in peers if a[1] != self.port)
                 except Exception as e:  # noqa: BLE001 - a dead tracker is not fatal
                     log.info("%s: %r", url, e)
+            self.rounds += 1
             await asyncio.sleep(60 if self.connected else 15)
 
     async def run(self, max_peers=20):
@@ -671,14 +674,22 @@ class Swarm:
                 self.schedule()
             except Exception:
                 log.exception("scheduler error")
+            dead = None
             if now - self.emitted_at > DEAD_AFTER:
-                for t in tasks:
-                    t.cancel()
-                raise ChannelDead(
+                dead = (
                     f"no video for {DEAD_AFTER:.0f}s ({len(self.connected)} peers, "
                     f"{sum(not p.choked for p in self.connected.values())} unchoked, "
                     f"{len(self.known)} known)"
                 )
+            elif (
+                self.rounds >= NO_PEERS_ROUNDS and not self.known and not self.connected
+            ):
+                # nobody but ourselves on any tracker: no point waiting for video
+                dead = f"no peers on any tracker after {self.rounds} rounds"
+            if dead:
+                for t in tasks:
+                    t.cancel()
+                raise ChannelDead(dead)
             tasks = {t for t in tasks if not t.done()}
             try:
                 await asyncio.sleep(1)
@@ -831,29 +842,41 @@ async def serve_http(port, fixed=None, peers=(), host="127.0.0.1"):
                     return await send(
                         b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"
                     )
-            await send(
-                b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
-            )
-            if method != "HEAD":
-                # stop as soon as the client hangs up, even if no data is flowing
-                # (a stalled channel never writes, so a dead socket would go unnoticed)
-                async def hung_up():
-                    while await reader.read(1 << 16):
-                        pass
+            ok = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
+            if method == "HEAD":
+                return await send(ok)
+            # the 200 goes out with the first video, so a channel that dies before
+            # producing any gets a 503 and players/Dispatcharr can fail over at once
+            answered = False
 
-                tasks = [
-                    asyncio.create_task(chan.out.consume(send)),
-                    asyncio.create_task(hung_up()),
-                ]
-                try:
-                    done, _ = await asyncio.wait(
-                        tasks, return_when=asyncio.FIRST_COMPLETED
-                    )
-                finally:
-                    for t in tasks:
-                        t.cancel()
-                for t in done:
-                    t.result()
+            async def send_video(data):
+                nonlocal answered
+                if not answered:
+                    answered = True
+                    await send(ok)
+                await send(data)
+
+            # stop as soon as the client hangs up, even if no data is flowing
+            # (a stalled channel never writes, so a dead socket would go unnoticed)
+            async def hung_up():
+                while await reader.read(1 << 16):
+                    pass
+
+            tasks = [
+                asyncio.create_task(chan.out.consume(send_video)),
+                asyncio.create_task(hung_up()),
+            ]
+            try:
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for t in tasks:
+                    t.cancel()
+            if not answered:  # channel died before any video
+                return await send(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"
+                )
+            for t in done:
+                t.result()
         except (
             ConnectionError,
             OSError,
