@@ -103,7 +103,7 @@ MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
 MAX_PONG = 1 << 24  # sanity limit on the padding a PING may ask us to send back
 OUTPUT_BACKLOG = 32  # pieces a slow consumer may lag behind before it is dropped
 DEAD_AFTER = 60.0  # no video written for this long: the channel is considered dead
-NO_PEERS_ROUNDS = 2  # tracker rounds after which, if no peer ever answered, give up
+NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, give up
 
 
 class ChannelDead(Exception):
@@ -646,19 +646,22 @@ class Swarm:
             if peer.since is not None:
                 self.answered.add(addr)
 
+    async def announce(self, url):
+        fn = announce_udp if url.startswith("udp:") else announce_http
+        try:
+            peers = await asyncio.to_thread(
+                fn, url, self.t.infohash, self.peer_id, self.port
+            )
+            log.info("%s: %d peers", url, len(peers))
+            # trackers hand us back our own entry: same port, our public IP
+            self.known.update(a for a in peers if a[1] != self.port)
+        except Exception as e:  # noqa: BLE001 - a dead tracker is not fatal
+            log.info("%s: %r", url, e)
+
     async def trackers(self):
         while True:
-            for url in self.t.trackers:
-                fn = announce_udp if url.startswith("udp:") else announce_http
-                try:
-                    peers = await asyncio.to_thread(
-                        fn, url, self.t.infohash, self.peer_id, self.port
-                    )
-                    log.info("%s: %d peers", url, len(peers))
-                    # trackers hand us back our own entry: same port, our public IP
-                    self.known.update(a for a in peers if a[1] != self.port)
-                except Exception as e:  # noqa: BLE001 - a dead tracker is not fatal
-                    log.info("%s: %r", url, e)
+            # all trackers at once: a dead one (~18 s of UDP retries) delays nobody
+            await asyncio.gather(*(self.announce(u) for u in self.t.trackers))
             self.rounds += 1
             await asyncio.sleep(60 if self.connected else 15)
 
