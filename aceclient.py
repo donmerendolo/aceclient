@@ -103,7 +103,7 @@ MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
 MAX_PONG = 1 << 24  # sanity limit on the padding a PING may ask us to send back
 OUTPUT_BACKLOG = 32  # pieces a slow consumer may lag behind before it is dropped
 DEAD_AFTER = 60.0  # no video written for this long: the channel is considered dead
-NO_PEERS_ROUNDS = 2  # full tracker rounds with no peer at all: give up early
+NO_PEERS_ROUNDS = 2  # tracker rounds after which, if no peer ever answered, give up
 
 
 class ChannelDead(Exception):
@@ -502,6 +502,7 @@ class Swarm:
         self.stall_since, self.progress_at = None, 0.0
         self.emitted_at = time.monotonic()  # last time video was actually written
         self.rounds = 0  # completed tracker rounds
+        self.answered = set()  # peers that ever completed a handshake (real ones)
 
     def signed_handshake(self):
         # extended handshake must carry an ed25519 node_id + signature over sha256(bencoded dict)
@@ -642,6 +643,8 @@ class Swarm:
             self.failed[addr] = time.monotonic()
         finally:
             del self.connected[addr]
+            if peer.since is not None:
+                self.answered.add(addr)
 
     async def trackers(self):
         while True:
@@ -682,10 +685,17 @@ class Swarm:
                     f"{len(self.known)} known)"
                 )
             elif (
-                self.rounds >= NO_PEERS_ROUNDS and not self.known and not self.connected
+                self.rounds >= NO_PEERS_ROUNDS
+                and not self.answered
+                and not self.connected
+                and all(a in self.failed for a in self.known)
             ):
-                # nobody but ourselves on any tracker: no point waiting for video
-                dead = f"no peers on any tracker after {self.rounds} rounds"
+                # every announced peer was tried and none even answered the handshake:
+                # only us (or stale/fake tracker entries) out there
+                dead = (
+                    f"no reachable peer after {self.rounds} tracker rounds "
+                    f"({len(self.known)} announced, none answered)"
+                )
             if dead:
                 for t in tasks:
                     t.cancel()
