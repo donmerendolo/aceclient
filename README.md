@@ -21,7 +21,7 @@ uv run aceclient.py --http 6878
 
 - Abre cada canal bajo demanda y lo comparte entre todos los que lo están viendo.
 - Deja de descargarlo cuando lleva 30 s sin nadie viéndolo.
-- El `200 OK` se manda con el primer vídeo. Si el canal muere antes (ningún peer ha contestado al handshake tras la primera ronda de trackers, o 60 s sin vídeo), responde `503`, y Dispatcharr puede pasar al siguiente stream.
+- El `200 OK` se manda con el primer vídeo. Si el canal muere antes (ningún peer contesta tras la primera ronda de trackers, ningún vídeo en los primeros 20 s, o 60 s sin vídeo una vez arrancado), responde `503`, y Dispatcharr puede pasar al siguiente stream.
 - Por defecto solo escucha en `127.0.0.1`. Para que llegue desde otra máquina de la LAN o desde Docker (Dispatcharr), añade `--bind 0.0.0.0`.
 
 ## Protocolo (engine 3.2.11)

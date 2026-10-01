@@ -103,6 +103,10 @@ MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
 MAX_PONG = 1 << 24  # sanity limit on the padding a PING may ask us to send back
 OUTPUT_BACKLOG = 32  # pieces a slow consumer may lag behind before it is dropped
 DEAD_AFTER = 60.0  # no video written for this long: the channel is considered dead
+START_DEADLINE = 20.0  # no video at all this long after opening: give up (503)
+CONNECT_TIMEOUT = 4.0  # TCP connect to a peer; live peers answer in well under 1 s
+MAX_PEERS = 20  # established peer connections
+MAX_CONNECTING = 60  # connection attempts in flight (cheap: most just time out)
 TRACKER_TIMEOUTS = (2, 3)  # per UDP attempt; live trackers answer in well under 1 s
 NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, give up
 
@@ -379,7 +383,7 @@ class Peer:
     async def run(self):
         sw = self.swarm
         reader, self.writer = await asyncio.wait_for(
-            asyncio.open_connection(*self.addr), 10
+            asyncio.open_connection(*self.addr), CONNECT_TIMEOUT
         )
         try:
             self.writer.write(
@@ -501,7 +505,10 @@ class Swarm:
         self.chunks, self.done = {}, {}  # idx -> {chunk: data}, idx -> content
         self.next = None  # next piece to write out
         self.stall_since, self.progress_at = None, 0.0
-        self.emitted_at = time.monotonic()  # last time video was actually written
+        self.emitted_at = self.opened_at = (
+            time.monotonic()
+        )  # last video written / start
+        self.emitted_any = False
         self.rounds = 0  # completed tracker rounds
         self.answered = set()  # peers that ever completed a handshake (real ones)
 
@@ -566,7 +573,7 @@ class Swarm:
             self.out(self.done.pop(self.next))
             self.next += 1
             self.stall_since, self.progress_at = None, now
-            self.emitted_at = now
+            self.emitted_at, self.emitted_any = now, True
         if newest > self.next:
             # skip a piece nobody can give us
             # only unchoked peers can actually send us a piece
@@ -666,7 +673,7 @@ class Swarm:
             self.rounds += 1
             await asyncio.sleep(60 if self.connected else 15)
 
-    async def run(self, max_peers=20):
+    async def run(self):
         tasks = {asyncio.create_task(self.trackers())}
         while True:
             now = time.monotonic()
@@ -675,14 +682,28 @@ class Swarm:
                 for a in self.known - set(self.connected)
                 if now - self.failed.get(a, -1e9) > 30
             ]
-            for addr in idle[: max(0, max_peers - len(self.connected))]:
+            established = sum(p.since is not None for p in self.connected.values())
+            slots = min(
+                MAX_PEERS - established,
+                MAX_CONNECTING - (len(self.connected) - established),
+            )
+            for addr in idle[: max(0, slots)]:
                 tasks.add(asyncio.create_task(self.connect(addr)))
             try:
                 self.schedule()
             except Exception:
                 log.exception("scheduler error")
             dead = None
-            if now - self.emitted_at > DEAD_AFTER:
+            if not self.emitted_any and now - self.opened_at > START_DEADLINE:
+                # peers but no video (choked, or nothing to give): fail fast so the
+                # viewer gets a 503 and can try another stream
+                dead = (
+                    f"no video within {START_DEADLINE:.0f}s of opening "
+                    f"({len(self.connected)} peers, "
+                    f"{sum(not p.choked for p in self.connected.values())} unchoked, "
+                    f"{len(self.known)} known)"
+                )
+            elif now - self.emitted_at > DEAD_AFTER:
                 dead = (
                     f"no video for {DEAD_AFTER:.0f}s ({len(self.connected)} peers, "
                     f"{sum(not p.choked for p in self.connected.values())} unchoked, "
