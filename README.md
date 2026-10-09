@@ -33,6 +33,15 @@ aceclient --http 6878
 - Deja de descargarlo cuando lleva 30 s sin nadie viéndolo.
 - El `200 OK` se manda con el primer vídeo. Si el canal muere antes (ningún peer contesta tras la primera ronda de trackers, ningún vídeo en los primeros 20 s, o 60 s sin vídeo una vez arrancado), responde `503`, y Dispatcharr puede pasar al siguiente stream.
 - Por defecto solo escucha en `127.0.0.1`. Para que llegue desde otra máquina de la LAN o desde Docker (Dispatcharr), añade `--bind 0.0.0.0`.
+- `--require-listed`: responde `503` al instante si el canal no está en el índice de canales vivos de Ace (ver abajo), sin esperar a los peers. Los canales no publicados en el buscador de Ace también se rechazan, así que conviene comprobar antes los tuyos con `--check`.
+
+### Índice de canales vivos de Ace
+
+`https://api.acestream.me/all?api_version=1&api_key=test_api_key` devuelve los canales publicados en el buscador de Ace que siguen vivos, cada uno con su infohash y un `availability` entre 0,75 y 1. Los canales muertos desaparecen del índice. Se descarga entero (cacheado 5 min), así que Ace no sabe qué canal vas a ver.
+
+```bash
+aceclient --check <content_id> [<content_id> ...]   # LISTED availability=0.98 / NOT LISTED
+```
 
 ## Protocolo (engine 3.2.11)
 

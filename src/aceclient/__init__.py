@@ -13,6 +13,7 @@ import base64
 import collections
 import contextlib
 import hashlib
+import json
 import logging
 import os
 import random
@@ -251,6 +252,35 @@ def resolve_content_id(cid):
                 "resolve via %s failed: %r; response tail: %r", host, e, text[-300:]
             )
     raise RuntimeError(f"cannot resolve content id {cid}")
+
+
+# Ace's public channel index (what its search shows): every published channel it
+# currently sees alive, with an availability score in [0.75, 1]. Dead ones drop out.
+# Downloaded whole, so Ace doesn't learn which channel we are about to watch.
+INDEX_URL = "https://api.acestream.me/all?api_version=1&api_key=test_api_key"
+INDEX_TTL = 300  # seconds
+_index = (0.0, None)  # (fetched at, {infohash hex: (availability, updated_at, name)})
+
+
+def live_index():
+    """Ace's index of live published channels, or None if it can't be fetched."""
+    global _index
+    fetched, data = _index
+    if data is None or time.monotonic() - fetched > INDEX_TTL:
+        try:
+            items = json.loads(http_get(INDEX_URL, 15))
+            data = {
+                i["infohash"]: (
+                    i.get("availability", 0),
+                    i.get("availability_updated_at", 0),
+                    i.get("name", ""),
+                )
+                for i in items
+            }
+            _index = (time.monotonic(), data)
+        except Exception as e:  # noqa: BLE001 - the index is only a hint
+            log.warning("cannot fetch Ace's channel index: %r", e)
+    return data
 
 
 def load_source(src):
@@ -810,14 +840,23 @@ class Channel:
         self.out.close()
 
     @classmethod
-    async def open(cls, source, peers=()):
-        return cls(await asyncio.to_thread(load_source, source), peers)
+    async def open(cls, source, peers=(), require_listed=False):
+        t = await asyncio.to_thread(load_source, source)
+        if require_listed:
+            index = await asyncio.to_thread(live_index)
+            if index is not None and t.infohash.hex() not in index:
+                raise ChannelDead(
+                    f"{t.name.strip()}: not in Ace's index of live channels"
+                )
+        return cls(t, peers)
 
 
 IDLE_CLOSE = 30  # seconds a channel keeps downloading after its last viewer leaves
 
 
-async def serve_http(port, fixed=None, peers=(), host="127.0.0.1"):
+async def serve_http(
+    port, fixed=None, peers=(), host="127.0.0.1", require_listed=False
+):
     """With a fixed channel any path plays it; otherwise mimics the engine: /ace/getstream?id=<content_id>."""
     channels = {}  # content_id -> task resolving to a Channel
     reapers = set()  # keeps close_if_idle tasks alive until they run
@@ -863,13 +902,20 @@ async def serve_http(port, fixed=None, peers=(), host="127.0.0.1"):
                     or (old.done() and old.exception())
                     or (old.done() and old.result().task.done())  # died: start over
                 ):
-                    channels[cid] = asyncio.create_task(Channel.open(cid, peers))
+                    channels[cid] = asyncio.create_task(
+                        Channel.open(cid, peers, require_listed)
+                    )
                 try:
                     chan = await asyncio.shield(channels[cid])
-                except Exception as e:  # noqa: BLE001 - reported to the HTTP client as 502
+                except Exception as e:  # noqa: BLE001 - reported to the HTTP client
                     log.warning("cannot open %s: %s", cid, e)
+                    status = (
+                        b"503 Service Unavailable"
+                        if isinstance(e, ChannelDead)
+                        else b"502 Bad Gateway"
+                    )
                     return await send(
-                        b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"
+                        b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\n\r\n"
                     )
             ok = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
             if method == "HEAD":
@@ -931,11 +977,31 @@ async def serve_http(port, fixed=None, peers=(), host="127.0.0.1"):
     await server.serve_forever()
 
 
+def check(sources):
+    """Print whether each channel is in Ace's index of live channels."""
+    index = live_index()
+    for src in sources:
+        try:
+            t = load_source(src)
+        except Exception as e:  # noqa: BLE001 - report and go on with the next one
+            print(f"{src}  cannot resolve: {e}")
+            continue
+        entry = (index or {}).get(t.infohash.hex())
+        if index is None:
+            state = "index unavailable"
+        elif entry:
+            age = (time.time() - entry[1]) / 60
+            state = f"LISTED availability={entry[0]:.2f} (updated {age:.0f} min ago)"
+        else:
+            state = "NOT LISTED"
+        print(f"{t.content_id}  {state}  {t.name.strip()}")
+
+
 async def main_async(args):
     peers = [(h, int(p)) for h, p in (x.rsplit(":", 1) for x in args.peer)]
     chan = await Channel.open(args.source, peers) if args.source else None
     if args.http:
-        await serve_http(args.http, chan, peers, args.bind)
+        await serve_http(args.http, chan, peers, args.bind, args.require_listed)
         return
     to_file = args.output != "-"
     f = (
@@ -986,8 +1052,23 @@ def main():
         metavar="HOST:PORT",
         help="extra peer to connect to",
     )
+    ap.add_argument(
+        "--require-listed",
+        action="store_true",
+        help="with --http: answer 503 at once for channels missing from Ace's index "
+        "of live channels (unpublished channels are refused too)",
+    )
+    ap.add_argument(
+        "--check",
+        nargs="+",
+        metavar="ID",
+        help="just report whether these channels are in Ace's index of live channels",
+    )
     ap.add_argument("-v", "--verbose", action="count", default=0)
     args = ap.parse_args()
+    if args.check:
+        logging.basicConfig(level=logging.WARNING, format="%(message)s")
+        return check(args.check)
     if not args.source and not args.http:
         ap.error("a source is required unless --http is given")
     if args.source and not (
