@@ -880,9 +880,15 @@ async def serve_http(
             await writer.drain()
 
         cid = None
+        host_, port_ = writer.get_extra_info("peername")[:2]
+        client = f"{host_}:{port_}"
+        t0 = time.monotonic()
+        sent = 0
+        outcome = "error"
         try:
             request = (await reader.readuntil(b"\r\n\r\n")).decode(errors="replace")
             method, target = request.split()[:2]
+            log.info("%s %s %s", client, method, target)
             if fixed:
                 chan = fixed
             else:
@@ -909,6 +915,7 @@ async def serve_http(
                     chan = await asyncio.shield(channels[cid])
                 except Exception as e:  # noqa: BLE001 - reported to the HTTP client
                     log.warning("cannot open %s: %s", cid, e)
+                    outcome = f"cannot open: {e}"
                     status = (
                         b"503 Service Unavailable"
                         if isinstance(e, ChannelDead)
@@ -919,17 +926,20 @@ async def serve_http(
                     )
             ok = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
             if method == "HEAD":
+                outcome = "HEAD"
                 return await send(ok)
             # the 200 goes out with the first video, so a channel that dies before
             # producing any gets a 503 and players/Dispatcharr can fail over at once
             answered = False
 
             async def send_video(data):
-                nonlocal answered
+                nonlocal answered, sent
                 if not answered:
                     answered = True
+                    log.info("%s: 200 after %.1fs", client, time.monotonic() - t0)
                     await send(ok)
                 await send(data)
+                sent += len(data)
 
             # stop as soon as the client hangs up, even if no data is flowing
             # (a stalled channel never writes, so a dead socket would go unnoticed)
@@ -946,7 +956,10 @@ async def serve_http(
             finally:
                 for t in tasks:
                     t.cancel()
+            outcome = "client hung up" if tasks[1] in done else "stream ended"
             if not answered:  # channel died before any video
+                if tasks[1] not in done:
+                    outcome = "503, no video"
                 return await send(
                     b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"
                 )
@@ -958,10 +971,17 @@ async def serve_http(
             ValueError,
             asyncio.IncompleteReadError,
             asyncio.LimitOverrunError,
-        ):
-            pass
+        ) as e:
+            outcome = f"{outcome} ({e!r})"
         finally:
             writer.close()
+            log.info(
+                "%s: done after %.1fs, %d bytes sent: %s",
+                client,
+                time.monotonic() - t0,
+                sent,
+                outcome,
+            )
             if cid:
                 task = asyncio.create_task(close_if_idle(cid))
                 reapers.add(task)
