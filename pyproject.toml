@@ -3,7 +3,7 @@ name = "aceclient"
 version = "0.1.0"
 description = "Minimal Ace Stream live client: content id to MPEG-TS, no official engine"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.13"
 dependencies = [
     "cryptography>=42",
 ]
