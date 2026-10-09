@@ -1,11 +1,21 @@
 # aceclient
 
-Cliente Ace Stream mínimo, solo para **live**. Es un único fichero (`aceclient.py`) y su única dependencia es `cryptography`.
+Cliente Ace Stream mínimo, solo para **live**. Todo el código está en un solo módulo (`src/aceclient/__init__.py`) y su única dependencia es `cryptography`.
+
+## Instalación
 
 ```bash
-uv run aceclient.py <content_id> | mpv -              # a stdout
-uv run aceclient.py acestream://<content_id> --http 6878   # http://127.0.0.1:6878/
-uv run aceclient.py canal.acelive -o out.ts           # .acelive local o URL
+uv tool install git+https://github.com/donmerendolo/aceclient   # comando `aceclient` global
+# o, desde un clon del repo:
+uv run aceclient ...
+```
+
+## Uso
+
+```bash
+aceclient <content_id> | mpv -                     # a stdout
+aceclient acestream://<content_id> --http 6878     # http://127.0.0.1:6878/
+aceclient canal.acelive -o out.ts                  # .acelive local o URL
 ```
 
 Opciones: `--peer HOST:PORT` añade peers a mano y `-v`/`-vv` activa el log.
@@ -15,7 +25,7 @@ En Windows PowerShell (anterior a 7.4) el `|` entre programas corrompe datos bin
 ### Modo servidor (compatible con el engine: Dispatcharr, IPTV, etc.)
 
 ```bash
-uv run aceclient.py --http 6878
+aceclient --http 6878
 # http://127.0.0.1:6878/ace/getstream?id=<content_id>
 ```
 
@@ -71,6 +81,12 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 - Sin DHT, sin PEX, sin transports HLS/DASH ni VOD. Tampoco sube datos a otros peers.
 - No escucha conexiones entrantes. Muchos peers están detrás de NAT (dan timeout), así que en canales con pocos peers puede no encontrar a nadie que tenga vídeo aunque lo haya.
 - Validado en local contra el engine oficial 3.2.11 y probado en la red real con canales que funcionan.
+
+## Desarrollo
+
+```bash
+uv run ruff check && uv run ruff format --check
+```
 
 ## Ideas pendientes
 

@@ -1,16 +1,10 @@
-# /// script
-# requires-python = ">=3.10"
-# dependencies = [
-#     "cryptography>=42",
-# ]
-# ///
 """Minimal Ace Stream live client.
 
-    uv run aceclient.py <content_id | file.acelive | http://.../x.acelive> [-o out.ts | --http PORT]
-    uv run aceclient.py --http 6878    # engine-like server: /ace/getstream?id=<content_id>
+    aceclient <content_id | file.acelive | http://.../x.acelive> [-o out.ts | --http PORT]
+    aceclient --http 6878    # engine-like server: /ace/getstream?id=<content_id>
 
 Writes the MPEG-TS stream to stdout by default (pipe it into mpv/ffplay/vlc).
-Protocol notes in README.md next to this file.
+Protocol notes in the project README.
 """
 
 import argparse
@@ -965,7 +959,9 @@ async def main_async(args):
 
 def main():
     ap = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+        prog="aceclient",
+        description=__doc__,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument(
         "source",
