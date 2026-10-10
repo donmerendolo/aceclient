@@ -52,6 +52,8 @@ class Peer:
         )  # (piece, chunk) assigned but not yet requested
         self.inflight = set()  # (piece, chunk) requested, awaiting data
         self.seen = collections.Counter()  # message ids received, for diagnostics
+        self.started = time.monotonic()  # connection attempt began
+        self.tcp_at = None  # when the TCP connection was up
         self.since = None  # when the handshake completed
         self.closed_with = (
             None  # payload of a CLOSE (0x0d) message, if the peer sent one
@@ -69,10 +71,12 @@ class Peer:
         if incoming:
             reader, self.writer, hs = incoming
         else:
+            via = source() if cfg.vpn.peers else None
             reader, self.writer = await asyncio.wait_for(
-                asyncio.open_connection(*self.addr, local_addr=source()),
+                asyncio.open_connection(*self.addr, local_addr=via),
                 cfg.peers.connect_timeout,
             )
+        self.tcp_at = time.monotonic()
         try:
             self.writer.write(
                 bytes([len(PROTOCOL)])

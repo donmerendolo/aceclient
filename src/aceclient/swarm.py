@@ -295,6 +295,7 @@ class Swarm:
             if now - self.stats_at >= STATS_EVERY:
                 self.stats(now)
             if dead := self.dead(now):
+                self.log_connecting(now)
                 raise ChannelDead(dead)
             await asyncio.sleep(1)
 
@@ -319,6 +320,22 @@ class Swarm:
             sum(not p.choked for p in self.connected.values()),
             sum(p.incoming and p.since is not None for p in self.connected.values()),
         )
+
+    def log_connecting(self, now):
+        """Say what the attempts cut short by the channel's end were stuck on."""
+        stuck = [
+            f"{a[0]}:{a[1]} ("
+            + (
+                f"TCP up {now - p.tcp_at:.0f}s, no handshake"
+                if p.tcp_at
+                else f"no TCP after {now - p.started:.0f}s"
+            )
+            + ")"
+            for a, p in self.connected.items()
+            if p.since is None
+        ]
+        if stuck:
+            log.info("still connecting when the channel ended: %s", ", ".join(stuck))
 
     def dead(self, now):
         """Why the channel should be given up on, or None."""

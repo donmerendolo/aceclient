@@ -69,6 +69,7 @@ class Vpn:
     # ask the VPN gateway for a forwarded port (NAT-PMP, as ProtonVPN does) and
     # accept incoming peers on it, at `source`
     port_forwarding: bool = False
+    peers: bool = True  # connect to peers through `source` too; false: directly
     gateway: str = "10.2.0.1"
 
 
