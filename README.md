@@ -53,9 +53,9 @@ aceclient -c config.toml --http 6878
 
 El fichero se vuelve a leer cuando cambia (se mira cada segundo). Cada valor se aplica desde su siguiente uso (siguiente canal, siguiente ronda de trackers, siguiente petición...) sin reiniciar. La excepción son `server.port` y `server.bind`, que necesitan reinicio. Si el fichero nuevo tiene un error, se avisa en el log y se siguen usando los valores anteriores. Cada cambio aplicado se registra en el log (`config: stream.start_deadline = 15.0 (was 20.0)`).
 
-## Trackers por VPN (WireGuard), P2P directo
+## Todo por VPN (WireGuard)
 
-Con `[vpn] source = "<IP local>"`, todo lo que no es P2P sale desde esa dirección: los anuncios a trackers (HTTP y UDP), la resolución de content ids (`torrentstream.*`) y el índice de Ace. Las conexiones con peers siguen por la ruta normal. Si esa dirección no existe (la VPN está caída), esas peticiones fallan en vez de salir por la conexión normal.
+Con `[vpn] source = "<IP local>"`, todo el tráfico de aceclient sale desde esa dirección: conexiones con peers, anuncios a trackers (HTTP y UDP), resolución de content ids (`torrentstream.*`) e índice de Ace. Tu IP de casa no aparece en ningún sitio. Si esa dirección no existe (la VPN está caída), todo falla en vez de salir por la conexión normal. El resto del sistema (y el servidor HTTP para Dispatcharr) no pasa por la VPN.
 
 Para que lo que sale desde esa dirección vaya por el túnel y lo demás no, el túnel va con su propia tabla de rutas y una regla por dirección de origen. Con ProtonVPN, descarga una configuración WireGuard desde la web de Proton y déjala así en `/etc/wireguard/proton.conf`:
 
@@ -103,8 +103,6 @@ Con `[vpn] port_forwarding = true`, aceclient:
 - pide un puerto TCP a la pasarela de la VPN (`vpn.gateway`, en Proton `10.2.0.1`) por NAT-PMP y lo renueva cada 45 s;
 - escucha en ese puerto, en `vpn.source`, solo el protocolo de peers y solo para canales abiertos (mensajes de 2 MB como mucho, como mucho 64 conexiones a medio handshake y `peers.max_peers` por canal);
 - anuncia ese puerto a los trackers, que lo apuntan con la IP de Proton porque los anuncios salen por la VPN.
-
-Los peers que se conectan a nosotros llegan por la VPN. Los peers a los que nos conectamos nosotros siguen por la conexión normal.
 
 Requisitos en Proton:
 
@@ -188,7 +186,7 @@ Código en `src/aceclient/`:
 | `listen.py` | port forwarding por NAT-PMP y peers entrantes |
 | `transport.py` | ficheros `.acelive` y resolución de content ids |
 | `index.py` | índice de canales vivos de Ace |
-| `net.py` | HTTP/UDP para todo lo que no es P2P (respeta `vpn.source`) |
+| `net.py` | dirección de salida (`vpn.source`) y HTTP/UDP para trackers, resolución e índice |
 | `bencode.py` | bencode |
 
 ## Ideas pendientes

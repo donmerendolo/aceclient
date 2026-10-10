@@ -1,7 +1,8 @@
-"""Non-P2P traffic (trackers, content id resolution, Ace's index).
+"""Outgoing traffic helpers.
 
-All of it leaves from cfg.vpn.source when set, so it can go through a VPN while
-peer connections keep using the normal route. DNS still uses the system resolver.
+Everything (peers too, see peer.py) leaves from cfg.vpn.source when it is set, so it
+all goes through a VPN and fails rather than leaks when the VPN is down. DNS still
+uses the system resolver.
 """
 
 import functools

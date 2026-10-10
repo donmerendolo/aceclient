@@ -7,6 +7,7 @@ import struct
 import time
 
 from .config import cfg
+from .net import source
 
 log = logging.getLogger("ace")
 
@@ -69,7 +70,8 @@ class Peer:
             reader, self.writer, hs = incoming
         else:
             reader, self.writer = await asyncio.wait_for(
-                asyncio.open_connection(*self.addr), cfg.peers.connect_timeout
+                asyncio.open_connection(*self.addr, local_addr=source()),
+                cfg.peers.connect_timeout,
             )
         try:
             self.writer.write(

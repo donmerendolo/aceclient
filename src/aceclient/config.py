@@ -63,7 +63,7 @@ class Index:
 
 @dataclass
 class Vpn:
-    # local address everything except P2P leaves from (trackers, content id
+    # local address all traffic leaves from (peers, trackers, content id
     # resolution, Ace's index); "" for the default route. See the README.
     source: str = ""
     # ask the VPN gateway for a forwarded port (NAT-PMP, as ProtonVPN does) and
