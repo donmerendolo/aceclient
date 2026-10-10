@@ -1,0 +1,156 @@
+"""Transport files (.acelive) and resolving a content id into one."""
+
+import base64
+import hashlib
+import logging
+import random
+import re
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.serialization import load_der_public_key
+
+from .bencode import bdecode, bencode
+from .net import http_get
+
+log = logging.getLogger("ace")
+
+ENGINE_VERSION, ENGINE_CODE = "3.2.11", 3021100
+
+# transport file (.acelive): b'AceStreamTransport\x00\x02' + AES-128-CBC(bencoded dict), fixed key/iv
+TRANSPORT_MAGIC = b"AceStreamTransport\x00\x02"
+TRANSPORT_KEY = bytes.fromhex("a50c4e33a2f48cc50ce275c9ff3a31bf")
+TRANSPORT_IV = bytes.fromhex("74e9cdd6391bcbd565f99503313329a3")
+# infohash = sha1(bencode([[k, v], ...])) over these keys, in this order, when present
+INFOHASH_KEYS = (
+    b"name",
+    b"authmethod",
+    b"pubkey",
+    b"piece_length",
+    b"chunk_length",
+    b"bitrate",
+    b"premium",
+    b"commerce",
+    b"provider_key",
+    b"sharing",
+    b"private",
+    b"license",
+)
+
+# content_id -> transport file: GET http://sN.torrentstream.*/gettorrent, request and response are
+# "signed" with sha1(payload + fixed secret)
+RESOLVE_HOSTS = [
+    f"s{n}.torrentstream.{tld}" for n in (1, 2, 3) for tld in ("info", "net", "org")
+]
+REQUEST_SECRET = b"H!+:H1NnvvX\\x0bS'(;0/A\\nR{${\\n/3%1\\x0b*[r0o>QzNGKkXT@v\\x0b3DN;gx_66L2 {`F0,\\tKm>XoG~iY(\\x0bu]6E}\\t~07&H;9qE1d?d-A7S("
+RESPONSE_SECRET = b'CNVU\\\\w5S/HGg"pSzY&O"`uGCD18\\x0cfS|h2H4eJBihWumSD7zSv;8,=z2?<\\tl6ka\\n\\x0c*O<3dzOZ|MT11]f0 Xuc| R"$D;SsYm\\rw*..8h7d4k'
+
+
+class Transport:
+    def __init__(self, raw):
+        if not raw.startswith(TRANSPORT_MAGIC):
+            raise ValueError("not an AceStreamTransport v2 file")
+        dec = Cipher(algorithms.AES(TRANSPORT_KEY), modes.CBC(TRANSPORT_IV)).decryptor()
+        plain = dec.update(raw[len(TRANSPORT_MAGIC) :]) + dec.finalize()
+        self.meta = m = bdecode(plain[: -plain[-1]])
+        self.content_id = hashlib.sha1(raw).hexdigest()
+        self.infohash = hashlib.sha1(
+            bencode([[k, m[k]] for k in INFOHASH_KEYS if k in m])
+        ).digest()
+        self.name = m.get(b"name", b"").decode(errors="replace")
+        self.piece_len, self.chunk_len, self.bitrate = (
+            m[b"piece_length"],
+            m[b"chunk_length"],
+            m[b"bitrate"],
+        )
+        # entries may be lists (announce-list style) or several urls separated by spaces
+        self.trackers = list(  # dedupe, keeping order: files often repeat trackers
+            dict.fromkeys(
+                u
+                for t in m.get(b"trackers", [])
+                for x in (t if isinstance(t, list) else [t])
+                for u in x.decode().split()
+            )
+        )
+        self.pubkey, self.sig_len = None, 0
+        if m.get(b"authmethod") == b"RSA":
+            self.pubkey = load_der_public_key(m[b"pubkey"])
+            self.sig_len = self.pubkey.key_size // 8
+        elif m.get(b"authmethod") not in (None, b"None"):
+            raise ValueError(f"unsupported authmethod {m.get(b'authmethod')!r}")
+        self.content_len = self.piece_len - self.sig_len  # piece = content + signature
+        self.n_chunks = -(-self.piece_len // self.chunk_len)
+
+    def verify(self, piece):
+        if not self.pubkey:
+            return True
+        try:
+            self.pubkey.verify(
+                piece[self.content_len :],
+                piece[: self.content_len],
+                padding.PKCS1v15(),
+                hashes.SHA1(),
+            )
+            return True
+        except InvalidSignature:
+            return False
+
+
+def resolve_content_id(cid):
+    r = str(random.getrandbits(63))
+    q = {
+        "_n": ENGINE_VERSION,
+        "_p": "linux",
+        "_r": r,
+        "_v": str(ENGINE_CODE),
+        "pid": cid,
+    }
+    q["_s"] = hashlib.sha1(
+        "#".join(f"{k}={v}" for k, v in sorted(q.items())).encode() + REQUEST_SECRET
+    ).hexdigest()
+    for host in RESOLVE_HOSTS:
+        text = ""
+        try:
+            text = http_get(
+                f"http://{host}/gettorrent?{urllib.parse.urlencode(q)}"
+            ).decode(errors="replace")
+            sig = re.search(r' sig="([0-9a-f]{40})"', text)
+            body = text.replace(sig.group(0), "", 1) if sig else text
+            root = ET.fromstring(body)
+            # trust the file if the server's MAC + our nonce check out, or if it hashes to the id
+            signed = (
+                bool(sig)
+                and root.get("r") == r
+                and hashlib.sha1(body.encode() + RESPONSE_SECRET).hexdigest()
+                == sig.group(1)
+            )
+            raw = base64.b64decode(root.findtext("torrent") or "")
+            checksum = (root.findtext("checksum") or "").strip().lower()
+            if not (signed or cid in (hashlib.sha1(raw).hexdigest(), checksum)):
+                raise ValueError(
+                    f"unverified response (signed={signed} "
+                    f"sha1={hashlib.sha1(raw).hexdigest()} checksum={checksum!r})"
+                )
+            Transport(raw)  # must parse
+            return raw
+        except Exception as e:  # noqa: BLE001 - any failure: try the next host
+            log.warning(
+                "resolve via %s failed: %r; response tail: %r", host, e, text[-300:]
+            )
+    raise RuntimeError(f"cannot resolve content id {cid}")
+
+
+def load_source(src):
+    src = src.removeprefix("acestream://")
+    if re.fullmatch(r"[0-9a-fA-F]{40}", src):
+        t = Transport(resolve_content_id(src.lower()))
+        t.content_id = src.lower()
+        return t
+    if src.startswith(("http://", "https://")):
+        return Transport(http_get(src))
+    with open(src, "rb") as f:
+        return Transport(f.read())

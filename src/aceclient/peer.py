@@ -1,0 +1,156 @@
+"""One connection to a peer, speaking Ace's wire protocol."""
+
+import asyncio
+import collections
+import logging
+import struct
+import time
+
+from .config import cfg
+
+log = logging.getLogger("ace")
+
+PROTOCOL = b"AceStreamProtocol"
+CHOKE, UNCHOKE, INTERESTED, HAVE, BITFIELD, REQUEST, PIECE, EXTEND, PING, PONG = (
+    0,
+    1,
+    2,
+    4,
+    5,
+    6,
+    7,
+    0x14,
+    0x22,
+    0x23,
+)
+CLOSE = 0x0D  # peer is hanging up; payload may say why
+LOST = 0x0A  # peer dropped a piece from its window (same payload as HAVE)
+
+MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
+MAX_PONG = 1 << 24  # sanity limit on the padding a PING may ask us to send back
+
+
+class Peer:
+    def __init__(self, swarm, addr):
+        self.swarm, self.addr = swarm, addr
+        self.have, self.choked, self.pending = (
+            set(),
+            True,
+            {},
+        )  # pending: piece -> request time
+        self.writer = None
+        self.queue = (
+            collections.deque()
+        )  # (piece, chunk) assigned but not yet requested
+        self.inflight = set()  # (piece, chunk) requested, awaiting data
+        self.seen = collections.Counter()  # message ids received, for diagnostics
+        self.since = None  # when the handshake completed
+        self.closed_with = (
+            None  # payload of a CLOSE (0x0d) message, if the peer sent one
+        )
+
+    def send(self, msg_id, payload=b""):
+        self.writer.write(struct.pack(">IB", len(payload) + 1, msg_id) + payload)
+
+    async def run(self):
+        sw = self.swarm
+        reader, self.writer = await asyncio.wait_for(
+            asyncio.open_connection(*self.addr), cfg.peers.connect_timeout
+        )
+        try:
+            self.writer.write(
+                bytes([len(PROTOCOL)])
+                + PROTOCOL
+                + bytes(8)
+                + sw.t.infohash
+                + sw.peer_id
+            )
+            self.send(EXTEND, b"\x00" + sw.handshake)
+            self.send(INTERESTED)
+            hs = await asyncio.wait_for(reader.readexactly(1 + len(PROTOCOL) + 48), 20)
+            if hs[1 : 1 + len(PROTOCOL)] != PROTOCOL or hs[26:46] != sw.t.infohash:
+                raise ConnectionError("bad handshake")
+            log.info("connected to %s:%d", *self.addr)
+            self.since = time.monotonic()
+            keepalive = asyncio.create_task(self.keepalive())
+            try:
+                while True:
+                    (n,) = struct.unpack(
+                        ">I", await asyncio.wait_for(reader.readexactly(4), 120)
+                    )
+                    if n > MAX_MESSAGE:
+                        raise ConnectionError(f"oversized message ({n} bytes)")
+                    if n and self.on_message(await reader.readexactly(n)):
+                        sw.schedule()
+                    await self.writer.drain()
+            finally:
+                keepalive.cancel()
+        finally:
+            self.writer.close()
+
+    async def keepalive(self):
+        while True:
+            await asyncio.sleep(30)
+            self.writer.write(bytes(4))
+
+    def on_message(self, m):
+        """Handle one message; returns True when the scheduler should run."""
+        k = m[0]
+        self.seen[k] += 1
+        if k == CLOSE:
+            self.closed_with = m[1:300]
+            log.info("peer %s:%d sent CLOSE: %r", *self.addr, self.closed_with)
+        if k == PIECE:
+            idx, _ts, chunk = struct.unpack(">QdH", m[1:19])
+            self.inflight.discard((idx, chunk))
+            done = self.swarm.got_chunk(self, idx, chunk, m[19:])
+            self.pump()
+            return done
+        if k == HAVE:
+            self.have.add(struct.unpack(">Q", m[1:9])[0])
+        elif k == LOST:  # never ask for these again
+            for i in range(1, len(m) - 7, 8):
+                self.have.discard(struct.unpack(">Q", m[i : i + 8])[0])
+        elif k == BITFIELD:
+            first, count = struct.unpack(">QI", m[1:13])
+            if count > len(m[13:]) * 8:
+                return False  # malformed: ignore rather than drop the peer
+            bits = int.from_bytes(m[13:], "big") >> (len(m[13:]) * 8 - count)
+            self.have.update(
+                first + i for i in range(count) if bits >> (count - 1 - i) & 1
+            )
+        elif k == CHOKE:
+            self.choked = True
+            for idx in list(self.pending):
+                self.forget(idx)
+        elif k == UNCHOKE:
+            self.choked = False
+        elif k == PING:  # bandwidth probe, sent every ~10 s
+            # the PONG must carry exactly the requested padding (~1-2 s of the stream's
+            # bitrate): a short one gets us disconnected. Only absurd sizes are refused.
+            _seq, size = struct.unpack(">II", m[1:9])
+            log.debug("PING from %s:%d asks for %d bytes", *self.addr, size)
+            if size > MAX_PONG:
+                raise ConnectionError(f"absurd PING size {size}")
+            self.send(PONG, m[1:9] + bytes(size))
+            return False
+        return k in (HAVE, LOST, BITFIELD, CHOKE, UNCHOKE)
+
+    def request(self, idx):
+        """Assign a piece to this peer; its chunks go out as the pipeline drains."""
+        self.pending[idx] = time.monotonic()
+        self.queue.extend((idx, c) for c in range(self.swarm.t.n_chunks))
+        self.pump()
+
+    def pump(self):
+        while self.queue and len(self.inflight) < cfg.peers.max_inflight:
+            req = self.queue.popleft()
+            if req[0] in self.pending:
+                self.inflight.add(req)
+                self.send(REQUEST, struct.pack(">QH", *req))
+
+    def forget(self, idx):
+        """Stop expecting a piece from this peer (done elsewhere, timed out, choked)."""
+        self.pending.pop(idx, None)
+        self.queue = collections.deque(r for r in self.queue if r[0] != idx)
+        self.inflight = {r for r in self.inflight if r[0] != idx}

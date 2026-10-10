@@ -1,6 +1,6 @@
 # aceclient
 
-Cliente Ace Stream mínimo, solo para **live**. Todo el código está en un solo módulo (`src/aceclient/__init__.py`) y su única dependencia es `cryptography`.
+Cliente Ace Stream mínimo, solo para **live**. Su única dependencia es `cryptography`.
 
 ## Instalación
 
@@ -18,7 +18,7 @@ aceclient acestream://<content_id> --http 6878     # http://127.0.0.1:6878/
 aceclient canal.acelive -o out.ts                  # .acelive local o URL
 ```
 
-Opciones: `--peer HOST:PORT` añade peers a mano y `-v`/`-vv` activa el log.
+Opciones: `--peer HOST:PORT` añade peers a mano, `-v`/`-vv` activa el log y `-c config.toml` carga la configuración (ver abajo).
 
 En Windows PowerShell (anterior a 7.4) el `|` entre programas corrompe datos binarios. Usa `--http` o `cmd /c "... | mpv -"`.
 
@@ -30,18 +30,69 @@ aceclient --http 6878
 ```
 
 - Abre cada canal bajo demanda y lo comparte entre todos los que lo están viendo.
-- Deja de descargarlo cuando lleva 30 s sin nadie viéndolo.
-- El `200 OK` se manda con el primer vídeo. Si el canal muere antes (ningún peer contesta tras la primera ronda de trackers, ningún vídeo en los primeros 20 s, o 60 s sin vídeo una vez arrancado), responde `503`, y Dispatcharr puede pasar al siguiente stream.
+- Deja de descargarlo cuando lleva 30 s sin nadie viéndolo (`server.idle_close`).
+- El `200 OK` se manda con el primer vídeo. Si el canal muere antes (ningún peer contesta tras la primera ronda de trackers, ningún vídeo en los primeros 20 s (`stream.start_deadline`), o 60 s sin vídeo una vez arrancado (`stream.dead_after`)), responde `503`, y Dispatcharr puede pasar al siguiente stream.
 - Por defecto solo escucha en `127.0.0.1`. Para que llegue desde otra máquina de la LAN o desde Docker (Dispatcharr), añade `--bind 0.0.0.0`.
 - `--require-listed`: responde `503` al instante si el canal no está en el índice de canales vivos de Ace (ver abajo), sin esperar a los peers. Los canales no publicados en el buscador de Ace también se rechazan, así que conviene comprobar antes los tuyos con `--check`.
 
 ### Índice de canales vivos de Ace
 
-`https://api.acestream.me/all?api_version=1&api_key=test_api_key` devuelve los canales publicados en el buscador de Ace que siguen vivos, cada uno con su infohash y un `availability` entre 0,75 y 1. Los canales muertos desaparecen del índice. Se descarga entero (cacheado 5 min), así que Ace no sabe qué canal vas a ver.
+`https://api.acestream.me/all?api_version=1&api_key=test_api_key` devuelve los canales publicados en el buscador de Ace que siguen vivos, cada uno con su infohash y un `availability` entre 0,75 y 1. Los canales muertos desaparecen del índice. Se descarga entero, así que Ace no sabe qué canal vas a ver. Se descarga cuando hace falta (al abrir un canal con `--require-listed`) y se reutiliza 5 min (`index.ttl`). Si falla la descarga, se sigue usando la copia anterior y no se reintenta hasta pasado 1 min (`index.retry_after`).
 
 ```bash
 aceclient --check <content_id> [<content_id> ...]   # LISTED availability=0.98 / NOT LISTED
 ```
+
+## Configuración
+
+```bash
+aceclient -c config.toml --http 6878
+```
+
+`config.example.toml` lista todas las opciones con sus valores por defecto: puertos, plazos (`start_deadline`, `dead_after`, `idle_close`...), límites de peers, trackers y peers extra, el índice de Ace, la VPN y el nivel de log. Todas son opcionales. Los flags de la línea de comandos mandan sobre el fichero.
+
+El fichero se vuelve a leer cuando cambia (se mira cada segundo). Cada valor se aplica desde su siguiente uso (siguiente canal, siguiente ronda de trackers, siguiente petición...) sin reiniciar. La excepción son `server.port` y `server.bind`, que necesitan reinicio. Si el fichero nuevo tiene un error, se avisa en el log y se siguen usando los valores anteriores. Cada cambio aplicado se registra en el log (`config: stream.start_deadline = 15.0 (was 20.0)`).
+
+## Trackers por VPN (WireGuard), P2P directo
+
+Con `[vpn] source = "<IP local>"`, todo lo que no es P2P sale desde esa dirección: los anuncios a trackers (HTTP y UDP), la resolución de content ids (`torrentstream.*`) y el índice de Ace. Las conexiones con peers siguen por la ruta normal. Si esa dirección no existe (la VPN está caída), esas peticiones fallan en vez de salir por la conexión normal.
+
+Para que lo que sale desde esa dirección vaya por el túnel y lo demás no, el túnel va con su propia tabla de rutas y una regla por dirección de origen. Con ProtonVPN, descarga una configuración WireGuard desde la web de Proton y déjala así en `/etc/wireguard/proton.conf`:
+
+```ini
+[Interface]
+PrivateKey = ...
+Address = 10.2.0.2/32
+# sin la línea DNS: no queremos cambiar el DNS del sistema
+Table = 51820
+PostUp = ip rule add from 10.2.0.2 table 51820
+PreDown = ip rule del from 10.2.0.2 table 51820
+
+[Peer]
+PublicKey = ...
+AllowedIPs = 0.0.0.0/0
+Endpoint = ...
+```
+
+```bash
+sudo apt install wireguard-tools
+sudo systemctl enable --now wg-quick@proton
+curl --interface 10.2.0.2 https://ifconfig.me   # IP de Proton
+curl https://ifconfig.me                        # tu IP de siempre
+```
+
+Y en `config.toml`:
+
+```toml
+[vpn]
+source = "10.2.0.2"
+```
+
+Notas:
+
+- `Table = 51820` hace que `wg-quick` meta la ruta por defecto del túnel en esa tabla y no en la principal, así que el resto del sistema no pasa por la VPN.
+- Si el primer `curl` no responde, mira `sysctl net.ipv4.conf.all.rp_filter`. Con `1` (estricto), el kernel puede descartar las respuestas que llegan por el túnel; con `2` (laxo) funciona.
+- Las consultas DNS siguen usando el resolvedor del sistema. Si tu operador también bloquea por DNS, cambia el DNS del sistema.
 
 ## Protocolo (engine 3.2.11)
 
@@ -96,6 +147,22 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 ```bash
 uv run ruff check && uv run ruff format --check
 ```
+
+Código en `src/aceclient/`:
+
+| módulo | qué hace |
+|---|---|
+| `cli.py` | argumentos, `--check`, salida a stdout/fichero |
+| `config.py` | ajustes por defecto, `-c config.toml` y su recarga en caliente |
+| `server.py` | servidor HTTP compatible con el engine |
+| `channel.py` | un canal abierto y el reparto del stream a sus clientes |
+| `swarm.py` | descarga de un stream: peers, trackers, orden de piezas, cuándo darlo por muerto |
+| `peer.py` | conexión con un peer (wire protocol) |
+| `trackers.py` | anuncios HTTP y UDP (BEP 15) |
+| `transport.py` | ficheros `.acelive` y resolución de content ids |
+| `index.py` | índice de canales vivos de Ace |
+| `net.py` | HTTP/UDP para todo lo que no es P2P (respeta `vpn.source`) |
+| `bencode.py` | bencode |
 
 ## Ideas pendientes
 

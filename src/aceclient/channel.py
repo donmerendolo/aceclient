@@ -1,0 +1,106 @@
+"""A channel being downloaded and fanned out to its viewers."""
+
+import asyncio
+import logging
+
+from .config import cfg
+from .index import live_index
+from .swarm import ChannelDead, Swarm
+from .transport import load_source
+
+log = logging.getLogger("ace")
+
+
+class Output:
+    """Fan-out of the stream to consumers; each one starts on an MPEG-TS packet boundary."""
+
+    def __init__(self):
+        self.queues = set()
+
+    def __call__(self, data):
+        for q in list(self.queues):
+            if q.full():  # consumer stopped reading: cut it loose, don't buffer forever
+                self.drop(q)
+            else:
+                q.put_nowait(data)
+
+    def drop(self, q):
+        self.queues.discard(q)
+        while not q.empty():
+            q.get_nowait()
+        q.put_nowait(None)
+
+    def close(self):  # stream is over: disconnect every consumer
+        for q in list(self.queues):
+            self.drop(q)
+
+    async def consume(self, send):
+        q = asyncio.Queue(cfg.stream.output_backlog)
+        self.queues.add(q)
+
+        async def get():
+            data = await q.get()
+            if data is None:
+                raise ConnectionError("dropped (too slow or stream ended)")
+            return data
+
+        try:
+            buf = b""
+            while True:
+                buf += await get()
+                sync = next(
+                    (
+                        i
+                        for i in range(len(buf) - 376)
+                        if buf[i] == buf[i + 188] == buf[i + 376] == 0x47
+                    ),
+                    None,
+                )
+                if sync is not None:
+                    break
+                if len(buf) > 1 << 22:
+                    raise ValueError("no MPEG-TS sync in stream")
+            await send(buf[sync:])
+            while True:
+                await send(await get())
+        finally:
+            self.queues.discard(q)
+
+
+def parse_peers(peers):
+    return [(h, int(p)) for h, p in (x.rsplit(":", 1) for x in peers)]
+
+
+class Channel:
+    """One live stream being downloaded, shared by all its viewers."""
+
+    def __init__(self, t):
+        self.t, self.out = t, Output()
+        log.warning(
+            "%s  content_id=%s infohash=%s piece=%d bitrate=%d trackers=%s",
+            t.name,
+            t.content_id,
+            t.infohash.hex(),
+            t.piece_len,
+            t.bitrate,
+            t.trackers,
+        )
+        swarm = Swarm(t, parse_peers(cfg.peers.extra), self.out)
+        self.task = asyncio.create_task(swarm.run())
+        self.task.add_done_callback(self.ended)
+
+    def ended(self, task):
+        if not task.cancelled():
+            log.warning("channel %s ended: %s", self.t.content_id, task.exception())
+        self.out.close()
+
+    @classmethod
+    async def open(cls, source, require_listed=False):
+        t = await asyncio.to_thread(load_source, source)
+        if require_listed:
+            index = await asyncio.to_thread(live_index)
+            if index is not None and t.infohash.hex() not in index:
+                raise ChannelDead(
+                    f"{t.name.strip()}: not in Ace's index of live channels"
+                )
+        return cls(t)

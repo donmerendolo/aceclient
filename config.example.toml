@@ -1,0 +1,47 @@
+# aceclient settings. Use with: aceclient -c config.toml
+# Every key is optional; these are the defaults. Command-line flags win over the file.
+# The file is re-read when it changes: values apply from their next use (next channel,
+# next tracker round, next request...) without restarting, except server.port and
+# server.bind, which need a restart.
+
+[server]
+port = 0                 # HTTP server port (like --http); 0: no server
+bind = "127.0.0.1"       # 0.0.0.0 to allow LAN/Docker
+require_listed = false   # 503 at once for channels missing from Ace's index
+idle_close = 30.0        # seconds a channel keeps downloading after its last viewer leaves
+
+[stream]
+start_behind = 8.0       # seconds behind the newest piece to start playing
+start_deadline = 20.0    # no video this long after opening: give up (503)
+dead_after = 60.0        # no video for this long once playing: channel is dead
+stall_skip = 6.0         # skip a piece nobody has after this long
+stall_resync = 15.0      # no progress at all for this long: jump to the live edge
+output_backlog = 32      # pieces a slow viewer may lag behind before it is dropped
+
+[peers]
+extra = []               # ["host:port", ...] tried on every channel
+max_peers = 20           # established connections
+max_connecting = 60      # connection attempts in flight
+connect_timeout = 4.0
+retry_after = 30.0       # wait before retrying a peer that failed
+max_inflight = 50        # chunk requests outstanding per peer (the engine uses 50)
+request_timeout = 10.0   # give a requested piece to another peer after this
+window = 16              # pieces ahead of the playhead we request
+
+[trackers]
+extra = []               # tracker URLs announced on every channel, besides the channel's own
+timeouts = [2.0, 3.0]    # seconds per UDP attempt
+interval = 60.0          # between announce rounds while we have peers
+retry_interval = 15.0    # between rounds while we have none
+
+[index]
+ttl = 300.0              # how long a downloaded copy of Ace's index is used
+retry_after = 60.0       # after a failed download, wait this long before retrying
+
+[vpn]
+source = ""              # local address all non-P2P traffic leaves from (trackers,
+                         # content id resolution, Ace's index), e.g. "10.2.0.2" for a
+                         # WireGuard interface; "" for the default route. See the README.
+
+[log]
+level = "warning"        # warning, info or debug (-v / -vv override it)

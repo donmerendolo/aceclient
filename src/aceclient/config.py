@@ -1,0 +1,173 @@
+"""Settings: defaults < TOML file given with -c/--config < command-line flags.
+
+The file is re-read whenever it changes. Values are looked up when they are used,
+so a change applies from the next use on (next channel, next tracker round, next
+request...) without restarting; only server.port and server.bind need a restart.
+"""
+
+import asyncio
+import dataclasses
+import logging
+import os
+import re
+import tomllib
+from dataclasses import dataclass, field
+from typing import get_args, get_origin
+
+log = logging.getLogger("ace")
+
+
+@dataclass
+class Server:
+    port: int = 0  # HTTP server port; 0: no server
+    bind: str = "127.0.0.1"
+    require_listed: bool = False  # 503 at once for channels missing from Ace's index
+    idle_close: float = 30.0  # keep downloading this long after the last viewer leaves
+
+
+@dataclass
+class Stream:
+    start_behind: float = 8.0  # seconds behind the newest piece to start playing
+    start_deadline: float = 20.0  # no video this long after opening: give up (503)
+    dead_after: float = 60.0  # no video for this long once playing: channel is dead
+    stall_skip: float = 6.0  # skip a piece nobody has after this long
+    stall_resync: float = 15.0  # no progress at all for this long: jump to the edge
+    output_backlog: int = 32  # pieces a slow viewer may lag behind before it's dropped
+
+
+@dataclass
+class Peers:
+    extra: list[str] = field(default_factory=list)  # "host:port" tried on every channel
+    max_peers: int = 20  # established connections
+    max_connecting: int = 60  # connection attempts in flight
+    connect_timeout: float = 4.0
+    retry_after: float = 30.0  # wait before retrying a peer that failed
+    max_inflight: int = 50  # chunk requests outstanding per peer; the engine uses 50
+    request_timeout: float = 10.0  # give a requested piece to someone else after this
+    window: int = 16  # pieces ahead of the playhead we request
+
+
+@dataclass
+class Trackers:
+    extra: list[str] = field(default_factory=list)  # announced on every channel
+    timeouts: list[float] = field(default_factory=lambda: [2.0, 3.0])  # per UDP try
+    interval: float = 60.0  # between announce rounds while we have peers
+    retry_interval: float = 15.0  # between rounds while we have none
+
+
+@dataclass
+class Index:
+    ttl: float = 300.0  # how long a downloaded copy of Ace's index is used
+    retry_after: float = 60.0  # after a failed download, wait this long to retry
+
+
+@dataclass
+class Vpn:
+    # local address everything except P2P leaves from (trackers, content id
+    # resolution, Ace's index); "" for the default route. See the README.
+    source: str = ""
+
+
+@dataclass
+class Log:
+    level: str = "warning"  # warning, info or debug
+
+
+@dataclass
+class Settings:
+    server: Server = field(default_factory=Server)
+    stream: Stream = field(default_factory=Stream)
+    peers: Peers = field(default_factory=Peers)
+    trackers: Trackers = field(default_factory=Trackers)
+    index: Index = field(default_factory=Index)
+    vpn: Vpn = field(default_factory=Vpn)
+    log: Log = field(default_factory=Log)
+
+
+cfg = Settings()  # the live settings; modules read it at the moment they need a value
+RESTART_ONLY = {"server.port", "server.bind"}
+LEVELS = {"warning": logging.WARNING, "info": logging.INFO, "debug": logging.DEBUG}
+
+
+def coerce(value, tp, name):
+    if tp is float and isinstance(value, int | float) and not isinstance(value, bool):
+        return float(value)
+    if get_origin(tp) is list and isinstance(value, list):
+        (item,) = get_args(tp)
+        return [coerce(v, item, name) for v in value]
+    if isinstance(value, tp) and not (tp is int and isinstance(value, bool)):
+        return value
+    raise ValueError(f"{name}: expected {getattr(tp, '__name__', tp)}, got {value!r}")
+
+
+def parse(data):
+    """Settings from a dict shaped like the TOML file; unknown keys are errors."""
+    new = Settings()
+    for section, values in data.items():
+        sec = getattr(new, section, None)
+        if not dataclasses.is_dataclass(sec) or not isinstance(values, dict):
+            raise ValueError(f"unknown section [{section}]")
+        types = {f.name: f.type for f in dataclasses.fields(sec)}
+        for key, value in values.items():
+            if key not in types:
+                raise ValueError(f"unknown key {section}.{key}")
+            setattr(sec, key, coerce(value, types[key], f"{section}.{key}"))
+    if new.log.level not in LEVELS:
+        raise ValueError(f"log.level must be one of {', '.join(LEVELS)}")
+    if bad := [p for p in new.peers.extra if not re.fullmatch(r".+:\d+", p)]:
+        raise ValueError(f"peers.extra must be HOST:PORT, got {bad}")
+    return new
+
+
+def flat(s):
+    return {
+        f"{name}.{k}": v for name, sec in vars(s).items() for k, v in vars(sec).items()
+    }
+
+
+def apply(new, started):
+    """Copy new values into cfg in place, logging what changed."""
+    old = flat(cfg)
+    for name, sec in vars(new).items():
+        for k, v in vars(sec).items():
+            setattr(getattr(cfg, name), k, v)
+    logging.getLogger().setLevel(LEVELS[cfg.log.level])
+    if not started:
+        return
+    for key, value in flat(cfg).items():
+        if value != old[key]:
+            note = " (takes effect on restart)" if key in RESTART_ONLY else ""
+            log.warning("config: %s = %r (was %r)%s", key, value, old[key], note)
+
+
+class ConfigFile:
+    """A TOML settings file, re-applied whenever it changes."""
+
+    def __init__(self, path, override=lambda s: None):
+        self.path, self.override, self.stamp = path, override, None
+
+    def read(self):
+        st = os.stat(self.path)
+        self.stamp = (st.st_mtime_ns, st.st_size)
+        with open(self.path, "rb") as f:
+            new = parse(tomllib.load(f))
+        self.override(new)
+        return new
+
+    async def watch(self, every=1.0):
+        # polling a stat() is enough here: it needs no dependency and also sees
+        # editors that replace the file and bind mounts where inotify is silent
+        while True:
+            await asyncio.sleep(every)
+            try:
+                st = os.stat(self.path)
+            except OSError:
+                continue  # being replaced, or gone: keep the current values
+            if (st.st_mtime_ns, st.st_size) == self.stamp:
+                continue
+            try:
+                apply(self.read(), started=True)
+            except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
+                log.warning(
+                    "config %s not reloaded, keeping the old values: %s", self.path, e
+                )
