@@ -1,5 +1,6 @@
 # systemd service for aceclient, sandboxed so that even a compromised aceclient
-# can't touch your files or reach your LAN. Adjust the User=, paths and the
+# can't touch your files or reach your LAN. Adjust the User=, paths, the WireGuard
+# unit in After= (wg-quick@<name of the .conf in /etc/wireguard>) and the
 # IPAddressAllow= list, then:
 #   sudo cp contrib/aceclient.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now aceclient
