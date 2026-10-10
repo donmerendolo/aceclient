@@ -138,10 +138,12 @@ def resolve_content_id(cid):
             Transport(raw)  # must parse
             return raw
         except Exception as e:  # noqa: BLE001 - any failure: try the next host
-            log.warning(
+            # unknown ids get an empty answer from every host: keep that out of the
+            # default log, the final error says it once
+            log.info(
                 "resolve via %s failed: %r; response tail: %r", host, e, text[-300:]
             )
-    raise RuntimeError(f"cannot resolve content id {cid}")
+    raise RuntimeError(f"cannot resolve content id {cid} (no server knows it)")
 
 
 def load_source(src):

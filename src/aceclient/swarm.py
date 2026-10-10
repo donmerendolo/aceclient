@@ -20,6 +20,7 @@ log = logging.getLogger("ace")
 
 OUTLIER = 64  # ignore HAVE claims this many pieces beyond what most peers report
 NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, give up
+STATS_EVERY = 30.0  # seconds between status lines (with -v)
 
 
 class ChannelDead(Exception):
@@ -53,6 +54,9 @@ class Swarm:
         self.emitted_any = False
         self.rounds = 0  # completed tracker rounds
         self.answered = set()  # peers that ever completed a handshake (real ones)
+        self.newest = None  # live edge seen by the last schedule()
+        self.written = 0  # bytes of video written out
+        self.stats_at, self.stats_from = self.opened_at, (None, 0)  # (edge, written)
 
     def signed_handshake(self):
         # extended handshake must carry an ed25519 node_id + signature over sha256(bencoded dict)
@@ -111,8 +115,11 @@ class Swarm:
             self.progress_at = now
             log.info("starting at piece %d (newest %d)", self.next, newest)
         # flush in-order pieces
+        self.newest = newest
         while self.next in self.done:
-            self.out(self.done.pop(self.next))
+            data = self.done.pop(self.next)
+            self.out(data)
+            self.written += len(data)
             self.next += 1
             self.stall_since, self.progress_at = None, now
             self.emitted_at, self.emitted_any = now, True
@@ -237,6 +244,8 @@ class Swarm:
                 self.schedule()
             except Exception:
                 log.exception("scheduler error")
+            if now - self.stats_at >= STATS_EVERY:
+                self.stats(now)
             if dead := self.dead(now):
                 for t in tasks:
                     t.cancel()
@@ -248,6 +257,27 @@ class Swarm:
                 for t in tasks:
                     t.cancel()
                 raise
+
+    def stats(self, now):
+        """Log how far behind the live edge we are and whether we keep up with it."""
+        (edge0, written0), secs = self.stats_from, now - self.stats_at
+        self.stats_at, self.stats_from = now, (self.newest, self.written)
+        if self.newest is None or self.next is None:
+            return
+        out = (self.written - written0) / secs / 1e3
+        live = ""
+        if edge0 is not None and self.newest > edge0:
+            rate = (self.newest - edge0) * self.t.content_len / secs
+            behind = (self.newest + 1 - self.next) * self.t.content_len / rate
+            live = f", live {rate / 1e3:.0f} KB/s, {behind:.0f}s behind the live edge"
+        log.info(
+            "%s: out %.0f KB/s%s, %d peers (%d unchoked)",
+            self.t.content_id[:8],
+            out,
+            live,
+            sum(p.since is not None for p in self.connected.values()),
+            sum(not p.choked for p in self.connected.values()),
+        )
 
     def dead(self, now):
         """Why the channel should be given up on, or None."""
