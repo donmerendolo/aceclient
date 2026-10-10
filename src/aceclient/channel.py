@@ -4,7 +4,7 @@ import asyncio
 import logging
 
 from .config import cfg
-from .index import live_index
+from .index import describe, live_index
 from .swarm import ChannelDead, Swarm
 from .transport import load_source
 
@@ -74,7 +74,7 @@ def parse_peers(peers):
 class Channel:
     """One live stream being downloaded, shared by all its viewers."""
 
-    def __init__(self, t):
+    def __init__(self, t, index):
         self.t, self.out = t, Output()
         log.warning(
             "%s  content_id=%s infohash=%s piece=%d bitrate=%d trackers=%s",
@@ -85,6 +85,7 @@ class Channel:
             t.bitrate,
             t.trackers,
         )
+        log.warning("%s: %s", t.content_id[:8], describe(index, t.infohash))
         swarm = Swarm(t, parse_peers(cfg.peers.extra), self.out)
         self.task = asyncio.create_task(swarm.run())
         self.task.add_done_callback(self.ended)
@@ -96,11 +97,11 @@ class Channel:
 
     @classmethod
     async def open(cls, source, require_listed=False):
-        t = await asyncio.to_thread(load_source, source)
-        if require_listed:
-            index = await asyncio.to_thread(live_index)
-            if index is not None and t.infohash.hex() not in index:
-                raise ChannelDead(
-                    f"{t.name.strip()}: not in Ace's index of live channels"
-                )
-        return cls(t)
+        # the index is downloaded alongside the transport file (or comes from the
+        # cache), so looking the channel up costs no extra wait
+        t, index = await asyncio.gather(
+            asyncio.to_thread(load_source, source), asyncio.to_thread(live_index)
+        )
+        if require_listed and index is not None and t.infohash.hex() not in index:
+            raise ChannelDead(f"{t.name.strip()}: not in Ace's index of live channels")
+        return cls(t, index)

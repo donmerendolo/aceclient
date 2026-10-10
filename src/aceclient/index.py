@@ -15,7 +15,7 @@ from .net import http_get
 log = logging.getLogger("ace")
 
 INDEX_URL = "https://api.acestream.me/all?api_version=1&api_key=test_api_key"
-_data = None  # {infohash hex: (availability, updated_at, name)}
+_data = None  # {infohash hex: entry dict as the API returns it}
 _next_fetch = 0.0  # monotonic time after which the index is downloaded again
 
 
@@ -26,17 +26,27 @@ def live_index():
         return _data
     try:
         items = json.loads(http_get(INDEX_URL, 15))
-        _data = {
-            i["infohash"]: (
-                i.get("availability", 0),
-                i.get("availability_updated_at", 0),
-                i.get("name", ""),
-            )
-            for i in items
-        }
+        _data = {i["infohash"]: i for i in items}
         _next_fetch = time.monotonic() + cfg.index.ttl
     except Exception as e:  # noqa: BLE001 - the index is only a hint
         # keep whatever we had, and don't make every channel wait on a dead API
         log.warning("cannot fetch Ace's channel index: %r", e)
         _next_fetch = time.monotonic() + cfg.index.retry_after
     return _data
+
+
+def describe(index, infohash):
+    """One line with what Ace's index says about a channel."""
+    if index is None:
+        return "Ace's index unavailable"
+    e = index.get(infohash.hex())
+    if not e:
+        return "not in Ace's index of live channels"
+    age = (time.time() - e.get("availability_updated_at", 0)) / 60
+    parts = [f"availability {e.get('availability', 0):.2f} (updated {age:.0f} min ago)"]
+    if e.get("bitrate"):
+        parts.append(f"bitrate {e['bitrate'] / 1e3:.0f} KB/s")
+    for key in ("categories", "country", "language"):
+        if e.get(key):
+            parts.append(f"{key} {','.join(e[key])}")
+    return "listed in Ace's index: " + ", ".join(parts)

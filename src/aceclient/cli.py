@@ -15,19 +15,18 @@ import logging
 import os
 import re
 import sys
-import time
 import tomllib
 
 from .channel import Channel
 from .config import ConfigFile, Settings, apply, cfg
-from .index import live_index
+from .index import describe, live_index
 from .server import serve_http
 from .swarm import ChannelDead
 from .transport import load_source
 
 
 def check(sources):
-    """Print whether each channel is in Ace's index of live channels."""
+    """Print what Ace's index of live channels says about each channel."""
     index = live_index()
     for src in sources:
         try:
@@ -35,15 +34,7 @@ def check(sources):
         except Exception as e:  # noqa: BLE001 - report and go on with the next one
             print(f"{src}  cannot resolve: {e}")
             continue
-        entry = (index or {}).get(t.infohash.hex())
-        if index is None:
-            state = "index unavailable"
-        elif entry:
-            age = (time.time() - entry[1]) / 60
-            state = f"LISTED availability={entry[0]:.2f} (updated {age:.0f} min ago)"
-        else:
-            state = "NOT LISTED"
-        print(f"{t.content_id}  {state}  {t.name.strip()}")
+        print(f"{t.content_id}  {t.name.strip()}\n    {describe(index, t.infohash)}")
 
 
 async def main_async(args, config):

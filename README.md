@@ -37,10 +37,10 @@ aceclient --http 6878
 
 ### Índice de canales vivos de Ace
 
-`https://api.acestream.me/all?api_version=1&api_key=test_api_key` devuelve los canales publicados en el buscador de Ace que siguen vivos, cada uno con su infohash y un `availability` entre 0,75 y 1. Los canales muertos desaparecen del índice. Se descarga entero, así que Ace no sabe qué canal vas a ver. Se descarga cuando hace falta (al abrir un canal con `--require-listed`) y se reutiliza 5 min (`index.ttl`). Si falla la descarga, se sigue usando la copia anterior y no se reintenta hasta pasado 1 min (`index.retry_after`).
+`https://api.acestream.me/all?api_version=1&api_key=test_api_key` devuelve los canales publicados en el buscador de Ace que siguen vivos, cada uno con su infohash y un `availability` entre 0,75 y 1. Los canales muertos desaparecen del índice. Se descarga entero, así que Ace no sabe qué canal vas a ver. Se descarga al abrir un canal, a la vez que su transport file, y se reutiliza 5 min (`index.ttl`). Al abrir cada canal, el log muestra lo que dice el índice sobre él: `availability`, hace cuánto se actualizó, y, si el índice los trae, `bitrate`, categorías, país e idioma. El `bitrate` del índice es el que declara el canal, que puede no coincidir con el real. Si falla la descarga, se sigue usando la copia anterior y no se reintenta hasta pasado 1 min (`index.retry_after`).
 
 ```bash
-aceclient --check <content_id> [<content_id> ...]   # LISTED availability=0.98 / NOT LISTED
+aceclient --check <content_id> [<content_id> ...]   # lo mismo que sale en el log al abrir cada canal
 ```
 
 ## Configuración
