@@ -105,19 +105,27 @@ class Listener:
         self.server, self.public_ip, self.port, self.address = None, None, None, None
 
     async def handle(self, reader, writer):
+        addr = "%s:%d" % writer.get_extra_info("peername")[:2]  # noqa: UP031
         if self.handshaking >= MAX_HANDSHAKING:
             writer.close()
             return
         self.handshaking += 1
         try:
             hs = await asyncio.wait_for(reader.readexactly(HEADER_LEN), 10)
-        except (OSError, TimeoutError, asyncio.IncompleteReadError):
+        except (OSError, TimeoutError, asyncio.IncompleteReadError) as e:
+            log.info("incoming %s: no handshake (%r)", addr, e)
             writer.close()
             return
         finally:
             self.handshaking -= 1
-        swarm = swarms.get(hs[26:46]) if hs[1 : 1 + len(PROTOCOL)] == PROTOCOL else None
-        if swarm is None or not swarm.accept(reader, writer, hs):
+        if hs[1 : 1 + len(PROTOCOL)] != PROTOCOL:
+            log.info("incoming %s: not the Ace Stream protocol", addr)
+            writer.close()
+        elif (swarm := swarms.get(hs[26:46])) is None:
+            log.info("incoming %s: for a channel we don't have open", addr)
+            writer.close()
+        elif not swarm.accept(reader, writer, hs):
+            log.info("incoming %s: refused (already connected or full)", addr)
             writer.close()
 
 
