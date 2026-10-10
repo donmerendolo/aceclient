@@ -1,0 +1,52 @@
+# systemd service for aceclient, sandboxed so that even a compromised aceclient
+# can't touch your files or reach your LAN. Adjust the User=, paths and the
+# IPAddressAllow= list, then:
+#   sudo cp contrib/aceclient.service /etc/systemd/system/
+#   sudo systemctl daemon-reload && sudo systemctl enable --now aceclient
+#   journalctl -u aceclient -f
+[Unit]
+Description=aceclient (Ace Stream live client)
+After=network-online.target wg-quick@proton.service
+Wants=network-online.target
+
+[Service]
+User=donmerendolo
+WorkingDirectory=/home/donmerendolo/Desktop/aceclient
+# the venv's entry point directly (create it once with `uv sync`): `uv run` would
+# want to write to the project, which is read-only here
+ExecStart=/home/donmerendolo/Desktop/aceclient/.venv/bin/aceclient -c /home/donmerendolo/Desktop/aceclient/config.toml
+Restart=always
+RestartSec=5
+
+# no privileges, read-only filesystem, nothing it doesn't need
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+
+# network: no private address at all (your LAN, your router's admin page...) except
+# the ones listed below. Applies to this process only, in both directions.
+IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 fc00::/7 fe80::/10
+# - 10.2.0.0/24: the WireGuard tunnel (its NAT-PMP gateway is 10.2.0.1)
+# - the machines that play from aceclient's HTTP server (PC, Dispatcharr...)
+# - your DNS server if it is on the LAN (see /etc/resolv.conf; not needed if it
+#   says 127.0.0.53, i.e. systemd-resolved)
+IPAddressAllow=10.2.0.0/24 192.168.1.191 192.168.1.198
+
+[Install]
+WantedBy=multi-user.target

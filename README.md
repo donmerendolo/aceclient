@@ -118,6 +118,15 @@ Requisitos en Proton:
 
 En el log sale `listening for peers on 10.2.0.2:PUERTO` e `incoming peers reach us at IP_PROTON:PUERTO`. La línea de estado de cada canal (`-v`) dice cuántos peers han entrado así (`N incoming`). Si el servidor no da port forwarding, sale `port forwarding via 10.2.0.1 failed`, se reintenta cada 15 s, y mientras tanto todo funciona como sin él. Se puede activar y desactivar en caliente.
 
+### Firewall y aislamiento
+
+- **ufw.** Con `default deny incoming`, ufw tira las conexiones que llegan por el túnel. Hay que permitirlas: `sudo ufw allow in on proton proto tcp to 10.2.0.2`. Mejor todos los puertos que solo el reenviado, porque Proton puede cambiar el puerto al reconectar; Proton solo reenvía ese puerto, así que no se abre nada más.
+- **Aislamiento.** Si alguien encontrara un fallo en aceclient que le diera ejecución de código, lo que importa es que no pueda llegar a tu red. `contrib/aceclient.service` arranca aceclient con systemd:
+  - sin privilegios y con el sistema de ficheros en solo lectura;
+  - con `IPAddressDeny`, que bloquea, solo para ese proceso, todo el tráfico con redes privadas salvo el túnel y los equipos que reproducen (y el DNS si está en la LAN).
+
+  Ajusta el usuario, las rutas y la lista `IPAddressAllow` antes de instalarlo (instrucciones en el propio fichero).
+
 ## Protocolo (engine 3.2.11)
 
 Lo he sacado instrumentando el engine oficial (`live.so`, `Transport.so`, `CoreApp.so`, que son Cython con las cadenas ofuscadas) y validado contra él en local: un nodo emisor oficial (`--stream-source-node`), un cliente oficial y este cliente.

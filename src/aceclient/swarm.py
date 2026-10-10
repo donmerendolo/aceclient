@@ -322,9 +322,11 @@ class Swarm:
 
     def dead(self, now):
         """Why the channel should be given up on, or None."""
+        peers = self.connected.values()
         state = (
-            f"{len(self.connected)} peers, "
-            f"{sum(not p.choked for p in self.connected.values())} unchoked, "
+            f"{sum(p.since is not None for p in peers)} peers connected, "
+            f"{sum(not p.choked for p in peers)} unchoked, "
+            f"{sum(p.since is None for p in peers)} connecting, "
             f"{len(self.known)} known"
         )
         deadline = cfg.stream.start_deadline
