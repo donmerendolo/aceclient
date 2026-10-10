@@ -55,6 +55,7 @@ async def serve_http(fixed=None):
                     iter(re.findall(r"[0-9a-fA-F]{40}", url.path)), None
                 )
                 if not cid:
+                    outcome = "404, no content id in the URL"
                     return await send(
                         b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
                     )
