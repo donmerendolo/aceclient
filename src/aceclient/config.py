@@ -66,6 +66,10 @@ class Vpn:
     # local address everything except P2P leaves from (trackers, content id
     # resolution, Ace's index); "" for the default route. See the README.
     source: str = ""
+    # ask the VPN gateway for a forwarded port (NAT-PMP, as ProtonVPN does) and
+    # accept incoming peers on it, at `source`
+    port_forwarding: bool = False
+    gateway: str = "10.2.0.1"
 
 
 @dataclass
@@ -114,6 +118,8 @@ def parse(data):
             setattr(sec, key, coerce(value, types[key], f"{section}.{key}"))
     if new.log.level not in LEVELS:
         raise ValueError(f"log.level must be one of {', '.join(LEVELS)}")
+    if new.vpn.port_forwarding and not new.vpn.source:
+        raise ValueError("vpn.port_forwarding needs vpn.source (the tunnel address)")
     if bad := [p for p in new.peers.extra if not re.fullmatch(r".+:\d+", p)]:
         raise ValueError(f"peers.extra must be HOST:PORT, got {bad}")
     return new

@@ -20,6 +20,7 @@ import tomllib
 from .channel import Channel
 from .config import ConfigFile, Settings, apply, cfg
 from .index import describe, live_index
+from .listen import listener
 from .server import serve_http
 from .swarm import ChannelDead
 from .transport import load_source
@@ -38,7 +39,9 @@ def check(sources):
 
 
 async def main_async(args, config):
-    watcher = asyncio.create_task(config.watch()) if config else None
+    background = [asyncio.create_task(listener.run())]
+    if config:
+        background.append(asyncio.create_task(config.watch()))
     try:
         chan = await Channel.open(args.source) if args.source else None
         if cfg.server.port:
@@ -46,8 +49,8 @@ async def main_async(args, config):
             return
         await play(chan, args.output)
     finally:
-        if watcher:
-            watcher.cancel()
+        for t in background:
+            t.cancel()
 
 
 async def play(chan, output):

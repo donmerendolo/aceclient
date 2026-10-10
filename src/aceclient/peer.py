@@ -11,6 +11,8 @@ from .config import cfg
 log = logging.getLogger("ace")
 
 PROTOCOL = b"AceStreamProtocol"
+HEADER_LEN = 1 + len(PROTOCOL) + 8 + 20  # + reserved bytes and infohash
+HANDSHAKE_LEN = HEADER_LEN + 20  # + peer id
 CHOKE, UNCHOKE, INTERESTED, HAVE, BITFIELD, REQUEST, PIECE, EXTEND, PING, PONG = (
     0,
     1,
@@ -30,9 +32,14 @@ MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
 MAX_PONG = 1 << 24  # sanity limit on the padding a PING may ask us to send back
 
 
+class Duplicate(ConnectionError):
+    """The other end is us, or a peer we already have a connection with."""
+
+
 class Peer:
-    def __init__(self, swarm, addr):
-        self.swarm, self.addr = swarm, addr
+    def __init__(self, swarm, addr, incoming=False):
+        self.swarm, self.addr, self.incoming = swarm, addr, incoming
+        self.peer_id = None
         self.have, self.choked, self.pending = (
             set(),
             True,
@@ -52,11 +59,18 @@ class Peer:
     def send(self, msg_id, payload=b""):
         self.writer.write(struct.pack(">IB", len(payload) + 1, msg_id) + payload)
 
-    async def run(self):
+    async def run(self, incoming=None):
+        """Outgoing: connect to self.addr. Incoming: (reader, writer, their header).
+
+        The engine, when it is the one connecting, sends its peer id only after
+        our handshake arrives, so an incoming header comes without it."""
         sw = self.swarm
-        reader, self.writer = await asyncio.wait_for(
-            asyncio.open_connection(*self.addr), cfg.peers.connect_timeout
-        )
+        if incoming:
+            reader, self.writer, hs = incoming
+        else:
+            reader, self.writer = await asyncio.wait_for(
+                asyncio.open_connection(*self.addr), cfg.peers.connect_timeout
+            )
         try:
             self.writer.write(
                 bytes([len(PROTOCOL)])
@@ -65,12 +79,25 @@ class Peer:
                 + sw.t.infohash
                 + sw.peer_id
             )
-            self.send(EXTEND, b"\x00" + sw.handshake)
+            self.send(EXTEND, b"\x00" + sw.handshake())
             self.send(INTERESTED)
-            hs = await asyncio.wait_for(reader.readexactly(1 + len(PROTOCOL) + 48), 20)
+            if incoming:
+                hs += await asyncio.wait_for(reader.readexactly(20), 20)
+            else:
+                hs = await asyncio.wait_for(reader.readexactly(HANDSHAKE_LEN), 20)
             if hs[1 : 1 + len(PROTOCOL)] != PROTOCOL or hs[26:46] != sw.t.infohash:
                 raise ConnectionError("bad handshake")
-            log.info("connected to %s:%d", *self.addr)
+            self.peer_id = hs[46:66]
+            if self.peer_id == sw.peer_id:
+                raise Duplicate("that's us")
+            if any(
+                p is not self and p.peer_id == self.peer_id
+                for p in sw.connected.values()
+            ):
+                raise Duplicate("already connected to this peer")
+            log.info(
+                "connected to %s:%d%s", *self.addr, " (incoming)" if incoming else ""
+            )
             self.since = time.monotonic()
             keepalive = asyncio.create_task(self.keepalive())
             try:

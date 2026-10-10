@@ -42,6 +42,9 @@ retry_after = 60.0       # after a failed download, wait this long before retryi
 source = ""              # local address all non-P2P traffic leaves from (trackers,
                          # content id resolution, Ace's index), e.g. "10.2.0.2" for a
                          # WireGuard interface; "" for the default route. See the README.
+port_forwarding = false  # ask the VPN for a forwarded port (NAT-PMP, ProtonVPN) and accept
+                         # incoming peers on it, at `source`. See the README.
+gateway = "10.2.0.1"     # the VPN's NAT-PMP gateway (ProtonVPN: 10.2.0.1)
 
 [log]
 level = "warning"        # warning, info or debug (-v / -vv override it)

@@ -94,6 +94,32 @@ Notas:
 - Si el primer `curl` no responde, mira `sysctl net.ipv4.conf.all.rp_filter`. Con `1` (estricto), el kernel puede descartar las respuestas que llegan por el túnel; con `2` (laxo) funciona.
 - Las consultas DNS siguen usando el resolvedor del sistema. Si tu operador también bloquea por DNS, cambia el DNS del sistema.
 
+## Peers entrantes por la VPN (port forwarding de ProtonVPN)
+
+Casi todos los peers están detrás de NAT: no aceptan conexiones, y si nosotros tampoco las aceptamos, nunca llegamos a hablar con ellos. Con port forwarding, ellos pueden conectarse a nosotros. El puerto se abre en la IP de Proton, no en tu router ni en tu IP de casa.
+
+Con `[vpn] port_forwarding = true`, aceclient:
+
+- pide un puerto TCP a la pasarela de la VPN (`vpn.gateway`, en Proton `10.2.0.1`) por NAT-PMP y lo renueva cada 45 s;
+- escucha en ese puerto, en `vpn.source`, solo el protocolo de peers y solo para canales abiertos (mensajes de 2 MB como mucho, como mucho 64 conexiones a medio handshake y `peers.max_peers` por canal);
+- anuncia ese puerto a los trackers, que lo apuntan con la IP de Proton porque los anuncios salen por la VPN.
+
+Los peers que se conectan a nosotros llegan por la VPN. Los peers a los que nos conectamos nosotros siguen por la conexión normal.
+
+Requisitos en Proton:
+
+1. Un servidor con P2P (icono ⇆) y una configuración WireGuard generada con la opción **NAT-PMP (Port Forwarding)** activada. Al sustituir `/etc/wireguard/proton.conf`, mantén los cambios de la sección anterior (sin `DNS`, con `Table` y `PostUp`/`PreDown`) y reinicia con `sudo systemctl restart wg-quick@proton`.
+2. En `config.toml`:
+
+   ```toml
+   [vpn]
+   source = "10.2.0.2"
+   port_forwarding = true
+   gateway = "10.2.0.1"
+   ```
+
+En el log sale `listening for peers on 10.2.0.2:PUERTO` e `incoming peers reach us at IP_PROTON:PUERTO`. La línea de estado de cada canal (`-v`) dice cuántos peers han entrado así (`N incoming`). Si el servidor no da port forwarding, sale `port forwarding via 10.2.0.1 failed`, se reintenta cada 15 s, y mientras tanto todo funciona como sin él. Se puede activar y desactivar en caliente.
+
 ## Protocolo (engine 3.2.11)
 
 Lo he sacado instrumentando el engine oficial (`live.so`, `Transport.so`, `CoreApp.so`, que son Cython con las cadenas ofuscadas) y validado contra él en local: un nodo emisor oficial (`--stream-source-node`), un cliente oficial y este cliente.
@@ -118,7 +144,7 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 
 ### Wire protocol
 
-- Handshake: `\x11AceStreamProtocol` + 8 bytes a cero + infohash + peer_id (`R30------` + 11 caracteres).
+- Handshake: `\x11AceStreamProtocol` + 8 bytes a cero + infohash + peer_id (`R30------` + 11 caracteres). Cuando es el engine el que conecta, manda el peer_id solo después de recibir nuestro handshake.
 - Mensajes: `<u32 len><u8 id><payload>`.
 
 | id | mensaje | payload |
@@ -139,7 +165,7 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 ## Límites
 
 - Sin DHT, sin PEX, sin transports HLS/DASH ni VOD. Tampoco sube datos a otros peers.
-- No escucha conexiones entrantes. Muchos peers están detrás de NAT (dan timeout), así que en canales con pocos peers puede no encontrar a nadie que tenga vídeo aunque lo haya.
+- Sin port forwarding (ver arriba) no acepta conexiones entrantes. Muchos peers están detrás de NAT (dan timeout), así que en canales con pocos peers puede no encontrar a nadie que tenga vídeo aunque lo haya.
 - Validado en local contra el engine oficial 3.2.11 y probado en la red real con canales que funcionan.
 
 ## Desarrollo
@@ -159,6 +185,7 @@ Código en `src/aceclient/`:
 | `swarm.py` | descarga de un stream: peers, trackers, orden de piezas, cuándo darlo por muerto |
 | `peer.py` | conexión con un peer (wire protocol) |
 | `trackers.py` | anuncios HTTP y UDP (BEP 15) |
+| `listen.py` | port forwarding por NAT-PMP y peers entrantes |
 | `transport.py` | ficheros `.acelive` y resolución de content ids |
 | `index.py` | índice de canales vivos de Ace |
 | `net.py` | HTTP/UDP para todo lo que no es P2P (respeta `vpn.source`) |
@@ -166,6 +193,5 @@ Código en `src/aceclient/`:
 
 ## Ideas pendientes
 
-- `--listen PUERTO` (opcional, con port forwarding manual de un solo puerto TCP hacia la VM, sin UPnP): dejaría que los peers detrás de NAT se conecten a nosotros. Probablemente ayude en canales pequeños. La superficie expuesta sería solo el protocolo de peers (mensajes limitados a 2 MB, sin deserializar objetos ni tocar ficheros).
 - PEX: aprovechar el mensaje `PEERS` (0x0c) para descubrir más peers. Hace falta descifrar su formato binario.
 - MYINFO: los peers mandan uno por segundo y el cliente oficial también. No sé qué significan sus campos, así que no lo envío.

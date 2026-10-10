@@ -12,7 +12,8 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from .bencode import bencode
 from .config import cfg
-from .peer import Peer
+from .listen import listener, swarms
+from .peer import Duplicate, Peer
 from .trackers import announce
 from .transport import ENGINE_CODE
 
@@ -30,16 +31,18 @@ class ChannelDead(Exception):
 class Swarm:
     def __init__(self, transport, peers, out):
         self.t, self.out = transport, out
-        # port we announce (we never listen): fixed per stream so trackers keep one
+        # port we announce when not listening: fixed per stream so trackers keep one
         # entry for us instead of piling up a new one on every restart
-        self.port = 20000 + int.from_bytes(transport.infohash[:2], "big") % 40000
+        self.fixed_port = 20000 + int.from_bytes(transport.infohash[:2], "big") % 40000
         self.peer_id = (
             b"R30------"
             + "".join(
                 random.choices(string.ascii_letters + string.digits, k=11)
             ).encode()
         )
-        self.handshake = self.signed_handshake()
+        self.signed = (None, b"")  # (port, extended handshake) last signed
+        self.ignored = set()  # addresses that turned out to be us
+        self.tasks = set()
         self.known, self.connected, self.failed = (
             set(peers),
             {},
@@ -57,6 +60,22 @@ class Swarm:
         self.newest = None  # live edge seen by the last schedule()
         self.written = 0  # bytes of video written out
         self.stats_at, self.stats_from = self.opened_at, (None, 0)  # (edge, written)
+
+    @property
+    def port(self):
+        """Port we announce: the forwarded one while we accept incoming peers."""
+        return listener.port or self.fixed_port
+
+    def is_us(self, addr):
+        # trackers hand us back our own entry: our public IP with the port we announce
+        return (
+            addr in self.ignored or addr[1] == self.fixed_port or listener.is_us(addr)
+        )
+
+    def handshake(self):
+        if self.signed[0] != self.port:
+            self.signed = (self.port, self.signed_handshake())
+        return self.signed[1]
 
     def signed_handshake(self):
         # extended handshake must carry an ed25519 node_id + signature over sha256(bencoded dict)
@@ -181,10 +200,27 @@ class Swarm:
             if cands:
                 min(cands, key=lambda p: len(p.pending)).request(i)
 
-    async def connect(self, addr):
-        peer = self.connected[addr] = Peer(self, addr)
+    def accept(self, reader, writer, hs):
+        """Take an incoming connection; False if we don't want it."""
+        addr = writer.get_extra_info("peername")[:2]
+        established = sum(p.since is not None for p in self.connected.values())
+        if addr in self.connected or established >= cfg.peers.max_peers:
+            return False
+        task = asyncio.create_task(self.connect(addr, (reader, writer, hs)))
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+        return True
+
+    async def connect(self, addr, incoming=None):
+        peer = self.connected[addr] = Peer(self, addr, incoming is not None)
         try:
-            await peer.run()
+            await peer.run(incoming)
+        except Duplicate as e:
+            log.info("peer %s:%d: %s", *addr, e)
+            if e.args[0] == "that's us":
+                self.ignored.add(addr)
+                self.known.discard(addr)
+            self.failed[addr] = time.monotonic()
         except Exception as e:  # noqa: BLE001 - a bad peer must never take the client down
             detail = ""
             if (
@@ -209,8 +245,7 @@ class Swarm:
                 announce, url, self.t.infohash, self.peer_id, self.port
             )
             log.info("%s: %d peers", url, len(peers))
-            # trackers hand us back our own entry: same port, our public IP
-            self.known.update(a for a in peers if a[1] != self.port)
+            self.known.update(a for a in peers if not self.is_us(a))
         except Exception as e:  # noqa: BLE001 - a dead tracker is not fatal
             log.info("%s: %r", url, e)
 
@@ -225,7 +260,18 @@ class Swarm:
             )
 
     async def run(self):
-        tasks = {asyncio.create_task(self.trackers())}
+        swarms[self.t.infohash] = self
+        try:
+            await self.loop()
+        finally:
+            if swarms.get(self.t.infohash) is self:
+                del swarms[self.t.infohash]
+            for t in self.tasks:
+                t.cancel()
+
+    async def loop(self):
+        tasks = self.tasks
+        tasks.add(asyncio.create_task(self.trackers()))
         while True:
             now = time.monotonic()
             idle = [
@@ -239,7 +285,9 @@ class Swarm:
                 cfg.peers.max_connecting - (len(self.connected) - established),
             )
             for addr in idle[: max(0, slots)]:
-                tasks.add(asyncio.create_task(self.connect(addr)))
+                task = asyncio.create_task(self.connect(addr))
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
             try:
                 self.schedule()
             except Exception:
@@ -247,16 +295,8 @@ class Swarm:
             if now - self.stats_at >= STATS_EVERY:
                 self.stats(now)
             if dead := self.dead(now):
-                for t in tasks:
-                    t.cancel()
                 raise ChannelDead(dead)
-            tasks = {t for t in tasks if not t.done()}
-            try:
-                await asyncio.sleep(1)
-            except asyncio.CancelledError:
-                for t in tasks:
-                    t.cancel()
-                raise
+            await asyncio.sleep(1)
 
     def stats(self, now):
         """Log how far behind the live edge we are and whether we keep up with it."""
@@ -271,12 +311,13 @@ class Swarm:
             behind = (self.newest + 1 - self.next) * self.t.content_len / rate
             live = f", live {rate / 1e3:.0f} KB/s, {behind:.0f}s behind the live edge"
         log.info(
-            "%s: out %.0f KB/s%s, %d peers (%d unchoked)",
+            "%s: out %.0f KB/s%s, %d peers (%d unchoked, %d incoming)",
             self.t.content_id[:8],
             out,
             live,
             sum(p.since is not None for p in self.connected.values()),
             sum(not p.choked for p in self.connected.values()),
+            sum(p.incoming and p.since is not None for p in self.connected.values()),
         )
 
     def dead(self, now):
@@ -295,6 +336,7 @@ class Swarm:
             return f"no video for {cfg.stream.dead_after:.0f}s ({state})"
         if (
             self.rounds >= NO_PEERS_ROUNDS
+            and listener.port is None  # else peers may still connect to us
             and not self.answered
             and not self.connected
             and all(a in self.failed for a in self.known)
