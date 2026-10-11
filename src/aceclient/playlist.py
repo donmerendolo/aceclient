@@ -75,7 +75,7 @@ def live_only(text, name):
             live += 1
             out += [*lines, url]
     log.info(
-        "playlist %s: %d of %d Ace channels live (%d ids no server knows)",
+        "playlist %s: %d of %d Ace channels live (%d ids don't resolve to a live stream)",
         name,
         live,
         ace,

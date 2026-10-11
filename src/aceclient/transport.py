@@ -62,6 +62,8 @@ class Transport:
             bencode([[k, m[k]] for k in INFOHASH_KEYS if k in m])
         ).digest()
         self.name = m.get(b"name", b"").decode(errors="replace")
+        if b"piece_length" not in m:
+            raise ValueError(f"{self.name.strip()!r} is not a live stream (VOD/file?)")
         self.piece_len, self.chunk_len, self.bitrate = (
             m[b"piece_length"],
             m[b"chunk_length"],
@@ -135,14 +137,17 @@ def resolve_content_id(cid):
                     f"unverified response (signed={signed} "
                     f"sha1={hashlib.sha1(raw).hexdigest()} checksum={checksum!r})"
                 )
-            Transport(raw)  # must parse
-            return raw
         except Exception as e:  # noqa: BLE001 - any failure: try the next host
             # unknown ids get an empty answer from every host: keep that out of the
             # default log, the final error says it once
-            log.info(
+            log.debug(
                 "resolve via %s failed: %r; response tail: %r", host, e, text[-300:]
             )
+            continue
+        # a genuine answer: if it isn't a usable live stream, no other host will
+        # say otherwise
+        Transport(raw)
+        return raw
     raise RuntimeError(f"cannot resolve content id {cid} (no server knows it)")
 
 
