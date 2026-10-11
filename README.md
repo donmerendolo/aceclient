@@ -43,6 +43,25 @@ aceclient --http 6878
 aceclient --check <content_id> [<content_id> ...]   # lo mismo que sale en el log al abrir cada canal
 ```
 
+### Listas con solo los canales vivos (para Dispatcharr)
+
+aceclient puede servir tu lista M3U de canales Ace filtrada: solo con los que están en el índice de canales vivos de Ace en ese momento. Así Dispatcharr solo ve streams que funcionan, en vez de probarlos uno a uno.
+
+```toml
+[playlists.sources]
+lista = "https://example.org/lista.m3u"   # o la ruta de un fichero local
+```
+
+```text
+http://<ip de la VM>:6878/ace/playlist/lista.m3u
+```
+
+- Cada entrada se identifica por su content id (`acestream://<id>`, `...getstream?id=<id>` o `content_id=<id>`) o por su infohash (`infohash=<infohash>`).
+- El índice solo trae infohashes, así que cada content id se resuelve una vez a su infohash (la misma petición que al abrir el canal). La primera vez tarda unos segundos por lista; después sale de la caché, porque un id siempre corresponde al mismo infohash. Los ids que ningún servidor conoce se quitan y se reintentan cada 30 min (`playlists.unknown_retry`).
+- Las entradas que no son de Ace se dejan tal cual, igual que las líneas `#EXTINF` y demás directivas de cada entrada.
+- Si no se puede descargar el índice, se sirve la lista entera sin filtrar en vez de una vacía.
+- La lista original se descarga en cada petición (por la VPN, si está configurada), así que refleja sus cambios. En el log sale `playlist lista: N of M Ace channels live`.
+
 ## Configuración
 
 ```bash
@@ -195,6 +214,7 @@ Código en `src/aceclient/`:
 | `listen.py` | port forwarding por NAT-PMP y peers entrantes |
 | `transport.py` | ficheros `.acelive` y resolución de content ids |
 | `index.py` | índice de canales vivos de Ace |
+| `playlist.py` | listas M3U filtradas a los canales vivos |
 | `net.py` | dirección de salida (`vpn.source`) y HTTP/UDP para trackers, resolución e índice |
 | `bencode.py` | bencode |
 

@@ -74,6 +74,15 @@ class Vpn:
 
 
 @dataclass
+class Playlists:
+    # name -> URL or file of an M3U with Ace channels; served at
+    # /ace/playlist/<name>.m3u with only the channels in Ace's index of live ones
+    sources: dict[str, str] = field(default_factory=dict)
+    workers: int = 8  # content ids resolved in parallel the first time
+    unknown_retry: float = 1800.0  # seconds before retrying an id no server knew
+
+
+@dataclass
 class Log:
     level: str = "warning"  # warning, info or debug
 
@@ -86,6 +95,7 @@ class Settings:
     trackers: Trackers = field(default_factory=Trackers)
     index: Index = field(default_factory=Index)
     vpn: Vpn = field(default_factory=Vpn)
+    playlists: Playlists = field(default_factory=Playlists)
     log: Log = field(default_factory=Log)
 
 
@@ -100,6 +110,9 @@ def coerce(value, tp, name):
     if get_origin(tp) is list and isinstance(value, list):
         (item,) = get_args(tp)
         return [coerce(v, item, name) for v in value]
+    if get_origin(tp) is dict and isinstance(value, dict):
+        k_tp, v_tp = get_args(tp)
+        return {coerce(k, k_tp, name): coerce(v, v_tp, name) for k, v in value.items()}
     if isinstance(value, tp) and not (tp is int and isinstance(value, bool)):
         return value
     raise ValueError(f"{name}: expected {getattr(tp, '__name__', tp)}, got {value!r}")

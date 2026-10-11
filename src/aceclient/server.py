@@ -8,6 +8,7 @@ import urllib.parse
 
 from .channel import Channel
 from .config import cfg
+from .playlist import playlist
 from .swarm import ChannelDead
 
 log = logging.getLogger("ace")
@@ -46,10 +47,32 @@ async def serve_http(fixed=None):
             request = (await reader.readuntil(b"\r\n\r\n")).decode(errors="replace")
             method, target = request.split()[:2]
             log.info("%s %s %s", client, method, target)
+            url = urllib.parse.urlsplit(target)
+            if url.path.startswith("/ace/playlist/"):
+                name = url.path.removeprefix("/ace/playlist/").removesuffix(".m3u")
+                try:
+                    body = await asyncio.to_thread(playlist, name)
+                except Exception as e:  # noqa: BLE001 - reported to the HTTP client
+                    outcome = f"502, playlist {name}: {e!r}"
+                    return await send(
+                        b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"
+                    )
+                if body is None:
+                    outcome = f"404, no playlist {name!r} in the config"
+                    return await send(
+                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
+                    )
+                data = body.encode()
+                sent, outcome = len(data), f"playlist {name}"
+                return await send(
+                    b"HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl; charset=utf-8\r\n"
+                    b"Content-Length: %d\r\nConnection: close\r\n\r\n"
+                    % len(data)
+                    + (b"" if method == "HEAD" else data)
+                )
             if fixed:
                 chan = fixed
             else:
-                url = urllib.parse.urlsplit(target)
                 q = urllib.parse.parse_qs(url.query)
                 cid = (q.get("id") or q.get("content_id") or [None])[0] or next(
                     iter(re.findall(r"[0-9a-fA-F]{40}", url.path)), None
