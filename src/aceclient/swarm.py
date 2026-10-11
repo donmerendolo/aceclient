@@ -26,6 +26,7 @@ OUTLIER = 64  # ignore HAVE claims this many pieces beyond what most peers repor
 # channel can have several sources, each with its own (validly signed) numbering
 NUMBERING_GAP = 1000
 NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, give up
+PACE_WAIT = 3.0  # seconds the first video may wait for the real pace to be measured
 STATS_EVERY = 30.0  # seconds between status lines (with -v)
 
 
@@ -52,6 +53,8 @@ class Swarm:
         self.rates = collections.deque(maxlen=6)  # (time, received) once a second
         self.top_rate = 0
         self.start_piece = None
+        self.created = {}  # piece -> when the source made it (PIECE timestamps)
+        self.piece_secs = None  # real seconds per piece, once measured
         self.ignored = set()  # addresses that turned out to be us
         self.tasks = set()
         self.known, self.connected, self.failed = (
@@ -177,6 +180,39 @@ class Swarm:
             }
         )
 
+    def piece_time(self, idx, ts):
+        """Note when the source created a piece (Unix time in every PIECE message):
+        the declared bitrate can be way off, these give the real pace."""
+        if idx in self.created or len(self.created) > 64:
+            return
+        self.created[idx] = ts
+        if self.piece_secs is None and len(self.created) >= 2:
+            (i, a), (j, b) = min(self.created.items()), max(self.created.items())
+            if j > i and b > a:
+                self.piece_secs = (b - a) / (j - i)
+                self.restart_further_back()
+
+    def restart_further_back(self):
+        """The start was placed with the declared bitrate; with the real pace known,
+        and before any video went out, move it back to a real start_behind."""
+        if self.emitted_any or self.next is None or self.newest is None:
+            return
+        want = int(cfg.stream.start_behind / self.piece_secs)
+        peers = [p for p in self.connected.values() if p.have and not p.choked]
+        oldest = min((min(p.have) for p in peers), default=self.next)
+        start = max(self.newest - want, oldest)
+        if start < self.next:
+            log.info(
+                "real pace %.2f s/piece (declared %.2f): starting at piece %d, "
+                "%.0fs behind, instead of %d",
+                self.piece_secs,
+                self.t.content_len / self.t.bitrate,
+                start,
+                (self.newest - start) * self.piece_secs,
+                self.next,
+            )
+            self.next = self.start_piece = start
+
     def got_chunk(self, peer, idx, chunk, data):
         """Store a requested chunk; returns True when it completed a piece."""
         size = min(self.t.chunk_len, self.t.piece_len - chunk * self.t.chunk_len)
@@ -255,15 +291,22 @@ class Swarm:
         tops = sorted(max(p.have) for p in peers)
         # live edge: highest claim that isn't wildly beyond what most peers report
         newest = max(t for t in tops if t <= tops[len(tops) // 2] + OUTLIER)
-        behind = int(cfg.stream.start_behind * self.t.bitrate / self.t.content_len)
+        secs = self.piece_secs or self.t.content_len / self.t.bitrate  # declared pace
+        behind = int(cfg.stream.start_behind / secs)
         if self.next is None:
             self.next = max(newest - behind, min(min(p.have) for p in peers))
             self.start_piece = self.next
             self.progress_at = now
             log.info("starting at piece %d (newest %d)", self.next, newest)
-        # flush in-order pieces
+        # flush in-order pieces; the very first ones wait (3 s at most) until the
+        # real pace is known, in case the start has to move further back
         self.newest = newest
-        while self.next in self.done:
+        pacing = (
+            not self.emitted_any
+            and self.piece_secs is None
+            and now - self.opened_at < PACE_WAIT
+        )
+        while self.next in self.done and not pacing:
             data = self.done.pop(self.next)
             self.out(data)
             self.written += len(data)

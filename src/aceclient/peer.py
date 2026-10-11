@@ -147,7 +147,8 @@ class Peer:
             self.closed_with = m[1:300]
             log.info("peer %s:%d sent CLOSE: %r", *self.addr, self.closed_with)
         if k == PIECE:
-            idx, _ts, chunk = struct.unpack(">QdH", m[1:19])
+            idx, ts, chunk = struct.unpack(">QdH", m[1:19])
+            self.swarm.piece_time(idx, ts)
             self.inflight.discard((idx, chunk))
             done = self.swarm.got_chunk(self, idx, chunk, m[19:])
             self.pump()
