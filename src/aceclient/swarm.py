@@ -26,6 +26,7 @@ OUTLIER = 64  # ignore HAVE claims this many pieces beyond what most peers repor
 # channel can have several sources, each with its own (validly signed) numbering
 NUMBERING_GAP = 1000
 NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, give up
+PACE_SPAN = 2.0  # seconds of stream timestamps needed to measure the real pace
 PACE_WAIT = 3.0  # seconds the first video may wait for the real pace to be measured
 STATS_EVERY = 30.0  # seconds between status lines (with -v)
 
@@ -188,7 +189,9 @@ class Swarm:
         self.created[idx] = ts
         if self.piece_secs is None and len(self.created) >= 2:
             (i, a), (j, b) = min(self.created.items()), max(self.created.items())
-            if j > i and b > a:
+            # pieces fetched in a burst can carry nearly equal times (some sources
+            # stamp them so): only trust a span of a few seconds of the stream
+            if j > i and b - a >= PACE_SPAN:
                 self.piece_secs = (b - a) / (j - i)
                 self.restart_further_back()
 
