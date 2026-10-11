@@ -50,7 +50,9 @@ peers = true             # connect to peers through `source` as well; false: dir
 
 [playlists]
 workers = 8              # content ids resolved in parallel the first time a list is filtered
-unknown_retry = 1800.0   # seconds before retrying an id no server knew
+unknown_retry = 21600.0  # seconds before retrying an id no server knew
+cache_file = ""          # resolved ids kept across restarts; "" uses $STATE_DIRECTORY
+                         # (systemd StateDirectory=) if set, else memory only
 
 [playlists.sources]      # name = "URL or file of an M3U with Ace channels"; each one is served
                          # at /ace/playlist/<name>.m3u with only the channels that are live

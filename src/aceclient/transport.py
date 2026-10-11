@@ -114,12 +114,18 @@ def resolve_content_id(cid):
     q["_s"] = hashlib.sha1(
         "#".join(f"{k}={v}" for k, v in sorted(q.items())).encode() + REQUEST_SECRET
     ).hexdigest()
+    unknown = 0  # servers that answered with nothing: they don't know the id
     for host in RESOLVE_HOSTS:
         text = ""
         try:
             text = http_get(
                 f"http://{host}/gettorrent?{urllib.parse.urlencode(q)}"
             ).decode(errors="replace")
+            if not text.strip():
+                unknown += 1
+                if unknown >= 2:  # the hosts are mirrors: the rest won't know it either
+                    break
+                continue
             sig = re.search(r' sig="([0-9a-f]{40})"', text)
             body = text.replace(sig.group(0), "", 1) if sig else text
             root = ET.fromstring(body)

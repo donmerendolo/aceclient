@@ -7,8 +7,12 @@ Ace's index of live channels. Entries without an Ace id are kept as they are.
 
 import asyncio
 import concurrent.futures
+import contextlib
+import json
 import logging
+import os
 import re
+import threading
 import time
 
 from .config import cfg
@@ -21,6 +25,55 @@ log = logging.getLogger("ace")
 CONTENT_ID = re.compile(r"(?:acestream://|[?&](?:id|content_id)=)([0-9a-fA-F]{40})")
 INFOHASH = re.compile(r"[?&]infohash=([0-9a-fA-F]{40})")
 _infohashes = {}  # content id -> (infohash hex, or None if no server knew it; when)
+_loaded_from = None  # cache file already read into _infohashes
+_saved = 0  # resolved ids in the cache file
+
+
+def cache_file():
+    if cfg.playlists.cache_file:
+        return cfg.playlists.cache_file
+    state = os.environ.get("STATE_DIRECTORY", "").split(":")[0]
+    return os.path.join(state, "infohashes.json") if state else None
+
+
+def load_cache():
+    """Resolved ids from the cache file (once per file); the file is just a hint."""
+    global _loaded_from, _saved
+    path = cache_file()
+    if not path or path == _loaded_from:
+        return
+    _loaded_from = path
+    try:
+        with open(path, encoding="utf-8") as f:
+            saved = json.load(f)
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError) as e:
+        log.warning("ignoring the id cache %s: %r", path, e)
+        return
+    for cid, infohash in saved.items():
+        _infohashes.setdefault(cid, (infohash, time.monotonic()))
+    _saved = len(saved)
+    log.info("loaded %d resolved ids from %s", len(saved), path)
+
+
+def save_cache():
+    """Write the resolved ids (unknown ones are retried after a restart anyway)."""
+    global _saved
+    path = cache_file()
+    resolved = {cid: ih for cid, (ih, _) in _infohashes.items() if ih}
+    if not path or len(resolved) == _saved:
+        return
+    tmp = f"{path}.{threading.get_ident()}.tmp"  # lists may be filtered concurrently
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump(resolved, f)
+        os.replace(tmp, path)  # never leave a half-written cache behind
+        _saved = len(resolved)
+    except OSError as e:
+        log.warning("can't write the id cache %s: %r", path, e)
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
 
 
 def infohash_of(cid):
@@ -58,8 +111,10 @@ def live_only(text, name):
         return text
     header, blocks, trailer = entries(text)
     cids = {m.group(1).lower() for _, url in blocks if (m := CONTENT_ID.search(url))}
+    load_cache()
     with concurrent.futures.ThreadPoolExecutor(cfg.playlists.workers) as pool:
         resolved = dict(zip(cids, pool.map(infohash_of, cids), strict=True))
+    save_cache()
     out, live, ace, unknown = list(header), 0, 0, 0
     for lines, url in blocks:
         if m := INFOHASH.search(url):

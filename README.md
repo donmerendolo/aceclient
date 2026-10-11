@@ -57,7 +57,11 @@ http://<ip de la VM>:6878/ace/playlist/lista.m3u
 ```
 
 - Cada entrada se identifica por su content id (`acestream://<id>`, `...getstream?id=<id>` o `content_id=<id>`) o por su infohash (`infohash=<infohash>`).
-- El índice solo trae infohashes, así que cada content id se resuelve una vez a su infohash (la misma petición que al abrir el canal). La primera vez tarda unos segundos por lista; después sale de la caché, porque un id siempre corresponde al mismo infohash. Los ids que ningún servidor conoce se quitan y se reintentan cada 30 min (`playlists.unknown_retry`).
+- El índice solo trae infohashes, así que cada content id se resuelve una vez a su infohash (la misma petición que al abrir el canal). No hay forma de evitarlo: los dos son SHA-1 del transport file, así que uno no se puede sacar del otro sin el fichero, y la API pública de Ace no da content ids.
+  - La primera vez cuesta una petición por id. Si un id no existe, cuesta dos: con dos servidores que no lo conocen basta, porque son espejos.
+  - Después sale de la caché, porque un id siempre corresponde al mismo infohash.
+  - Los ids que ningún servidor conoce se quitan y se reintentan cada 6 h (`playlists.unknown_retry`).
+  - Con el servicio de `contrib/` (`StateDirectory=aceclient`), los ids resueltos se guardan en `/var/lib/aceclient/infohashes.json`, así que un reinicio no los vuelve a pedir. Otra ruta: `playlists.cache_file`.
 - Las entradas que no son de Ace se dejan tal cual, igual que las líneas `#EXTINF` y demás directivas de cada entrada.
 - Si no se puede descargar el índice, se sirve la lista entera sin filtrar en vez de una vacía.
 - La lista original se descarga en cada petición, así que refleja sus cambios. Si está en internet, va por la VPN (si está configurada). Si está en la propia máquina o en la LAN, va directa, porque la VPN no llega ahí.

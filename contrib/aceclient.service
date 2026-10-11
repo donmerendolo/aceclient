@@ -18,6 +18,9 @@ WorkingDirectory=/home/donmerendolo/Desktop/aceclient
 ExecStart=/home/donmerendolo/Desktop/aceclient/.venv/bin/aceclient -c /home/donmerendolo/Desktop/aceclient/config.toml
 Restart=always
 RestartSec=5
+# /var/lib/aceclient, writable despite the read-only filesystem: keeps the
+# content id -> infohash cache of the playlists across restarts
+StateDirectory=aceclient
 
 # no privileges, read-only filesystem, nothing it doesn't need
 NoNewPrivileges=yes
