@@ -22,6 +22,9 @@ from .transport import ENGINE_CODE
 log = logging.getLogger("ace")
 
 OUTLIER = 64  # ignore HAVE claims this many pieces beyond what most peers report
+# peers whose newest pieces are farther apart than this number pieces differently: a
+# channel can have several sources, each with its own (validly signed) numbering
+NUMBERING_GAP = 1000
 NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, give up
 STATS_EVERY = 30.0  # seconds between status lines (with -v)
 
@@ -201,17 +204,60 @@ class Swarm:
             peer.have.discard(idx)
         return True
 
+    def numberings(self, peers):
+        """Peers that have pieces, grouped by piece numbering."""
+        groups = []
+        for p in sorted((p for p in peers if p.have), key=lambda p: max(p.have)):
+            if groups and max(p.have) - max(groups[-1][-1].have) <= NUMBERING_GAP:
+                groups[-1].append(p)
+            else:
+                groups.append([p])
+        return groups
+
+    def ours(self, group):
+        return self.next is not None and any(
+            abs(max(p.have) - self.next) <= NUMBERING_GAP for p in group
+        )
+
+    def pick_numbering(self, groups, now):
+        """Stay with the numbering we are playing unless it stalled; else the one
+        whose peers are giving the most (unchoked, data received, size)."""
+        mine = [g for g in groups if self.ours(g)]
+        if mine and now - self.progress_at <= cfg.stream.stall_resync:
+            return mine[0]
+        return max(
+            groups,
+            key=lambda g: (
+                sum(not p.choked for p in g),
+                sum(p.got_bytes for p in g),
+                len(g),
+            ),
+        )
+
     def schedule(self):
-        peers = [p for p in self.connected.values() if p.writer]
-        tops = sorted(max(p.have) for p in peers if p.have)
-        if not tops:
+        now = time.monotonic()
+        groups = self.numberings(p for p in self.connected.values() if p.writer)
+        if not groups:
             return
+        peers = self.pick_numbering(groups, now)
+        if self.next is not None and not self.ours(peers):
+            log.warning(
+                "switching to the peers numbering pieces around %d (%d peers; ours stalled)",
+                max(max(p.have) for p in peers),
+                len(peers),
+            )
+            for p in self.connected.values():
+                for i in list(p.pending):
+                    p.forget(i)
+            self.chunks.clear()
+            self.done.clear()
+            self.next = None
+        tops = sorted(max(p.have) for p in peers)
         # live edge: highest claim that isn't wildly beyond what most peers report
         newest = max(t for t in tops if t <= tops[len(tops) // 2] + OUTLIER)
         behind = int(cfg.stream.start_behind * self.t.bitrate / self.t.content_len)
-        now = time.monotonic()
         if self.next is None:
-            self.next = max(newest - behind, min(min(p.have) for p in peers if p.have))
+            self.next = max(newest - behind, min(min(p.have) for p in peers))
             self.start_piece = self.next
             self.progress_at = now
             log.info("starting at piece %d (newest %d)", self.next, newest)
@@ -345,6 +391,9 @@ class Swarm:
         swarms[self.t.infohash] = self
         try:
             await self.loop()
+        except asyncio.CancelledError:  # closed (no viewers): say how it was going
+            self.log_peers(time.monotonic())
+            raise
         finally:
             if swarms.get(self.t.infohash) is self:
                 del swarms[self.t.infohash]
