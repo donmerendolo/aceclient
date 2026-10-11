@@ -60,7 +60,9 @@ http://<ip de la VM>:6878/ace/playlist/lista.m3u
 - El índice solo trae infohashes, así que cada content id se resuelve una vez a su infohash (la misma petición que al abrir el canal). La primera vez tarda unos segundos por lista; después sale de la caché, porque un id siempre corresponde al mismo infohash. Los ids que ningún servidor conoce se quitan y se reintentan cada 30 min (`playlists.unknown_retry`).
 - Las entradas que no son de Ace se dejan tal cual, igual que las líneas `#EXTINF` y demás directivas de cada entrada.
 - Si no se puede descargar el índice, se sirve la lista entera sin filtrar en vez de una vacía.
-- La lista original se descarga en cada petición (por la VPN, si está configurada), así que refleja sus cambios. En el log sale `playlist lista: N of M Ace channels live`.
+- La lista original se descarga en cada petición, así que refleja sus cambios. Si está en internet, va por la VPN (si está configurada). Si está en la propia máquina o en la LAN, va directa, porque la VPN no llega ahí.
+- Al arrancar, y luego cada 10 min, aceclient filtra todas las listas por su cuenta. Así los content ids ya están resueltos cuando Dispatcharr pide la lista, y responde al momento. En el log sale `playlist lista: N of M Ace channels live`.
+- Con el servicio de `contrib/` (aislado de la LAN), una lista servida desde la propia VM ponla como `http://127.0.0.1:PUERTO/...` (localhost no está bloqueado). Si está en otra máquina de la LAN, añade esa IP a `IPAddressAllow`.
 
 ## Configuración
 

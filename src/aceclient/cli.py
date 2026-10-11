@@ -21,6 +21,7 @@ from .channel import Channel
 from .config import ConfigFile, Settings, apply, cfg
 from .index import describe, live_index
 from .listen import listener
+from .playlist import keep_warm
 from .server import serve_http
 from .swarm import ChannelDead
 from .transport import load_source
@@ -40,6 +41,8 @@ def check(sources):
 
 async def main_async(args, config):
     background = [asyncio.create_task(listener.run())]
+    if cfg.server.port:
+        background.append(asyncio.create_task(keep_warm()))
     if config:
         background.append(asyncio.create_task(config.watch()))
     try:

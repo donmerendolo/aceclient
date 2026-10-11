@@ -1,13 +1,16 @@
 """Outgoing traffic helpers.
 
 Everything (peers too, see peer.py) leaves from cfg.vpn.source when it is set, so it
-all goes through a VPN and fails rather than leaks when the VPN is down. DNS still
-uses the system resolver.
+all goes through a VPN and fails rather than leaks when the VPN is down. HTTP to this
+machine or the LAN (a local playlist server) goes direct: the VPN can't reach it. DNS
+still uses the system resolver.
 """
 
 import functools
 import http.client
+import ipaddress
 import socket
+import urllib.parse
 import urllib.request
 
 from .config import cfg
@@ -19,15 +22,28 @@ def source():
     return (cfg.vpn.source, 0) if cfg.vpn.source else None
 
 
+def source_for(host):
+    """source(), except for this machine and the LAN, which the VPN can't reach."""
+    if not cfg.vpn.source:
+        return None
+    try:
+        ip = ipaddress.ip_address(socket.getaddrinfo(host, None)[0][4][0])
+    except (OSError, ValueError):
+        return source()
+    return None if ip.is_private or ip.is_loopback or ip.is_link_local else source()
+
+
 class _HTTP(urllib.request.HTTPHandler):
     def http_open(self, req):
-        conn = functools.partial(http.client.HTTPConnection, source_address=source())
+        via = source_for(urllib.parse.urlsplit(req.full_url).hostname)
+        conn = functools.partial(http.client.HTTPConnection, source_address=via)
         return self.do_open(conn, req)
 
 
 class _HTTPS(urllib.request.HTTPSHandler):
     def https_open(self, req):
-        conn = functools.partial(http.client.HTTPSConnection, source_address=source())
+        via = source_for(urllib.parse.urlsplit(req.full_url).hostname)
+        conn = functools.partial(http.client.HTTPSConnection, source_address=via)
         return self.do_open(conn, req, context=self._context)
 
 

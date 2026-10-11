@@ -5,6 +5,7 @@ opening the channel; the answer never changes, so it is kept) and looked up in
 Ace's index of live channels. Entries without an Ace id are kept as they are.
 """
 
+import asyncio
 import concurrent.futures
 import logging
 import re
@@ -81,6 +82,18 @@ def live_only(text, name):
         unknown,
     )
     return "\n".join([*out, *trailer]) + "\n"
+
+
+async def keep_warm(every=600.0):
+    """Filter every configured playlist now and then, so the content ids in them
+    are already resolved when Dispatcharr asks (the first pass can take a while)."""
+    while True:
+        for name in list(cfg.playlists.sources):
+            try:
+                await asyncio.to_thread(playlist, name)
+            except Exception as e:  # noqa: BLE001 - retried on the next pass
+                log.warning("playlist %s: %r", name, e)
+        await asyncio.sleep(every)
 
 
 def playlist(name):
