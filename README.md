@@ -189,8 +189,10 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 | 0x06 | REQUEST | `u64 pieza, u16 chunk` |
 | 0x07 | PIECE | `u64 pieza, f64 timestamp, u16 chunk, datos` |
 | 0x22 / 0x23 | PING / PONG | `u32 seq, u32 n`; el PONG repite esos 8 bytes y añade `n` bytes de relleno (medida de ancho de banda) |
-| 0x0b, 0x0c, 0x24 | MYINFO, PEERS, BROADCAST_V2 | se ignoran |
+| 0x0b | MYINFO | dict bencode con claves de una letra, cada segundo. Por cómo cambian sus valores: `b`/`c` velocidad de descarga, `d`/`e` velocidades máximas, `f` saltos desde el emisor, `g`/`i` primera pieza, `h` piezas que tiene, `j`/`r`/`s` última pieza, `p` ancho de banda medido con PING/PONG, `u=1` solo el emisor. aceclient manda el suyo con sus datos reales |
+| 0x0c, 0x24 | PEERS, BROADCAST_V2 | se ignoran |
 
+- aceclient manda el mismo EXTEND que el engine oficial como descargador: `ace_metadata_version`, `lsp`, `m` (`ut_metadata`), `mi` (estadísticas), `nt`, `p`, `platform`, `pv`, `stream_statuses`, `ts`, `tt`, `v` y `yourip` (la IP del otro peer tal como la vemos).
 - Firma del EXTEND: el dict incluye `node_id` (clave pública Ed25519) y `signature`. Primero se pone `signature = 64 bytes a cero` y se hace el bencode. La firma es `ed25519(sha256(bencode))`, y se sustituye en el bencode en el lugar del placeholder. Con `{m, v, pv}` más la firma basta.
 - Pieza = `piece_length` bytes, que son `contenido TS (piece_length - 96)` + firma RSA-768 PKCS#1 v1.5 de `sha1(contenido)`. Concatenando los contenidos en orden sale el MPEG-TS continuo; la salida arranca en el primer paquete TS alineado.
 
@@ -227,4 +229,3 @@ Código en `src/aceclient/`:
 ## Ideas pendientes
 
 - PEX: aprovechar el mensaje `PEERS` (0x0c) para descubrir más peers. Hace falta descifrar su formato binario.
-- MYINFO: los peers mandan uno por segundo y el cliente oficial también. No sé qué significan sus campos, así que no lo envío.

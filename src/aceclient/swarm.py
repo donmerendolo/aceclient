@@ -1,9 +1,11 @@
 """Downloading one live stream: finding peers, scheduling pieces, writing them in order."""
 
 import asyncio
+import collections
 import hashlib
 import logging
 import random
+import socket
 import string
 import time
 
@@ -40,7 +42,13 @@ class Swarm:
                 random.choices(string.ascii_letters + string.digits, k=11)
             ).encode()
         )
-        self.signed = (None, b"")  # (port, extended handshake) last signed
+        self.node_key = (
+            ed25519.Ed25519PrivateKey.generate()
+        )  # our node_id, signs EXTEND
+        self.received = 0  # bytes of chunk data received
+        self.rates = collections.deque(maxlen=6)  # (time, received) once a second
+        self.top_rate = 0
+        self.start_piece = None
         self.ignored = set()  # addresses that turned out to be us
         self.tasks = set()
         self.known, self.connected, self.failed = (
@@ -72,28 +80,98 @@ class Swarm:
             addr in self.ignored or addr[1] == self.fixed_port or listener.is_us(addr)
         )
 
-    def handshake(self):
-        if self.signed[0] != self.port:
-            self.signed = (self.port, self.signed_handshake())
-        return self.signed[1]
+    def handshake(self, peer_ip):
+        """Extended handshake, as the official engine (3.2.11) sends it as a downloader.
 
-    def signed_handshake(self):
-        # extended handshake must carry an ed25519 node_id + signature over sha256(bencoded dict)
-        key = ed25519.Ed25519PrivateKey.generate()
+        It must carry an ed25519 node_id and a signature over sha256 of the bencoded
+        dict (made with a zero placeholder in its place)."""
         placeholder = bytes(64)
         d = {
-            "m": {},
-            "p": self.port,
-            "v": ENGINE_CODE,
-            "pv": 2,
-            "platform": 2,
+            "ace_metadata_version": 1,
+            "lsp": -1,
+            "m": {"ut_metadata": 2},
+            "mi": {
+                "distance_from_source": -1,
+                "down_rate": 0,
+                "download_window_end": -1,
+                "is_accessible": int(listener.port is not None),
+                "live_window_size": 823,
+                "lsp": -1,
+                "mam": -1,
+                "max_piece": -1,
+                "min_piece": -1,
+                "peer_type": 0,
+                "ping_from_source": -1,
+                "position": -1,
+                "time_from_source": -1,
+                "top_session_up_rate": 0,
+                "top_up_rate": 0,
+                "up_rate": 0,
+                "upload_rating": 0,
+            },
+            "node_id": self.node_key.public_key().public_bytes(
+                Encoding.Raw, PublicFormat.Raw
+            ),
             "nt": 1,
+            "p": self.port,
+            "platform": 2,
+            "pv": 2,
             "signature": placeholder,
-            "node_id": key.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw),
+            "stream_statuses": {},
+            "ts": int(time.monotonic() - self.opened_at),
+            "tt": "bt",
+            "v": ENGINE_CODE,
         }
+        for family in (socket.AF_INET, socket.AF_INET6):
+            try:
+                d["yourip"] = socket.inet_pton(family, peer_ip)  # how we see them
+                break
+            except OSError:
+                pass
         raw = bencode(d)
-        return raw.replace(
-            bencode(placeholder), bencode(key.sign(hashlib.sha256(raw).digest()))
+        signature = self.node_key.sign(hashlib.sha256(raw).digest())
+        return raw.replace(bencode(placeholder), bencode(signature))
+
+    def rate(self):
+        """Download rate over the last few seconds, bytes/s."""
+        if len(self.rates) < 2:
+            return 0
+        (t0, b0), (t1, b1) = self.rates[0], self.rates[-1]
+        return int((b1 - b0) / (t1 - t0)) if t1 > t0 else 0
+
+    def myinfo(self):
+        """MYINFO (0x0b) payload: the stats the official engine sends every second.
+
+        Keys as it sends them; meanings inferred by watching their values: b/c
+        download rate, d/e top rates, f hops from the source, g/i first piece,
+        h pieces held, j/r/s last piece, p bandwidth measured by PING/PONG."""
+        last = self.next - 1 if self.next is not None else -1
+        first = self.start_piece if self.start_piece is not None else -1
+        held = max(0, min(823, last - first + 1)) if first >= 0 else 0
+        rate = self.rate()
+        return bencode(
+            {
+                "a": 0,
+                "b": rate,
+                "c": rate,
+                "d": self.top_rate,
+                "e": self.top_rate,
+                "f": 1,
+                "g": first,
+                "h": held,
+                "i": first,
+                "j": last,
+                "k": 0,
+                "l": -1,
+                "m": -1,
+                "n": 0,
+                "o": 0,
+                "p": 0,
+                "q": 1,
+                "r": last,
+                "s": last,
+                "t": -1,
+            }
         )
 
     def got_chunk(self, peer, idx, chunk, data):
@@ -105,6 +183,9 @@ class Swarm:
             or len(data) != size
         ):
             return False
+        self.received += len(data)
+        peer.got_chunks += 1
+        peer.got_bytes += len(data)
         parts = self.chunks.setdefault(idx, {})
         parts[chunk] = data
         if len(parts) < self.t.n_chunks:
@@ -131,6 +212,7 @@ class Swarm:
         now = time.monotonic()
         if self.next is None:
             self.next = max(newest - behind, min(min(p.have) for p in peers if p.have))
+            self.start_piece = self.next
             self.progress_at = now
             log.info("starting at piece %d (newest %d)", self.next, newest)
         # flush in-order pieces
@@ -292,10 +374,13 @@ class Swarm:
                 self.schedule()
             except Exception:
                 log.exception("scheduler error")
+            self.rates.append((now, self.received))
+            self.top_rate = max(self.top_rate, self.rate())
             if now - self.stats_at >= STATS_EVERY:
                 self.stats(now)
+                self.log_peers(now, logging.DEBUG)
             if dead := self.dead(now):
-                self.log_connecting(now)
+                self.log_peers(now)
                 raise ChannelDead(dead)
             await asyncio.sleep(1)
 
@@ -321,21 +406,48 @@ class Swarm:
             sum(p.incoming and p.since is not None for p in self.connected.values()),
         )
 
-    def log_connecting(self, now):
-        """Say what the attempts cut short by the channel's end were stuck on."""
-        stuck = [
-            f"{a[0]}:{a[1]} ("
-            + (
+    def describe_peer(self, addr, p, now):
+        ip, port = addr[:2]
+        if p.since is None:
+            how = (
                 f"TCP up {now - p.tcp_at:.0f}s, no handshake"
                 if p.tcp_at
                 else f"no TCP after {now - p.started:.0f}s"
             )
-            + ")"
+            return f"{ip}:{port} ({how})"
+        span = f" {min(p.have)}-{max(p.have)}" if p.have else ""
+        return (
+            f"{ip}:{port} ({'incoming, ' if p.incoming else ''}"
+            f"{'choked' if p.choked else 'unchoked'} for {now - p.since:.0f}s, "
+            f"has {len(p.have)} pieces{span}, asked {p.asked_chunks} chunks, "
+            f"got {p.got_chunks} ({p.got_bytes / 1e3:.0f} KB), "
+            f"{len(p.pending)} pieces pending)"
+        )
+
+    def log_peers(self, now, level=logging.INFO):
+        """What every peer was doing: why a channel ended, or how it is going."""
+        if not log.isEnabledFor(level):
+            return
+        for addr, p in self.connected.items():
+            if p.since is not None:
+                log.log(
+                    level,
+                    "%s: peer %s",
+                    self.t.content_id[:8],
+                    self.describe_peer(addr, p, now),
+                )
+        stuck = [
+            self.describe_peer(a, p, now)
             for a, p in self.connected.items()
             if p.since is None
         ]
         if stuck:
-            log.info("still connecting when the channel ended: %s", ", ".join(stuck))
+            log.log(
+                level,
+                "%s: still connecting: %s",
+                self.t.content_id[:8],
+                ", ".join(stuck),
+            )
 
     def dead(self, now):
         """Why the channel should be given up on, or None."""

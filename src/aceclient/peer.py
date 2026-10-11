@@ -27,6 +27,7 @@ CHOKE, UNCHOKE, INTERESTED, HAVE, BITFIELD, REQUEST, PIECE, EXTEND, PING, PONG =
     0x23,
 )
 CLOSE = 0x0D  # peer is hanging up; payload may say why
+MYINFO = 0x0B  # bencoded stats, sent about once a second
 LOST = 0x0A  # peer dropped a piece from its window (same payload as HAVE)
 
 MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
@@ -41,6 +42,7 @@ class Peer:
     def __init__(self, swarm, addr, incoming=False):
         self.swarm, self.addr, self.incoming = swarm, addr, incoming
         self.peer_id = None
+        self.asked_chunks = self.got_chunks = self.got_bytes = 0  # diagnostics
         self.have, self.choked, self.pending = (
             set(),
             True,
@@ -85,7 +87,7 @@ class Peer:
                 + sw.t.infohash
                 + sw.peer_id
             )
-            self.send(EXTEND, b"\x00" + sw.handshake())
+            self.send(EXTEND, b"\x00" + sw.handshake(self.addr[0]))
             self.send(INTERESTED)
             if incoming:
                 hs += await asyncio.wait_for(
@@ -110,6 +112,7 @@ class Peer:
             )
             self.since = time.monotonic()
             keepalive = asyncio.create_task(self.keepalive())
+            myinfo = asyncio.create_task(self.myinfo())
             try:
                 while True:
                     (n,) = struct.unpack(
@@ -122,8 +125,14 @@ class Peer:
                     await self.writer.drain()
             finally:
                 keepalive.cancel()
+                myinfo.cancel()
         finally:
             self.writer.close()
+
+    async def myinfo(self):
+        while True:  # like the official engine: our stats, every second
+            self.send(MYINFO, self.swarm.myinfo())
+            await asyncio.sleep(1)
 
     async def keepalive(self):
         while True:
@@ -185,6 +194,7 @@ class Peer:
             if req[0] in self.pending:
                 self.inflight.add(req)
                 self.send(REQUEST, struct.pack(">QH", *req))
+                self.asked_chunks += 1
 
     def forget(self, idx):
         """Stop expecting a piece from this peer (done elsewhere, timed out, choked)."""
