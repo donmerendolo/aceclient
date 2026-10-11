@@ -88,9 +88,13 @@ class Peer:
             self.send(EXTEND, b"\x00" + sw.handshake())
             self.send(INTERESTED)
             if incoming:
-                hs += await asyncio.wait_for(reader.readexactly(20), 20)
+                hs += await asyncio.wait_for(
+                    reader.readexactly(20), cfg.peers.handshake_timeout
+                )
             else:
-                hs = await asyncio.wait_for(reader.readexactly(HANDSHAKE_LEN), 20)
+                hs = await asyncio.wait_for(
+                    reader.readexactly(HANDSHAKE_LEN), cfg.peers.handshake_timeout
+                )
             if hs[1 : 1 + len(PROTOCOL)] != PROTOCOL or hs[26:46] != sw.t.infohash:
                 raise ConnectionError("bad handshake")
             self.peer_id = hs[46:66]

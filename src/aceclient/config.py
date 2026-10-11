@@ -41,6 +41,9 @@ class Peers:
     max_peers: int = 20  # established connections
     max_connecting: int = 60  # connection attempts in flight
     connect_timeout: float = 4.0
+    # TCP up but no handshake for this long: give up. Real peers answer in well
+    # under a second; some VPNs accept connections to unreachable peers themselves
+    handshake_timeout: float = 5.0
     retry_after: float = 30.0  # wait before retrying a peer that failed
     max_inflight: int = 50  # chunk requests outstanding per peer; the engine uses 50
     request_timeout: float = 10.0  # give a requested piece to someone else after this
