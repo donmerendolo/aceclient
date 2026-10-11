@@ -1,7 +1,7 @@
 """Incoming peer connections through a VPN's forwarded port (NAT-PMP, as ProtonVPN does).
 
-The VPN gateway gives us a public port on its address and forwards it to the same
-port on our tunnel address, where we listen. Only the peer protocol is served there,
+The VPN gateway gives us a public port on its address and forwards it to the port we
+listen on at our tunnel address (the "internal port" of the mapping). Only the peer protocol is served there,
 and only for channels we have open; nothing is exposed on the home connection.
 """
 
@@ -47,21 +47,24 @@ def natpmp(gateway, source, request, reply_len):
     raise TimeoutError(f"no NAT-PMP answer from {gateway}")
 
 
-def forward(gateway, source):
-    """Ask the gateway for a TCP port; returns (public IP, port)."""
+def forward(gateway, source, internal, public=0):
+    """Ask the gateway to forward a public TCP port (`public` if it can, else any)
+    to `internal` on our side; returns (public IP, public port, internal port)."""
     reply = natpmp(gateway, source, struct.pack(">BB", 0, 0), 12)
     public_ip = socket.inet_ntoa(reply[8:12])
-    # ProtonVPN style: internal port 1, any public port; the gateway then forwards the
-    # public port it picked to that same port on our side
-    reply = natpmp(gateway, source, struct.pack(">BBHHHI", 0, 2, 0, 1, 0, LIFETIME), 16)
-    (port,) = struct.unpack(">H", reply[10:12])
-    return public_ip, port
+    # ProtonVPN's guide asks for internal port 1, but its gateway does forward to the
+    # internal port asked for: with 1, peers arrive at port 1, where nobody listens
+    request = struct.pack(">BBHHHI", 0, 2, 0, internal, public, LIFETIME)
+    reply = natpmp(gateway, source, request, 16)
+    internal, public = struct.unpack(">HH", reply[8:12])
+    return public_ip, public, internal
 
 
 class Listener:
     def __init__(self):
         self.server = None
-        self.public_ip, self.port, self.address = None, None, None
+        self.address, self.local_port = None, None  # where we listen
+        self.public_ip, self.port = None, None  # where peers reach us (announced)
         self.handshaking = 0
 
     def is_us(self, addr):
@@ -76,14 +79,30 @@ class Listener:
                 log.warning("port forwarding off: not accepting incoming peers")
             if want and time.monotonic() >= renew_at:
                 try:
-                    public_ip, port = await asyncio.to_thread(
-                        forward, cfg.vpn.gateway, cfg.vpn.source
+                    if not self.server or self.address != cfg.vpn.source:
+                        await self.start(cfg.vpn.source)
+                    public_ip, port, internal = await asyncio.to_thread(
+                        forward,
+                        cfg.vpn.gateway,
+                        cfg.vpn.source,
+                        self.local_port,
+                        self.port or 0,
                     )
-                    if (port, cfg.vpn.source) != (self.port, self.address):
-                        await self.start(cfg.vpn.source, port)
-                    if public_ip != self.public_ip:
-                        log.warning("incoming peers reach us at %s:%d", public_ip, port)
-                    self.public_ip = public_ip
+                    if internal != self.local_port:
+                        log.warning(
+                            "the VPN forwards to port %d, not %d where we listen",
+                            internal,
+                            self.local_port,
+                        )
+                    if (public_ip, port) != (self.public_ip, self.port):
+                        log.warning(
+                            "incoming peers reach us at %s:%d (forwarded to %s:%d)",
+                            public_ip,
+                            port,
+                            self.address,
+                            self.local_port,
+                        )
+                    self.public_ip, self.port = public_ip, port
                     renew_at = time.monotonic() + RENEW_EVERY
                 except (OSError, ConnectionError) as e:
                     log.warning("port forwarding via %s failed: %r", cfg.vpn.gateway, e)
@@ -91,18 +110,20 @@ class Listener:
                     renew_at = time.monotonic() + RETRY_EVERY
             await asyncio.sleep(1)
 
-    async def start(self, address, port):
+    async def start(self, address):
         await self.stop()
-        self.server = await asyncio.start_server(self.handle, address, port)
-        self.address, self.port = address, port
-        log.warning("listening for peers on %s:%d", address, port)
+        self.server = await asyncio.start_server(self.handle, address, 0)
+        self.address = address
+        self.local_port = self.server.sockets[0].getsockname()[1]
+        log.warning("listening for peers on %s:%d", address, self.local_port)
 
     async def stop(self):
         if self.server:
             self.server.close()
             with contextlib.suppress(Exception):
                 await self.server.wait_closed()
-        self.server, self.public_ip, self.port, self.address = None, None, None, None
+        self.server, self.address, self.local_port = None, None, None
+        self.public_ip, self.port = None, None
 
     async def handle(self, reader, writer):
         addr = "%s:%d" % writer.get_extra_info("peername")[:2]  # noqa: UP031

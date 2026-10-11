@@ -125,9 +125,9 @@ Casi todos los peers están detrás de NAT: no aceptan conexiones, y si nosotros
 
 Con `[vpn] port_forwarding = true`, aceclient:
 
-- pide un puerto TCP a la pasarela de la VPN (`vpn.gateway`, en Proton `10.2.0.1`) por NAT-PMP y lo renueva cada 45 s;
-- escucha en ese puerto, en `vpn.source`, solo el protocolo de peers y solo para canales abiertos (mensajes de 2 MB como mucho, como mucho 64 conexiones a medio handshake y `peers.max_peers` por canal);
-- anuncia ese puerto a los trackers, que lo apuntan con la IP de Proton porque los anuncios salen por la VPN.
+- escucha en un puerto local de `vpn.source` y pide a la pasarela de la VPN (`vpn.gateway`, en Proton `10.2.0.1`) por NAT-PMP un puerto público reenviado a ese puerto local; lo renueva cada 45 s. (La guía de Proton pide el puerto interno 1, pero entonces Proton reenvía de verdad al puerto 1, donde no escucha nadie: hay que pedir el puerto donde se escucha);
+- en ese puerto local atiende solo el protocolo de peers y solo para canales abiertos (mensajes de 2 MB como mucho, como mucho 64 conexiones a medio handshake y `peers.max_peers` por canal);
+- anuncia el puerto público a los trackers, que lo apuntan con la IP de Proton porque los anuncios salen por la VPN.
 
 Requisitos en Proton:
 
@@ -141,7 +141,7 @@ Requisitos en Proton:
    gateway = "10.2.0.1"
    ```
 
-En el log sale `listening for peers on 10.2.0.2:PUERTO` e `incoming peers reach us at IP_PROTON:PUERTO`. La línea de estado de cada canal (`-v`) dice cuántos peers han entrado así (`N incoming`). Si el servidor no da port forwarding, sale `port forwarding via 10.2.0.1 failed`, se reintenta cada 15 s, y mientras tanto todo funciona como sin él. Se puede activar y desactivar en caliente.
+En el log sale `listening for peers on 10.2.0.2:LOCAL` e `incoming peers reach us at IP_PROTON:PÚBLICO (forwarded to 10.2.0.2:LOCAL)`. Para comprobarlo desde fuera, conecta al puerto público (`Test-NetConnection IP_PROTON -Port PÚBLICO`); con `log.level = "info"` sale `incoming …: no handshake`. La línea de estado de cada canal (`-v`) dice cuántos peers han entrado así (`N incoming`). Si el servidor no da port forwarding, sale `port forwarding via 10.2.0.1 failed`, se reintenta cada 15 s, y mientras tanto todo funciona como sin él. Se puede activar y desactivar en caliente.
 
 ### Firewall y aislamiento
 
