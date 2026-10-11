@@ -143,7 +143,8 @@ class Listener:
             log.info("incoming %s: not the Ace Stream protocol", addr)
             writer.close()
         elif (swarm := swarms.get(hs[26:46])) is None:
-            log.info("incoming %s: for a channel we don't have open", addr)
+            # peers keep trying channels we had open a while ago: routine, not news
+            log.debug("incoming %s: for a channel we don't have open", addr)
             writer.close()
         elif not swarm.accept(reader, writer, hs):
             log.info("incoming %s: refused (already connected or full)", addr)
