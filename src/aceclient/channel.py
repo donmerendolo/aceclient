@@ -1,7 +1,9 @@
 """A channel being downloaded and fanned out to its viewers."""
 
 import asyncio
+import collections
 import logging
+import time
 
 from .config import cfg
 from .index import describe, live_index
@@ -12,12 +14,21 @@ log = logging.getLogger("ace")
 
 
 class Output:
-    """Fan-out of the stream to consumers; each one starts on an MPEG-TS packet boundary."""
+    """Fan-out of the stream to consumers; each one starts on an MPEG-TS packet boundary.
+
+    The last stream.start_behind seconds are kept, so a viewer who joins a channel
+    already open (or Dispatcharr reconnecting) starts with the same cushion as the
+    first one, instead of right at the live edge where any delay is a stall."""
 
     def __init__(self):
         self.queues = set()
+        self.recent = collections.deque()  # (when, data) sent in the last seconds
 
     def __call__(self, data):
+        now = time.monotonic()
+        self.recent.append((now, data))
+        while now - self.recent[0][0] > cfg.stream.start_behind:
+            self.recent.popleft()
         for q in list(self.queues):
             if q.full():  # consumer stopped reading: cut it loose, don't buffer forever
                 self.drop(q)
@@ -36,6 +47,8 @@ class Output:
 
     async def consume(self, send):
         q = asyncio.Queue(cfg.stream.output_backlog)
+        for _, data in list(self.recent)[-(q.maxsize - 1) :]:
+            q.put_nowait(data)
         self.queues.add(q)
 
         async def get():
