@@ -33,6 +33,7 @@ aceclient --http 6878
 - Deja de descargarlo cuando lleva 30 s sin nadie viéndolo (`server.idle_close`).
 - El `200 OK` se manda con el primer vídeo. Si el canal muere antes (ningún peer contesta tras la primera ronda de trackers, ningún vídeo en los primeros 20 s (`stream.start_deadline`), o 60 s sin vídeo una vez arrancado (`stream.dead_after`)), responde `503`, y Dispatcharr puede pasar al siguiente stream.
 - Por defecto solo escucha en `127.0.0.1`. Para que llegue desde otra máquina de la LAN o desde Docker (Dispatcharr), añade `--bind 0.0.0.0`.
+- Solo acepta content ids (40 hex, con o sin `acestream://`); cualquier otra cosa en `id=` recibe `400`. Así nadie que llegue al servidor puede hacerle abrir URLs o ficheros locales. Para un `.acelive` o una URL, arráncalo con él como canal fijo (`aceclient canal.acelive --http 6878`).
 - `--require-listed`: responde `503` al instante si el canal no está en el índice de canales vivos de Ace (ver abajo), sin esperar a los peers. Los canales no publicados en el buscador de Ace también se rechazan, así que conviene comprobar antes los tuyos con `--check`.
 
 ### Índice de canales vivos de Ace
@@ -80,7 +81,7 @@ El fichero se vuelve a leer cuando cambia (se mira cada segundo). Cada valor se 
 
 ## Todo por VPN (WireGuard)
 
-Con `[vpn] source = "<IP local>"`, todo el tráfico de aceclient sale desde esa dirección: conexiones con peers, anuncios a trackers (HTTP y UDP), resolución de content ids (`torrentstream.*`) e índice de Ace. Tu IP de casa no aparece en ningún sitio. Si esa dirección no existe (la VPN está caída), todo falla en vez de salir por la conexión normal. El resto del sistema (y el servidor HTTP para Dispatcharr) no pasa por la VPN.
+Con `[vpn] source = "<IP local>"`, todo el tráfico de aceclient sale desde esa dirección: conexiones con peers, anuncios a trackers (HTTP y UDP), resolución de content ids (`torrentstream.*`) e índice de Ace. Tu IP de casa no aparece en ningún sitio. Si esa dirección no existe (la VPN está caída), todo falla en vez de salir por la conexión normal. Solo se aceptan URLs `http(s)`, también en redirecciones (urllib haría `ftp:` sin pasar por la VPN). La única excepción son las listas de `[playlists]` que estén en esta máquina o en la LAN, adonde la VPN no llega: esas se piden directamente. Las URLs que vienen de fuera (trackers del `.acelive`, redirecciones) nunca. El resto del sistema (y el servidor HTTP para Dispatcharr) no pasa por la VPN.
 
 Para que lo que sale desde esa dirección vaya por el túnel y lo demás no, el túnel va con su propia tabla de rutas y una regla por dirección de origen. Con ProtonVPN, descarga una configuración WireGuard desde la web de Proton y déjala así en `/etc/wireguard/proton.conf`:
 
@@ -158,10 +159,10 @@ Lo he sacado instrumentando el engine oficial (`live.so`, `Transport.so`, `CoreA
 
 ### content_id → transport file
 
-- `content_id`: id publicado del canal; la respuesta de `gettorrent` se da por buena si su firma (`sig`) y el nonce `r` cuadran, o si el fichero hashea al id.
+- `content_id`: id publicado del canal; la respuesta de `gettorrent` se da por buena si su firma (`sig`) y el nonce `r` cuadran, o si el fichero hashea al id. Ojo: no es una autenticación real. La clave de la firma viaja en todos los engines y va por HTTP sin cifrar (los servidores tienen el HTTPS con el certificado caducado), así que alguien en el camino (la salida de la VPN, por ejemplo) podría colar otro fichero. Sería grave solo en canales sin firma (`authmethod` no RSA): en los firmados, las piezas se verifican con la clave pública, que forma parte del infohash.
 - `GET http://s{1,2,3}.torrentstream.{info,net,org}/gettorrent?_n=3.2.11&_p=linux&_r=<rand>&_v=3021100&pid=<content_id>&_s=<firma>`
   - `_s = sha1("k=v#k=v#..." (claves ordenadas) + REQUEST_SECRET)`.
-- Respuesta: `<response sig=".." r="<_r>"><torrent>base64(acelive)</torrent><checksum>content_id</checksum></response>`
+- Respuesta: `<response sig=".." r="<_r>"><torrent>base64(acelive)</torrent><checksum>sha1(acelive)</checksum></response>`. El `checksum` no es el content id y no prueba nada: viene en la misma respuesta. El fichero devuelto tampoco hashea al content id (el id es del fichero publicado, no de esta copia).
   - `sig = sha1(xml_sin_el_atributo_sig + RESPONSE_SECRET)`.
 
 ### Transport file (`.acelive`)
@@ -206,7 +207,10 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 
 ```bash
 uv run ruff check && uv run ruff format --check
+uv run pytest
 ```
+
+Los tests (`tests/`) cubren lo que parsea datos de fuera: mensajes de peers, respuestas de `gettorrent`, URLs, el `id=` del servidor y el filtrado de listas.
 
 Código en `src/aceclient/`:
 

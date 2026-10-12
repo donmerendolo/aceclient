@@ -10,6 +10,7 @@ from .channel import Channel
 from .config import cfg
 from .playlist import playlist
 from .swarm import ChannelDead
+from .transport import content_id
 
 log = logging.getLogger("ace")
 
@@ -74,15 +75,22 @@ async def serve_http(fixed=None):
                 chan = fixed
             else:
                 q = urllib.parse.parse_qs(url.query)
-                cid = (q.get("id") or q.get("content_id") or [None])[0] or next(
+                given = (q.get("id") or q.get("content_id") or [None])[0] or next(
                     iter(re.findall(r"[0-9a-fA-F]{40}", url.path)), None
                 )
-                if not cid:
+                if not given:
                     outcome = "404, no content id in the URL"
                     return await send(
                         b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
                     )
-                cid = cid.lower()
+                # only content ids: anything else would be fetched or opened as a
+                # URL or a local file on behalf of whoever can reach this server
+                cid = content_id(given)
+                if not cid:
+                    outcome = f"400, not a content id: {given[:60]!r}"
+                    return await send(
+                        b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
+                    )
                 old = channels.get(cid)
                 if (
                     old is None
@@ -92,9 +100,12 @@ async def serve_http(fixed=None):
                     channels[cid] = asyncio.create_task(
                         Channel.open(cid, cfg.server.require_listed)
                     )
+                task = channels[cid]
                 try:
-                    chan = await asyncio.shield(channels[cid])
+                    chan = await asyncio.shield(task)
                 except Exception as e:  # noqa: BLE001 - reported to the HTTP client
+                    if channels.get(cid) is task:
+                        del channels[cid]  # the next request tries again
                     log.warning("cannot open %s: %s", cid, e)
                     outcome = f"cannot open: {e}"
                     status = (

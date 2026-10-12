@@ -136,13 +136,18 @@ def parse(data):
             if key not in types:
                 raise ValueError(f"unknown key {section}.{key}")
             setattr(sec, key, coerce(value, types[key], f"{section}.{key}"))
-    if new.log.level not in LEVELS:
+    return validate(new)
+
+
+def validate(s):
+    """Rules across values; checked again once command-line flags are applied."""
+    if s.log.level not in LEVELS:
         raise ValueError(f"log.level must be one of {', '.join(LEVELS)}")
-    if new.vpn.port_forwarding and not new.vpn.source:
+    if s.vpn.port_forwarding and not s.vpn.source:
         raise ValueError("vpn.port_forwarding needs vpn.source (the tunnel address)")
-    if bad := [p for p in new.peers.extra if not re.fullmatch(r".+:\d+", p)]:
-        raise ValueError(f"peers.extra must be HOST:PORT, got {bad}")
-    return new
+    if bad := [p for p in s.peers.extra if not re.fullmatch(r".+:\d+", p)]:
+        raise ValueError(f"peers must be HOST:PORT, got {bad}")
+    return s
 
 
 def flat(s):
@@ -178,7 +183,7 @@ class ConfigFile:
         with open(self.path, "rb") as f:
             new = parse(tomllib.load(f))
         self.override(new)
-        return new
+        return validate(new)
 
     async def watch(self, every=1.0):
         # polling a stat() is enough here: it needs no dependency and also sees

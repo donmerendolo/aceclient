@@ -2,6 +2,7 @@
 
 import asyncio
 import collections
+import concurrent.futures
 import hashlib
 import logging
 import random
@@ -26,6 +27,9 @@ OUTLIER = 64  # ignore HAVE claims this many pieces beyond what most peers repor
 # channel can have several sources, each with its own (validly signed) numbering
 NUMBERING_GAP = 1000
 NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, give up
+# announces block a thread for up to 10 s on a dead tracker: their own pool, so a
+# dozen dead ones can't hold up opening channels or serving playlists
+ANNOUNCE_POOL = concurrent.futures.ThreadPoolExecutor(16, "announce")
 PACE_SPAN = 2.0  # seconds of stream timestamps needed to measure the real pace
 PACE_WAIT = 3.0  # seconds the first video may wait for the real pace to be measured
 STATS_EVERY = 30.0  # seconds between status lines (with -v)
@@ -415,8 +419,8 @@ class Swarm:
 
     async def announce(self, url):
         try:
-            peers = await asyncio.to_thread(
-                announce, url, self.t.infohash, self.peer_id, self.port
+            peers = await asyncio.get_running_loop().run_in_executor(
+                ANNOUNCE_POOL, announce, url, self.t.infohash, self.peer_id, self.port
             )
             log.info("%s: %d peers", url, len(peers))
             self.known.update(a for a in peers if not self.is_us(a))

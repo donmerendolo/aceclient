@@ -18,7 +18,7 @@ import time
 from .config import cfg
 from .index import live_index
 from .net import http_get
-from .transport import Transport, resolve_content_id
+from .transport import Transport, UnknownContentId, resolve_content_id
 
 log = logging.getLogger("ace")
 
@@ -84,8 +84,11 @@ def infohash_of(cid):
         return known[0]
     try:
         infohash = Transport(resolve_content_id(cid)).infohash.hex()
-    except Exception:  # noqa: BLE001 - an id that doesn't resolve is just not live
+    except (UnknownContentId, ValueError):  # unknown id, or not a live stream
         infohash = None
+    except Exception as e:  # noqa: BLE001 - servers unreachable: ask again next time
+        log.debug("content id %s: %r", cid, e)
+        return None
     _infohashes[cid] = (infohash, time.monotonic())
     return infohash
 
@@ -157,7 +160,7 @@ def playlist(name):
     if source is None:
         return None
     if source.startswith(("http://", "https://")):
-        text = http_get(source, 30).decode("utf-8", errors="replace")
+        text = http_get(source, 30, lan_direct=True).decode("utf-8", errors="replace")
     else:
         with open(source, encoding="utf-8", errors="replace") as f:
             text = f.read()

@@ -1,0 +1,64 @@
+import pytest
+
+from aceclient import playlist
+from aceclient.transport import UnknownContentId
+
+A, B, C = "a" * 40, "b" * 40, "c" * 40
+LIVE_A, LIVE_C = "1" * 40, "3" * 40
+
+M3U = f"""#EXTM3U x-tvg-url="guide"
+#EXTINF:-1 tvg-id="a",Channel A
+http://host:6878/ace/getstream?id={A.upper()}
+#EXTINF:-1,Channel B (not live)
+acestream://{B}
+#EXTINF:-1,Channel C by infohash
+http://host:6878/ace/getstream?infohash={LIVE_C}
+#EXTINF:-1,Not Ace
+http://example.com/stream.m3u8
+#EXTINF:-1,Dead by infohash
+http://host:6878/ace/getstream?infohash={"9" * 40}
+"""
+
+
+@pytest.fixture(autouse=True)
+def fresh_cache(monkeypatch):
+    monkeypatch.setattr(playlist, "_infohashes", {})
+    monkeypatch.setattr(playlist, "load_cache", lambda: None)
+    monkeypatch.setattr(playlist, "save_cache", lambda: None)
+
+
+def test_keeps_live_and_non_ace(monkeypatch):
+    monkeypatch.setattr(playlist, "live_index", lambda: {LIVE_A: {}, LIVE_C: {}})
+    monkeypatch.setattr(playlist, "infohash_of", {A: LIVE_A, B: "2" * 40}.get)
+    assert playlist.live_only(M3U, "t") == (
+        '#EXTM3U x-tvg-url="guide"\n'
+        '#EXTINF:-1 tvg-id="a",Channel A\n'
+        f"http://host:6878/ace/getstream?id={A.upper()}\n"
+        "#EXTINF:-1,Channel C by infohash\n"
+        f"http://host:6878/ace/getstream?infohash={LIVE_C}\n"
+        "#EXTINF:-1,Not Ace\n"
+        "http://example.com/stream.m3u8\n"
+    )
+
+
+def test_unfiltered_without_index(monkeypatch):
+    monkeypatch.setattr(playlist, "live_index", lambda: None)
+    assert playlist.live_only(M3U, "t") == M3U
+
+
+def test_outage_is_not_cached(monkeypatch):
+    def down(cid):
+        raise RuntimeError("cannot resolve (9 servers failed)")
+
+    monkeypatch.setattr(playlist, "resolve_content_id", down)
+    assert playlist.infohash_of(A) is None
+    assert playlist._infohashes == {}
+
+
+def test_unknown_id_is_cached(monkeypatch):
+    def unknown(cid):
+        raise UnknownContentId(cid)
+
+    monkeypatch.setattr(playlist, "resolve_content_id", unknown)
+    assert playlist.infohash_of(A) is None
+    assert playlist._infohashes[A][0] is None

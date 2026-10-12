@@ -18,7 +18,7 @@ import sys
 import tomllib
 
 from .channel import Channel
-from .config import ConfigFile, Settings, apply, cfg
+from .config import ConfigFile, Settings, apply, cfg, validate
 from .index import describe, live_index
 from .listen import listener
 from .playlist import keep_warm
@@ -142,13 +142,14 @@ def main():
     override = overrides(args)
     config = ConfigFile(args.config, override) if args.config else None
     try:
-        settings = config.read() if config else Settings()
+        if config:
+            settings = config.read()
+        else:
+            settings = Settings()
+            override(settings)
+            validate(settings)
     except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
-        ap.error(f"config {args.config}: {e}")
-    if not config:
-        override(settings)
-    if bad := [p for p in settings.peers.extra if not re.fullmatch(r".+:\d+", p)]:
-        ap.error(f"peers must be HOST:PORT, got {bad}")
+        ap.error(f"config {args.config}: {e}" if config else str(e))
     logging.basicConfig(
         format="%(asctime)s %(message)s" if not args.check else "%(message)s",
         stream=sys.stderr,

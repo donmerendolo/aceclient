@@ -1,0 +1,63 @@
+import struct
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from aceclient.peer import BITFIELD, PING, Peer
+
+
+def peer(bitrate=100_000):
+    swarm = SimpleNamespace(t=SimpleNamespace(bitrate=bitrate, n_chunks=32))
+    p = Peer(swarm, ("192.0.2.1", 8621))
+    p.sent = []
+    p.send = lambda kind, payload: p.sent.append((kind, payload))
+    return p
+
+
+def bitfield(first, count, data):
+    return bytes([BITFIELD]) + struct.pack(">QI", first, count) + data
+
+
+def test_bitfield_decodes_msb_first():
+    p = peer()
+    p.on_message(bitfield(100, 10, bytes([0b10100000, 0b01000000])))
+    assert p.have == {100, 102, 109}
+
+
+def test_bitfield_shorter_than_its_count_is_ignored():
+    p = peer()
+    p.on_message(bitfield(0, 17, b"\xff\xff"))
+    assert p.have == set()
+
+
+def test_huge_bitfield_is_ignored_fast():
+    p = peer()
+    data = b"\xff" * (1 << 21)
+    t0 = time.monotonic()
+    p.on_message(bitfield(0, len(data) * 8, data))
+    assert time.monotonic() - t0 < 0.1
+    assert p.have == set()
+
+
+def ping(size, seq=1):
+    return bytes([PING]) + struct.pack(">II", seq, size)
+
+
+def test_ping_answered_with_exact_padding():
+    p = peer()
+    p.on_message(ping(50_000))
+    ((_, payload),) = p.sent
+    assert len(payload) == 8 + 50_000
+
+
+def test_absurd_ping_size_drops_the_peer():
+    with pytest.raises(ConnectionError):
+        peer(bitrate=100_000).on_message(ping(16 << 20))
+
+
+def test_ping_flood_drops_the_peer():
+    p = peer()
+    p.on_message(ping(1000))
+    with pytest.raises(ConnectionError):
+        p.on_message(ping(1000, seq=2))

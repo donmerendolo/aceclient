@@ -31,7 +31,9 @@ MYINFO = 0x0B  # bencoded stats, sent about once a second
 LOST = 0x0A  # peer dropped a piece from its window (same payload as HAVE)
 
 MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
-MAX_PONG = 1 << 24  # sanity limit on the padding a PING may ask us to send back
+# pieces a BITFIELD may list: live windows hold hundreds, a few thousand at most
+MAX_BITFIELD = 1 << 16
+PING_EVERY = 5.0  # peers PING about every 10 s; faster than this is abuse
 
 
 class Duplicate(ConnectionError):
@@ -55,6 +57,7 @@ class Peer:
         self.inflight = set()  # (piece, chunk) requested, awaiting data
         self.seen = collections.Counter()  # message ids received, for diagnostics
         self.started = time.monotonic()  # connection attempt began
+        self.last_ping = -PING_EVERY
         self.tcp_at = None  # when the TCP connection was up
         self.since = None  # when the handshake completed
         self.closed_with = (
@@ -160,11 +163,11 @@ class Peer:
                 self.have.discard(struct.unpack(">Q", m[i : i + 8])[0])
         elif k == BITFIELD:
             first, count = struct.unpack(">QI", m[1:13])
-            if count > len(m[13:]) * 8:
-                return False  # malformed: ignore rather than drop the peer
-            bits = int.from_bytes(m[13:], "big") >> (len(m[13:]) * 8 - count)
+            bits = m[13:]
+            if count > len(bits) * 8 or count > MAX_BITFIELD:
+                return False  # malformed or absurd: ignore rather than drop the peer
             self.have.update(
-                first + i for i in range(count) if bits >> (count - 1 - i) & 1
+                first + i for i in range(count) if bits[i >> 3] & (0x80 >> (i & 7))
             )
         elif k == CHOKE:
             self.choked = True
@@ -174,11 +177,16 @@ class Peer:
             self.choked = False
         elif k == PING:  # bandwidth probe, sent every ~10 s
             # the PONG must carry exactly the requested padding (~1-2 s of the stream's
-            # bitrate): a short one gets us disconnected. Only absurd sizes are refused.
+            # bitrate): a short one gets us disconnected. Bigger or more frequent
+            # requests than real peers make would just have us upload for nothing.
             _seq, size = struct.unpack(">II", m[1:9])
             log.debug("PING from %s:%d asks for %d bytes", *self.addr, size)
-            if size > MAX_PONG:
+            if size > max(8 * self.swarm.t.bitrate, 1 << 20):
                 raise ConnectionError(f"absurd PING size {size}")
+            now = time.monotonic()
+            if now - self.last_ping < PING_EVERY:
+                raise ConnectionError("PINGs too often")
+            self.last_ping = now
             self.send(PONG, m[1:9] + bytes(size))
             return False
         return k in (HAVE, LOST, BITFIELD, CHOKE, UNCHOKE)

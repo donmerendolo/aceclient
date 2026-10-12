@@ -56,7 +56,7 @@ class Transport:
             raise ValueError("not an AceStreamTransport v2 file")
         dec = Cipher(algorithms.AES(TRANSPORT_KEY), modes.CBC(TRANSPORT_IV)).decryptor()
         plain = dec.update(raw[len(TRANSPORT_MAGIC) :]) + dec.finalize()
-        self.meta = m = bdecode(plain[: -plain[-1]])
+        m = bdecode(plain[: -plain[-1]])
         self.content_id = hashlib.sha1(raw).hexdigest()
         self.infohash = hashlib.sha1(
             bencode([[k, m[k]] for k in INFOHASH_KEYS if k in m])
@@ -69,6 +69,8 @@ class Transport:
             m[b"chunk_length"],
             m[b"bitrate"],
         )
+        if min(self.piece_len, self.chunk_len, self.bitrate) <= 0:
+            raise ValueError(f"{self.name.strip()!r}: nonsensical stream parameters")
         # entries may be lists (announce-list style) or several urls separated by spaces
         self.trackers = list(  # dedupe, keeping order: files often repeat trackers
             dict.fromkeys(
@@ -102,6 +104,10 @@ class Transport:
             return False
 
 
+class UnknownContentId(RuntimeError):
+    """The servers answered, and none of them knows this id."""
+
+
 def resolve_content_id(cid):
     r = str(random.getrandbits(63))
     q = {
@@ -115,6 +121,7 @@ def resolve_content_id(cid):
         "#".join(f"{k}={v}" for k, v in sorted(q.items())).encode() + REQUEST_SECRET
     ).hexdigest()
     unknown = 0  # servers that answered with nothing: they don't know the id
+    failed = 0  # servers we got no usable answer from (down, timeout, bad reply)
     for host in RESOLVE_HOSTS:
         text = ""
         try:
@@ -129,7 +136,11 @@ def resolve_content_id(cid):
             sig = re.search(r' sig="([0-9a-f]{40})"', text)
             body = text.replace(sig.group(0), "", 1) if sig else text
             root = ET.fromstring(body)
-            # trust the file if the server's MAC + our nonce check out, or if it hashes to the id
+            # trust the file if the server's MAC + our nonce check out, or if it hashes
+            # to the id. The <checksum> element is no proof: it's the sha1 of the file
+            # (not the id), and it comes in the same unauthenticated reply. Neither is
+            # the MAC against someone on the path: its key ships with every engine.
+            # The servers offer no working HTTPS (expired certificates).
             signed = (
                 bool(sig)
                 and root.get("r") == r
@@ -137,13 +148,12 @@ def resolve_content_id(cid):
                 == sig.group(1)
             )
             raw = base64.b64decode(root.findtext("torrent") or "")
-            checksum = (root.findtext("checksum") or "").strip().lower()
-            if not (signed or cid in (hashlib.sha1(raw).hexdigest(), checksum)):
+            if not (signed or hashlib.sha1(raw).hexdigest() == cid):
                 raise ValueError(
-                    f"unverified response (signed={signed} "
-                    f"sha1={hashlib.sha1(raw).hexdigest()} checksum={checksum!r})"
+                    f"unverified response (sha1={hashlib.sha1(raw).hexdigest()})"
                 )
         except Exception as e:  # noqa: BLE001 - any failure: try the next host
+            failed += 1
             # unknown ids get an empty answer from every host: keep that out of the
             # default log, the final error says it once
             log.debug(
@@ -154,14 +164,24 @@ def resolve_content_id(cid):
         # say otherwise
         Transport(raw)
         return raw
-    raise RuntimeError(f"cannot resolve content id {cid} (no server knows it)")
+    if unknown >= 2 or (unknown and not failed):
+        raise UnknownContentId(f"cannot resolve content id {cid} (no server knows it)")
+    raise RuntimeError(
+        f"cannot resolve content id {cid} ({failed} servers failed, "
+        f"{unknown} don't know it)"
+    )
+
+
+def content_id(src):
+    """The content id in src (bare or acestream://), lowercased; None if it's not one."""
+    src = src.removeprefix("acestream://")
+    return src.lower() if re.fullmatch(r"[0-9a-fA-F]{40}", src) else None
 
 
 def load_source(src):
-    src = src.removeprefix("acestream://")
-    if re.fullmatch(r"[0-9a-fA-F]{40}", src):
-        t = Transport(resolve_content_id(src.lower()))
-        t.content_id = src.lower()
+    if cid := content_id(src):
+        t = Transport(resolve_content_id(cid))
+        t.content_id = cid  # the id names the published file, not this copy of it
         return t
     if src.startswith(("http://", "https://")):
         return Transport(http_get(src))

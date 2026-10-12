@@ -1,9 +1,11 @@
 """Outgoing traffic helpers.
 
 Everything (peers too, see peer.py) leaves from cfg.vpn.source when it is set, so it
-all goes through a VPN and fails rather than leaks when the VPN is down. HTTP to this
-machine or the LAN (a local playlist server) goes direct: the VPN can't reach it. DNS
-still uses the system resolver.
+all goes through a VPN and fails rather than leaks when the VPN is down. The one
+exception is the playlist sources the operator configured: when they are on this
+machine or the LAN, which the VPN can't reach, they are fetched directly. URLs from
+anywhere else (transport files, trackers, redirects) never get to go direct. DNS still
+uses the system resolver.
 """
 
 import functools
@@ -33,26 +35,61 @@ def source_for(host):
     return None if ip.is_private or ip.is_loopback or ip.is_link_local else source()
 
 
+SCHEMES = ("http", "https")  # urllib would also do ftp:, file: and data:
+
+
+def via(req, lan_direct):
+    host = urllib.parse.urlsplit(req.full_url).hostname
+    return source_for(host) if lan_direct else source()
+
+
 class _HTTP(urllib.request.HTTPHandler):
+    lan_direct = False
+
     def http_open(self, req):
-        via = source_for(urllib.parse.urlsplit(req.full_url).hostname)
-        conn = functools.partial(http.client.HTTPConnection, source_address=via)
+        conn = functools.partial(
+            http.client.HTTPConnection, source_address=via(req, self.lan_direct)
+        )
         return self.do_open(conn, req)
 
 
 class _HTTPS(urllib.request.HTTPSHandler):
+    lan_direct = False
+
     def https_open(self, req):
-        via = source_for(urllib.parse.urlsplit(req.full_url).hostname)
-        conn = functools.partial(http.client.HTTPSConnection, source_address=via)
+        conn = functools.partial(
+            http.client.HTTPSConnection, source_address=via(req, self.lan_direct)
+        )
         return self.do_open(conn, req, context=self._context)
 
 
-_opener = urllib.request.build_opener(_HTTP, _HTTPS)
+class _Redirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if urllib.parse.urlsplit(newurl).scheme not in SCHEMES:
+            raise ValueError(f"refusing a redirect to {newurl!r}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def http_get(url, timeout=10):
+class _LanHTTP(_HTTP):
+    lan_direct = True
+
+
+class _LanHTTPS(_HTTPS):
+    lan_direct = True
+
+
+_opener = urllib.request.build_opener(_HTTP, _HTTPS, _Redirect)
+_lan_opener = urllib.request.build_opener(_LanHTTP, _LanHTTPS, _Redirect)
+
+
+def http_get(url, timeout=10, lan_direct=False):
+    """GET an http(s) URL through the VPN. lan_direct: for URLs the operator gave
+    (playlist sources), which may be on the LAN, where the VPN can't go."""
+    if urllib.parse.urlsplit(url).scheme not in SCHEMES:
+        raise ValueError(f"not an http(s) URL: {url!r}")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with _opener.open(req, timeout=timeout) as r:
+    opener = _lan_opener if lan_direct else _opener
+    with opener.open(req, timeout=timeout) as r:
         return r.read()
 
 
