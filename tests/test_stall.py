@@ -53,3 +53,15 @@ def test_source_stopped_mid_piece_is_the_emitter():
 def test_source_catching_up_after_a_pause_is_still_the_emitter():
     s = stall([peer(range(5, 20), pending=[13])], newest=19, now=9, still_until=8)
     assert s.cause(0, 9, 62, 1.0).startswith("emitter")
+
+
+def test_silent_peers_are_retried_less_and_less():
+    from aceclient.swarm import MAX_RETRY_WAIT, Swarm
+
+    s = SimpleNamespace(fails={})
+    wait = lambda a: Swarm.retry_wait(s, a)
+    first = wait("a")
+    s.fails["a"] = 3
+    assert wait("a") == 4 * first
+    s.fails["a"] = 50
+    assert wait("a") == MAX_RETRY_WAIT

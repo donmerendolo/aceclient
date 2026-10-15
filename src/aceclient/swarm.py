@@ -31,6 +31,7 @@ NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, giv
 # announces block a thread for up to 10 s on a dead tracker: their own pool, so a
 # dozen dead ones can't hold up opening channels or serving playlists
 ANNOUNCE_POOL = concurrent.futures.ThreadPoolExecutor(16, "announce")
+MAX_RETRY_WAIT = 600.0  # longest wait before retrying a peer that never answers
 PACE_SPAN = 2.0  # seconds of stream timestamps needed to measure the real pace
 PACE_WAIT = 3.0  # seconds the first video may wait for the real pace to be measured
 STATS_EVERY = 30.0  # seconds between status lines (with -v)
@@ -125,6 +126,7 @@ class Swarm:
         self.piece_secs = None  # real seconds per piece, once measured
         self.ignored = set()  # addresses that turned out to be us
         self.tasks = set()
+        self.fails = {}  # addr -> connection attempts in a row that got no answer
         self.known, self.connected, self.failed = (
             set(peers),
             {},
@@ -141,6 +143,7 @@ class Swarm:
         self.stalls = []  # durations of the stalls since the last status line
         self.edge_at_emit, self.received_at_emit = None, 0
         self.rounds = 0  # completed tracker rounds
+        self.trackers_ok = 0  # trackers that answered in the last round
         self.answered = set()  # peers that ever completed a handshake (real ones)
         self.newest = None  # live edge seen by the last schedule()
         self.written = 0  # bytes of video written out
@@ -497,44 +500,76 @@ class Swarm:
         try:
             await peer.run(incoming)
         except Duplicate as e:
-            log.info("peer %s:%d: %s", *addr, e)
+            log.debug("peer %s:%d: %s", *addr, e)
             if e.args[0] == "that's us":
                 self.ignored.add(addr)
                 self.known.discard(addr)
             self.failed[addr] = time.monotonic()
         except Exception as e:  # noqa: BLE001 - a bad peer must never take the client down
-            detail = ""
-            if (
-                peer.since is not None
-            ):  # handshake done: say what it sent before leaving
+            if peer.since is None:
+                # never got to talk (timeout, refused, reset, no handshake): most
+                # peers a tracker lists are like this, so it's routine, not news
+                log.debug("peer %s:%d: %r", *addr, e)
+            else:  # it did talk: say what it sent before leaving
                 msgs = ", ".join(f"{k:#04x}x{n}" for k, n in sorted(peer.seen.items()))
-                detail = (
-                    f" after {time.monotonic() - peer.since:.0f}s connected; "
-                    f"choked={peer.choked} pieces={len(peer.have)} msgs=[{msgs}]"
-                    + (f" close={peer.closed_with!r}" if peer.closed_with else "")
+                log.info(
+                    "peer %s:%d: %r after %.0fs connected; choked=%s pieces=%d "
+                    "msgs=[%s]%s",
+                    *addr,
+                    e,
+                    time.monotonic() - peer.since,
+                    peer.choked,
+                    len(peer.have),
+                    msgs,
+                    f" close={peer.closed_with!r}" if peer.closed_with else "",
                 )
-            log.info("peer %s:%d: %r%s", *addr, e, detail)
             self.failed[addr] = time.monotonic()
         finally:
             del self.connected[addr]
             if peer.since is not None:
                 self.answered.add(addr)
+                self.fails.pop(addr, None)
+            elif incoming is None:
+                self.fails[addr] = self.fails.get(addr, 0) + 1
+
+    def retry_wait(self, addr):
+        """Peers that never answer are retried less and less often."""
+        n = self.fails.get(addr, 1)
+        return min(cfg.peers.retry_after * 2 ** (n - 1), MAX_RETRY_WAIT)
 
     async def announce(self, url):
+        """Peers from one tracker, or None if it failed."""
         try:
             peers = await asyncio.get_running_loop().run_in_executor(
                 ANNOUNCE_POOL, announce, url, self.t.infohash, self.peer_id, self.port
             )
-            log.info("%s: %d peers", url, len(peers))
-            self.known.update(a for a in peers if not self.is_us(a))
         except Exception as e:  # noqa: BLE001 - a dead tracker is not fatal
-            log.info("%s: %r", url, e)
+            log.debug("%s: %r", url, e)
+            return None
+        log.debug("%s: %d peers", url, len(peers))
+        peers = [a for a in peers if not self.is_us(a)]
+        self.known.update(peers)
+        return peers
 
     async def trackers(self):
         while True:
             urls = dict.fromkeys(self.t.trackers + cfg.trackers.extra)
             # all trackers at once: a dead one delays nobody
-            await asyncio.gather(*(self.announce(u) for u in urls))
+            before = len(self.known)
+            got = await asyncio.gather(*(self.announce(u) for u in urls))
+            ok = [g for g in got if g is not None]
+            new = len(self.known) - before
+            news = new or self.rounds == 0 or len(ok) != self.trackers_ok
+            self.trackers_ok = len(ok)
+            log.log(
+                logging.INFO if news else logging.DEBUG,
+                "%s: trackers: %d of %d answered, %d peers listed (%d new)",
+                self.t.content_id[:8],
+                len(ok),
+                len(got),
+                len({a for g in ok for a in g}),
+                new,
+            )
             self.rounds += 1
             await asyncio.sleep(
                 cfg.trackers.interval if self.connected else cfg.trackers.retry_interval
@@ -569,7 +604,7 @@ class Swarm:
             idle = [
                 a
                 for a in self.known - set(self.connected)
-                if now - self.failed.get(a, -1e9) > cfg.peers.retry_after
+                if now - self.failed.get(a, -1e9) > self.retry_wait(a)
             ]
             established = sum(p.since is not None for p in self.connected.values())
             slots = min(

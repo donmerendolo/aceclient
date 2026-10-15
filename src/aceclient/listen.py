@@ -134,20 +134,20 @@ class Listener:
         try:
             hs = await asyncio.wait_for(reader.readexactly(HEADER_LEN), 10)
         except (OSError, TimeoutError, asyncio.IncompleteReadError) as e:
-            log.info("incoming %s: no handshake (%r)", addr, e)
+            log.debug("incoming %s: no handshake (%r)", addr, e)
             writer.close()
             return
         finally:
             self.handshaking -= 1
         if hs[1 : 1 + len(PROTOCOL)] != PROTOCOL:
-            log.info("incoming %s: not the Ace Stream protocol", addr)
+            log.debug("incoming %s: not the Ace Stream protocol", addr)
             writer.close()
         elif (swarm := swarms.get(hs[26:46])) is None:
             # peers keep trying channels we had open a while ago: routine, not news
             log.debug("incoming %s: for a channel we don't have open", addr)
             writer.close()
         elif not swarm.accept(reader, writer, hs):
-            log.info("incoming %s: refused (already connected or full)", addr)
+            log.debug("incoming %s: refused (already connected or full)", addr)
             writer.close()
 
 
