@@ -63,12 +63,14 @@ class Stall:
     reconnected_edge: int | None = None  # live edge when we reconnected to peers
     reconnected_at: float = 0.0
     stale_jump: int = 0  # how far ahead the fresh connections put the edge at once
+    emitter: bool = False  # the emitter itself was one of the peers
 
     def __post_init__(self):
         self.top_edge, self.edge_moved_at = self.edge, self.since
 
     def update(self, peers, newest, piece, now):
         self.peers = max(self.peers, len(peers))
+        self.emitter |= any(getattr(p, "is_emitter", False) for p in peers)
         if newest > self.top_edge:
             self.top_edge, self.edge_moved_at = newest, now
         self.still = max(self.still, now - self.edge_moved_at)
@@ -102,6 +104,12 @@ class Stall:
         # filling. And when it resumes it may catch up in a burst, so what counts
         # is how long the edge stood still, not how far it got in the end.)
         if self.still >= max(secs / 2, 3 * piece_secs):
+            if self.emitter:
+                return (
+                    f"emitter: the live edge stood still for {self.still:.1f}s, "
+                    f"and the emitter itself was one of our {self.peers} peers "
+                    f"(a new piece is due every {piece_secs:.1f}s)"
+                )
             if self.peers == 1:  # we only see the edge through peers
                 return (
                     f"emitter, or our only peer: the live edge stood still for "
@@ -723,7 +731,8 @@ class Swarm:
             return f"{ip}:{port} ({how})"
         span = f" {min(p.have)}-{max(p.have)}" if p.have else ""
         return (
-            f"{ip}:{port} ({'incoming, ' if p.incoming else ''}"
+            f"{ip}:{port} ({'the emitter, ' if p.is_emitter else ''}"
+            f"{'incoming, ' if p.incoming else ''}"
             f"{'choked' if p.choked else 'unchoked'} for {now - p.since:.0f}s, "
             f"has {len(p.have)} pieces{span}, asked {p.asked_chunks} chunks, "
             f"got {p.got_chunks} ({p.got_bytes / 1e3:.0f} KB), "

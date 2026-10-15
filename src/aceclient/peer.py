@@ -6,6 +6,7 @@ import logging
 import struct
 import time
 
+from .bencode import bdecode
 from .config import cfg
 from .net import source
 
@@ -52,6 +53,7 @@ class Peer:
         )  # pending: piece -> request time
         self.writer = None
         self.kicked = False  # we hung up to reconnect: see kick()
+        self.info = {}  # its MYINFO stats; later messages only carry what changed
         self.queue = (
             collections.deque()
         )  # (piece, chunk) assigned but not yet requested
@@ -64,6 +66,11 @@ class Peer:
         self.closed_with = (
             None  # payload of a CLOSE (0x0d) message, if the peer sent one
         )
+
+    @property
+    def is_emitter(self):
+        """The source node itself: only it sends u=1 in its MYINFO."""
+        return self.info.get(b"u") == 1
 
     def kick(self):
         """Hang up on purpose, to reconnect at once (not a failure of the peer)."""
@@ -153,6 +160,17 @@ class Peer:
         """Handle one message; returns True when the scheduler should run."""
         k = m[0]
         self.seen[k] += 1
+        if k == MYINFO and len(m) < 4096:
+            was = self.is_emitter
+            try:
+                info = bdecode(m[1:])
+            except (ValueError, IndexError, TypeError, RecursionError):
+                info = None
+            if isinstance(info, dict):
+                self.info.update(info)
+            if self.is_emitter and not was:
+                log.info("peer %s:%d is the emitter", *self.addr)
+            return False
         if k == CLOSE:
             self.closed_with = m[1:300]
             log.info("peer %s:%d sent CLOSE: %r", *self.addr, self.closed_with)

@@ -61,3 +61,17 @@ def test_ping_flood_drops_the_peer():
     p.on_message(ping(1000))
     with pytest.raises(ConnectionError):
         p.on_message(ping(1000, seq=2))
+
+
+def test_emitter_recognized_from_myinfo_updates():
+    from aceclient.bencode import bencode
+    from aceclient.peer import MYINFO
+
+    p = peer()
+    p.on_message(bytes([MYINFO]) + bencode({b"a": 1, b"u": 1, b"h": 823}))
+    p.on_message(bytes([MYINFO]) + bencode({b"q": 1}))  # later: only what changed
+    assert p.is_emitter
+    relay = peer()
+    relay.on_message(bytes([MYINFO]) + bencode({b"a": 0, b"h": 111}))
+    relay.on_message(bytes([MYINFO]) + b"garbage")
+    assert not relay.is_emitter
