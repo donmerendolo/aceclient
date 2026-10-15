@@ -284,7 +284,11 @@ class Swarm:
                 "d": self.top_rate,
                 "e": 0,
                 "f": int(time.monotonic() - self.opened_at < STARTUP),
-                "g": first,
+                # our position: peers only announce pieces within their live window
+                # (h, 823 by default) of it. Sending the start piece, as the
+                # official client seems to, made every peer go quiet once we had
+                # played that many pieces: the channel stalled for good
+                "g": self.next if self.next is not None else first,
                 "h": held,
                 "i": first,
                 "j": last,

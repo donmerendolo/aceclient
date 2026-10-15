@@ -234,8 +234,8 @@ Los nombres salen del propio motor oficial: en el laboratorio, un aceclient mand
 | `d` | `get_external_max_up_rate` | 0 | varía | Subida máxima |
 | `e` | `get_external_max_session_up_rate` | máx. de `c` | máx. de `c` | Subida máxima de la sesión |
 | `f` | `get_external_upload_rating` | 0 | 1 → 0 | Valoración de su capacidad de subida |
-| `g` | `get_remote_position` | = directo | pieza de arranque | Posición de reproducción que anuncia (no cambió con el reproductor parado) |
-| `h` | `get_remote_live_window_size` | 823 | ~110, +1/s | Tamaño de su ventana del directo, en piezas |
+| `g` | `get_remote_position` | = directo | pieza de arranque | Posición de reproducción que anuncia. **Los peers solo nos anuncian (HAVE) piezas dentro de su ventana (`h`) desde esta posición**: si queda más de `h` piezas por detrás, dejan de anunciarnos piezas nuevas (comprobado: 780 por detrás va bien, 870 no) |
+| `h` | `get_remote_live_window_size` | 823 | ~110, +1/s | Tamaño de su ventana del directo, en piezas. En el emisor, 900 s (su `--timeshift` por defecto) al bitrate declarado: 900 × 60000 / 65536 = 823 |
 | `i` / `j` | `get_external_min_piece` / `…max_piece` | | | Pieza más antigua / más nueva que ofrece |
 | `k` | `get_distance_from_source` | -1 | 0 conectado al emisor | Saltos hasta el emisor |
 | `l` | `get_ping_from_source` | -1 | 11-43 s → ~1 s | "Ping" hasta el emisor, en ms (no es la antigüedad de las piezas, que llegan ~10 ms después de terminarse) |
@@ -248,6 +248,8 @@ Los nombres salen del propio motor oficial: en el laboratorio, un aceclient mand
 | `s` | `get_download_window_end` | = `j` | | Fin de su ventana de descarga |
 | `t` | `get_external_manifest_access_mode` | -1 | -1 | Modo de acceso al manifiesto (HLS) |
 | `u` | (sin método) | 1 | no está | Solo el emisor; el motor lo ve como `node_type` 2 (los demás, 1) |
+
+Hasta la versión de octubre de 2026, aceclient mandaba en `g` la pieza por la que empezó, como parece hacer el cliente oficial, y nunca la actualizaba. Tras reproducir `h` piezas (823: unos 7 min en un canal de 0,5 s por pieza, 15 min en uno de 1 s), los peers dejaban de anunciarnos piezas y el canal se paraba para siempre. Reproducido en el laboratorio sin forzar nada: se atascó justo 823 piezas después de empezar. Ahora `g` es la pieza que toca reproducir. `q` y `u` no los lee ningún método: con `q=0` o `u=1` no cambia nada en el motor (ni su `node_type`, que sale de otro sitio).
 
 Tras el primer mensaje solo van las claves que cambian; `k`, `n`, `o`, `p` y `q` llegan además en uno corto al conectar. aceclient manda el suyo con sus valores reales (`a` según si escucha en el puerto reenviado, `k` según sus peers, `c`/`e` a 0 porque no sube), usa `u` para reconocer al emisor y `r` para saber si un peer conoce piezas más nuevas que las que nos ha anunciado.
 
