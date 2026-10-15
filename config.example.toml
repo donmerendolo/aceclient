@@ -5,67 +5,105 @@
 # server.bind, which need a restart.
 
 [server]
-port = 0                 # HTTP server port (like --http); 0: no server
-bind = "127.0.0.1"       # 0.0.0.0 to allow LAN/Docker
-require_listed = false   # 503 at once for channels missing from Ace's index
-idle_close = 30.0        # seconds a channel keeps downloading after its last viewer leaves
+# HTTP server port (like --http); 0: no server
+port = 0
+# 0.0.0.0 to allow LAN/Docker
+bind = "127.0.0.1"
+# 503 at once for channels missing from Ace's index
+require_listed = false
+# seconds a channel keeps downloading after its last viewer leaves
+idle_close = 30.0
 
 [stream]
-start_behind = 8.0       # seconds behind the newest piece to start playing
-start_deadline = 20.0    # no video this long after opening: give up (503)
-dead_after = 60.0        # no video for this long once playing: channel is dead
-stall_skip = 6.0         # skip a piece nobody has after this long
-stall_resync = 15.0      # no progress at all for this long: jump to the live edge
-output_backlog = 32      # pieces a slow viewer may lag behind before it is dropped
+# seconds behind the newest piece to start playing
+start_behind = 8.0
+# no video this long after opening: give up (503)
+start_deadline = 20.0
+# no video for this long once playing: channel is dead
+dead_after = 60.0
+# skip a piece nobody has after this long
+stall_skip = 6.0
+# no progress at all for this long: jump to the live edge
+stall_resync = 15.0
+# pieces a slow viewer may lag behind before it is dropped
+output_backlog = 32
 
 [peers]
-extra = []               # ["host:port", ...] tried on every channel
-max_peers = 20           # established connections
-max_connecting = 60      # connection attempts in flight
+# ["host:port", ...] tried on every channel
+extra = []
+# established connections
+max_peers = 20
+# connection attempts in flight
+max_connecting = 60
 connect_timeout = 4.0
-handshake_timeout = 5.0  # TCP up but no handshake this long: give up (real peers answer in
-                         # under 1 s; some VPNs accept connections to unreachable peers)
-retry_after = 30.0       # wait before retrying a peer that failed
-max_inflight = 50        # chunk requests outstanding per peer (the engine uses 50)
-request_timeout = 10.0   # give a requested piece to another peer after this
-window = 16              # pieces ahead of the playhead we request
+# TCP up but no handshake this long: give up (real peers answer in
+# under 1 s; some VPNs accept connections to unreachable peers)
+handshake_timeout = 5.0
+# wait before retrying a peer that failed
+retry_after = 30.0
+# chunk requests outstanding per peer (the engine uses 50)
+max_inflight = 50
+# give a requested piece to another peer after this
+request_timeout = 10.0
+# pieces ahead of the playhead we request
+window = 16
 
 [trackers]
-extra = []               # tracker URLs announced on every channel, besides the channel's own
-timeouts = [2.0, 3.0]    # seconds per UDP attempt
-interval = 60.0          # between announce rounds while we have peers
-retry_interval = 15.0    # between rounds while we have none
+# tracker URLs announced on every channel, besides the channel's own
+extra = []
+# seconds per UDP attempt
+timeouts = [2.0, 3.0]
+# between announce rounds while we have peers
+interval = 60.0
+# between rounds while we have none
+retry_interval = 15.0
 
 [index]
-ttl = 300.0              # how long a downloaded copy of Ace's index is used
-retry_after = 60.0       # after a failed download, wait this long before retrying
+# how long a downloaded copy of Ace's index is used
+ttl = 300.0
+# after a failed download, wait this long before retrying
+retry_after = 60.0
 
 [vpn]
-source = ""              # local address all traffic leaves from (peers, trackers, content
-                         # id resolution, Ace's index), e.g. "10.2.0.2" for a WireGuard
-                         # interface; "" for the default route. See the README.
-port_forwarding = false  # ask the VPN for a forwarded port (NAT-PMP, ProtonVPN) and accept
-                         # incoming peers on it, at `source`. See the README.
-gateway = "10.2.0.1"     # the VPN's NAT-PMP gateway (ProtonVPN: 10.2.0.1)
-peers = true             # connect to peers through `source` as well; false: directly (only
-                         # trackers, resolution, the index and incoming peers use the VPN)
+# local address all traffic leaves from (peers, trackers, content
+# id resolution, Ace's index), e.g. "10.2.0.2" for a WireGuard
+# interface; "" for the default route. See the README.
+source = ""
+# ask the VPN for a forwarded port (NAT-PMP, ProtonVPN) and accept
+# incoming peers on it, at `source`. See the README.
+port_forwarding = false
+# the VPN's NAT-PMP gateway (ProtonVPN: 10.2.0.1)
+gateway = "10.2.0.1"
+# connect to peers through `source` as well; false: directly (only
+# trackers, resolution, the index and incoming peers use the VPN)
+peers = true
 
 [playlists]
-filter = true            # false: serve the lists unchanged, inactive channels included
-workers = 8              # content ids resolved in parallel the first time a list is filtered
-unknown_retry = 21600.0  # seconds before retrying an id no server knew
-cache_file = ""          # resolved ids kept across restarts; "" uses $STATE_DIRECTORY
-                         # (systemd StateDirectory=) if set, else memory only
+# false: serve the lists unchanged, inactive channels included
+filter = true
+# content ids resolved in parallel the first time a list is filtered
+workers = 8
+# seconds before retrying an id no server knew
+unknown_retry = 21600.0
+# resolved ids kept across restarts; "" uses $STATE_DIRECTORY
+# (systemd StateDirectory=) if set, else memory only
+cache_file = ""
 
-[playlists.sources]      # name = "URL or file of an M3U with Ace channels"; each one is served
-                         # at /ace/playlist/<name>.m3u with only the channels that are live
+# name = "URL or file of an M3U with Ace channels"; each one is served
+# at /ace/playlist/<name>.m3u with only the channels that are live
+[playlists.sources]
 # lista = "https://example.org/lista.m3u"
 
 [upload]
-enabled = true           # serve the pieces we have to other peers (they serve us better)
-pieces = 32              # recent pieces kept to serve; memory: pieces x piece size (<= 32 MB)
-slots = 4                # peers allowed to download from us at once
-max_rate = 0.0           # KB/s for all channels together; 0: no limit
+# serve the pieces we have to other peers (they serve us better)
+enabled = true
+# recent pieces kept to serve; memory: pieces x piece size (<= 32 MB)
+pieces = 32
+# peers allowed to download from us at once
+slots = 4
+# KB/s for all channels together; 0: no limit
+max_rate = 0.0
 
 [log]
-level = "warning"        # warning, info or debug (-v / -vv override it)
+# warning, info or debug (-v / -vv override it)
+level = "warning"
