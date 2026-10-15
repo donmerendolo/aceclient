@@ -193,7 +193,7 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 | 0x06 | REQUEST | `u64 pieza, u16 chunk` |
 | 0x07 | PIECE | `u64 pieza, f64 timestamp, u16 chunk, datos` |
 | 0x22 / 0x23 | PING / PONG | `u32 seq, u32 n`; el PONG repite esos 8 bytes y añade `n` bytes de relleno (medida de ancho de banda) |
-| 0x0b | MYINFO | dict bencode con claves de una letra, cada segundo; tras el primero solo van las que cambian. Comprobado en el laboratorio (emisor y cliente oficiales, con el emisor sin señal 12 s): `b` velocidad de bajada y `c` de subida (medias que decaen), `d`/`e` sus máximos; `j` pieza más nueva que tiene, `r`/`s` pieza más nueva que sabe que existe (`j` o `j+1` en un repetidor); `h` piezas que guarda (823 en el emisor, su ventana; crece en un cliente); `p` ancho de banda medido con PING/PONG; `u=1` solo el emisor. Sin aclarar: `a` (1 en emisor y repetidor), `f` (0 en ambos: no son "saltos"), `g`/`i` (la pieza de arranque en un cliente; en el emisor `g` sigue al directo e `i` cuenta piezas), `l` (baja de ~1460 a ~750 tras el parón), `q` (alterna 0/1 cada ~10 s), `k`/`m`/`n`/`o`/`t`. aceclient usa `u` para reconocer al emisor y `r` para ver si un peer sabe de piezas más nuevas que las que nos ha anunciado |
+| 0x0b | MYINFO | dict bencode con claves de una letra, cada segundo; tras el primero solo van las que cambian. Ver la tabla de abajo. aceclient manda el suyo imitando al cliente oficial, usa `u` para reconocer al emisor y `r` para ver si un peer sabe de piezas más nuevas que las que nos ha anunciado |
 | 0x0c, 0x24 | PEERS, BROADCAST_V2 | se ignoran |
 
 - aceclient manda el mismo EXTEND que el engine oficial como descargador: `ace_metadata_version`, `lsp`, `m` (`ut_metadata`), `mi` (estadísticas), `nt`, `p`, `platform`, `pv`, `stream_statuses`, `ts`, `tt`, `v` y `yourip` (la IP del otro peer tal como la vemos).
@@ -221,6 +221,31 @@ aceclient reconoce al emisor cuando es uno de sus peers, porque solo él manda `
 Si el directo lleva 15 s (`stream.stall_resync`) sin moverse en ningún peer, aceclient cuelga y vuelve a conectar con todos ellos (`live edge stuck … reconnecting to them`), reintentando cada 3 s mientras haga falta. Es la forma de distinguir un emisor parado de unas conexiones congeladas, y en el segundo caso, de salir de él. Cuando el directo vuelve a moverse tras estar parado, se espera a descargar lo que mande el emisor en vez de saltar adelante.
 
 Cuenta como parón una pausa de más de 2 s (o 3 piezas), o, en canales cuyo emisor entrega a ráfagas, de más de 1,5 veces sus huecos habituales; nunca hace falta más de 8 s (`stream.start_behind`, el colchón con el que empiezan los espectadores). La línea de estado de cada 30 s (`-v`) cuenta los parones de ese intervalo (`2 stalls (7s)`), y si el canal muere o se cierra con el vídeo parado, el motivo también lleva la causa. Si Jellyfin o Dispatcharr se paran y aceclient no registra nada, el parón está después de aceclient.
+
+### Claves de MYINFO
+
+Investigado en el laboratorio con el emisor y el cliente oficiales: un aceclient registrando cada MYINFO con su hora, frente a la API de estadísticas del cliente (`stat_url`), con el emisor sin señal 12 s, el reproductor parado 20 s, y peers que se conectan antes y después de empezar a reproducir.
+
+| Clave | Emisor | Cliente/repetidor | Qué es |
+|---|---|---|---|
+| `b` / `d` | 0 | varía | Velocidad de bajada en bytes/s (= `speed_down` ×1000 de la API), media que decae; `d` su máximo |
+| `c` / `e` | varía | varía | Velocidad de subida en bytes/s (= `speed_up` ×1000); `e` su máximo |
+| `j` | directo | varía | Pieza más nueva que tiene |
+| `r` / `s` | = `j` | `j` o `j+1` | Pieza más nueva que sabe que existe |
+| `p` | varía | varía | Ancho de banda de esa conexión medido con PING/PONG; cambia cada 10-20 s y es distinto en cada conexión |
+| `u` | 1 | no está | Solo lo manda el emisor |
+| `f` | 0 | 1 → 0 | 1 durante los primeros segundos del peer (arranque), luego 0. No son "saltos hasta el emisor" |
+| `n` | 0 | 0 → 1 | 0 en el primer mensaje de cada conexión, 1 un momento después |
+| `q` | 1 | 1 | Vale 0 en un solo mensaje cada 10 s: el que actualiza `h` |
+| `g` / `i` | `g` = directo, `i` = `g` − constante | pieza de arranque | En un cliente, la pieza por la que empezó |
+| `h` | 823 fijo | ~110 al empezar, +1/s | Sin aclarar: no son las piezas que tiene (el repetidor tenía 12 y decía 111) |
+| `l` | -1 | 11-43 s al empezar → ~0,8-1,6 s | Sin aclarar: un tiempo en ms que baja al estabilizarse. No es la latencia de las piezas (llegan ~10 ms después de que el emisor las termina) |
+| `a` | 1 | 1 | Sin aclarar (0 visto una vez, en un cliente recién arrancado) |
+| `k` | -1 | 0 | Sin aclarar |
+| `o` | 0 | 0 | Sin aclarar: no es el total subido (0 con 589 KB subidos); 8021579 visto una vez |
+| `m`, `t` | -1 | -1 | Siempre -1 |
+
+No reflejan la posición de reproducción: con el reproductor parado 20 s no cambia ninguna clave. `k`, `n`, `o`, `p` y `q` llegan además en un mensaje corto al conectar.
 
 ## Límites
 

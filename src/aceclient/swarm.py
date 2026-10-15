@@ -34,6 +34,7 @@ ANNOUNCE_POOL = concurrent.futures.ThreadPoolExecutor(16, "announce")
 REJOIN_EVERY = 3.0  # retry interval for peers we hung up on to reconnect
 RECONNECT_WINDOW = 5.0  # seconds after reconnecting in which a jump means stale peers
 MAX_RETRY_WAIT = 600.0  # longest wait before retrying a peer that never answers
+STARTUP = 5.0  # seconds the official client says f=1 (starting up) in MYINFO
 PACE_SPAN = 2.0  # seconds of stream timestamps needed to measure the real pace
 PACE_WAIT = 3.0  # seconds the first video may wait for the real pace to be measured
 STATS_EVERY = 30.0  # seconds between status lines (with -v)
@@ -267,21 +268,22 @@ class Swarm:
     def myinfo(self):
         """MYINFO (0x0b) payload: the stats the official engine sends every second.
 
-        Keys as it sends them; meanings inferred by watching their values: b/c
-        download rate, d/e top rates, f hops from the source, g/i first piece,
-        h pieces held, j/r/s last piece, p bandwidth measured by PING/PONG."""
+        Keys as the official client sends them (see the README for what each one
+        is known to mean): b/d download rate and its peak, c/e upload rate and
+        its peak (we upload nothing but PONGs), f 1 while starting up, g/i the
+        piece we started at, j newest piece held, r/s newest known."""
         last = self.next - 1 if self.next is not None else -1
         first = self.start_piece if self.start_piece is not None else -1
         held = max(0, min(823, last - first + 1)) if first >= 0 else 0
         rate = self.rate()
         return bencode(
             {
-                "a": 0,
+                "a": 1,
                 "b": rate,
-                "c": rate,
+                "c": 0,
                 "d": self.top_rate,
-                "e": self.top_rate,
-                "f": 1,
+                "e": 0,
+                "f": int(time.monotonic() - self.opened_at < STARTUP),
                 "g": first,
                 "h": held,
                 "i": first,
