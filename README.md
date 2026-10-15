@@ -213,7 +213,10 @@ Cuando el vídeo que sale de aceclient se para más de lo normal (2 s, o 3 pieza
 | `emitter` | El directo no avanzó: el emisor no creó piezas. No es cosa nuestra. Con un solo peer sale `emitter, or our only peer`, porque el directo solo se ve a través de los peers. |
 | `peers` | El directo avanzó, pero ningún peer que nos deje descargar tenía la pieza que tocaba. Faltan peers buenos. |
 | `download` | La pieza estaba ofrecida y pedida, pero llegó tarde. Incluye lo que llegó mientras tanto frente a lo que necesita el stream. |
+| `stale peer connections` | El directo parecía parado, pero al reconectar con los peers estaba muchas piezas más adelante: las conexiones se habían quedado congeladas (el peer dejó de avisarnos de sus piezas nuevas). |
 | `no peers` | Se fueron todos los peers que tenían piezas. |
+
+Si el directo lleva 15 s (`stream.stall_resync`) sin moverse en ningún peer, aceclient cuelga y vuelve a conectar con todos ellos (`live edge stuck … reconnecting to them`), reintentando cada 3 s mientras haga falta. Es la forma de distinguir un emisor parado de unas conexiones congeladas, y en el segundo caso, de salir de él. Cuando el directo vuelve a moverse tras estar parado, se espera a descargar lo que mande el emisor en vez de saltar adelante.
 
 La línea de estado de cada 30 s (`-v`) cuenta los parones de ese intervalo (`2 stalls (7s)`), y si el canal muere o se cierra con el vídeo parado, el motivo también lleva la causa. Si Jellyfin o Dispatcharr se paran y aceclient no registra nada, el parón está después de aceclient.
 

@@ -31,6 +31,8 @@ NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, giv
 # announces block a thread for up to 10 s on a dead tracker: their own pool, so a
 # dozen dead ones can't hold up opening channels or serving playlists
 ANNOUNCE_POOL = concurrent.futures.ThreadPoolExecutor(16, "announce")
+REJOIN_EVERY = 3.0  # retry interval for peers we hung up on to reconnect
+RECONNECT_WINDOW = 5.0  # seconds after reconnecting in which a jump means stale peers
 MAX_RETRY_WAIT = 600.0  # longest wait before retrying a peer that never answers
 PACE_SPAN = 2.0  # seconds of stream timestamps needed to measure the real pace
 PACE_WAIT = 3.0  # seconds the first video may wait for the real pace to be measured
@@ -58,6 +60,9 @@ class Stall:
     still: float = 0.0  # longest time the live edge stood still meanwhile
     offered: bool = False  # some unchoked peer had the piece at some point
     asked: bool = False  # and we requested it
+    reconnected_edge: int | None = None  # live edge when we reconnected to peers
+    reconnected_at: float = 0.0
+    stale_jump: int = 0  # how far ahead the fresh connections put the edge at once
 
     def __post_init__(self):
         self.top_edge, self.edge_moved_at = self.edge, self.since
@@ -67,6 +72,16 @@ class Stall:
         if newest > self.top_edge:
             self.top_edge, self.edge_moved_at = newest, now
         self.still = max(self.still, now - self.edge_moved_at)
+        # fresh connections tell us right away (their first message lists their
+        # pieces) what the stale ones didn't; a stopped emitter that resumes only
+        # moves the edge later, and gradually or in a burst of its own
+        if (
+            self.reconnected_edge is not None
+            and not self.stale_jump
+            and now - self.reconnected_at <= RECONNECT_WINDOW
+            and newest > self.reconnected_edge + 2
+        ):
+            self.stale_jump = newest - self.reconnected_edge
         self.offered |= any(not p.choked and piece in p.have for p in peers)
         self.asked |= any(piece in p.pending for p in peers)
 
@@ -76,6 +91,12 @@ class Stall:
         rate = (received - self.received) / secs / 1e3
         if not self.peers:
             return "no peers: every peer with pieces was gone"
+        if self.stale_jump:
+            return (
+                f"stale peer connections: the live edge stood still for "
+                f"{self.still:.1f}s on the peers we had, and reconnecting found it "
+                f"{self.stale_jump} pieces further on"
+            )
         # the source making nothing: the live edge stands still. (It still looks
         # like a piece "offered" past the edge: sources announce the piece they are
         # filling. And when it resumes it may catch up in a burst, so what counts
@@ -127,6 +148,7 @@ class Swarm:
         self.ignored = set()  # addresses that turned out to be us
         self.tasks = set()
         self.fails = {}  # addr -> connection attempts in a row that got no answer
+        self.rejoin = {}  # addr -> until when to retry it often (we hung up on it)
         self.known, self.connected, self.failed = (
             set(peers),
             {},
@@ -146,6 +168,7 @@ class Swarm:
         self.trackers_ok = 0  # trackers that answered in the last round
         self.answered = set()  # peers that ever completed a handshake (real ones)
         self.newest = None  # live edge seen by the last schedule()
+        self.edge_moved_at = self.edge_resumed_at = 0.0  # it moved / after standing
         self.written = 0  # bytes of video written out
         self.stats_at, self.stats_from = self.opened_at, (None, 0)  # (edge, written)
 
@@ -376,6 +399,10 @@ class Swarm:
             log.info("starting at piece %d (newest %d)", self.next, newest)
         # flush in-order pieces; the very first ones wait (3 s at most) until the
         # real pace is known, in case the start has to move further back
+        if self.newest is None or newest > self.newest:
+            if self.newest is not None and now - self.edge_moved_at > 3 * secs:
+                self.edge_resumed_at = now  # the edge had stood still: see resync
+            self.edge_moved_at = now
         self.newest = newest
         pacing = (
             not self.emitted_any
@@ -414,12 +441,15 @@ class Swarm:
             # peers claim to have it but nothing arrives: jump ahead to near the live edge
             else:
                 self.stall_since = None
-                if now - self.progress_at <= cfg.stream.stall_resync:
+                # counted from when the live edge last resumed: after the emitter
+                # stood still, what it sends when it resumes is worth waiting for
+                waited = now - max(self.progress_at, self.edge_resumed_at)
+                if waited <= cfg.stream.stall_resync:
                     return self.request_missing(peers, newest, now)
                 target = max(self.next + 1, newest - behind)
                 log.warning(
                     "stalled %.0fs on piece %d, resyncing at %d",
-                    now - self.progress_at,
+                    waited,
                     self.next,
                     target,
                 )
@@ -433,8 +463,25 @@ class Swarm:
             self.stall = Stall(
                 self.emitted_at, self.next, self.edge_at_emit, self.received_at_emit
             )
-        if self.stall:
-            self.stall.update([p for p in peers if p.have], newest, self.next, now)
+        s = self.stall
+        if not s:
+            return
+        s.update([p for p in peers if p.have], newest, self.next, now)
+        # the edge stuck on every peer can be the emitter, or connections that went
+        # stale: peers that stop telling us about new pieces, while a fresh
+        # connection to the same peer gets them. Reconnect once to find out.
+        if s.reconnected_edge is None and s.still >= cfg.stream.stall_resync:
+            kick = [p for p in self.connected.values() if p.since is not None]
+            log.info(
+                "%s: live edge stuck for %.0fs on all %d peers: reconnecting to them",
+                self.t.content_id[:8],
+                s.still,
+                len(kick),
+            )
+            s.reconnected_edge, s.reconnected_at = s.top_edge, now
+            for p in kick:
+                p.kick()
+                self.rejoin[p.addr] = now + cfg.stream.dead_after
 
     def secs(self):
         return self.piece_secs or self.t.content_len / self.t.bitrate
@@ -506,6 +553,10 @@ class Swarm:
                 self.known.discard(addr)
             self.failed[addr] = time.monotonic()
         except Exception as e:  # noqa: BLE001 - a bad peer must never take the client down
+            if peer.kicked:
+                log.debug("peer %s:%d: reconnecting", *addr)
+                self.failed.pop(addr, None)
+                return  # no failure on record: the loop reconnects right away
             if peer.since is None:
                 # never got to talk (timeout, refused, reset, no handshake): most
                 # peers a tracker lists are like this, so it's routine, not news
@@ -533,7 +584,10 @@ class Swarm:
                 self.fails[addr] = self.fails.get(addr, 0) + 1
 
     def retry_wait(self, addr):
-        """Peers that never answer are retried less and less often."""
+        """Peers that never answer are retried less and less often; peers we just
+        hung up on to reconnect are retried every few seconds for a while."""
+        if time.monotonic() < self.rejoin.get(addr, 0):
+            return REJOIN_EVERY
         n = self.fails.get(addr, 1)
         return min(cfg.peers.retry_after * 2 ** (n - 1), MAX_RETRY_WAIT)
 

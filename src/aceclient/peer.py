@@ -51,6 +51,7 @@ class Peer:
             {},
         )  # pending: piece -> request time
         self.writer = None
+        self.kicked = False  # we hung up to reconnect: see kick()
         self.queue = (
             collections.deque()
         )  # (piece, chunk) assigned but not yet requested
@@ -63,6 +64,12 @@ class Peer:
         self.closed_with = (
             None  # payload of a CLOSE (0x0d) message, if the peer sent one
         )
+
+    def kick(self):
+        """Hang up on purpose, to reconnect at once (not a failure of the peer)."""
+        self.kicked = True
+        if self.writer:
+            self.writer.close()
 
     def send(self, msg_id, payload=b""):
         self.writer.write(struct.pack(">IB", len(payload) + 1, msg_id) + payload)

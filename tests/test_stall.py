@@ -58,10 +58,29 @@ def test_source_catching_up_after_a_pause_is_still_the_emitter():
 def test_silent_peers_are_retried_less_and_less():
     from aceclient.swarm import MAX_RETRY_WAIT, Swarm
 
-    s = SimpleNamespace(fails={})
+    s = SimpleNamespace(fails={}, rejoin={})
     wait = lambda a: Swarm.retry_wait(s, a)
     first = wait("a")
     s.fails["a"] = 3
     assert wait("a") == 4 * first
     s.fails["a"] = 50
     assert wait("a") == MAX_RETRY_WAIT
+
+
+def test_stale_connections_are_told_apart_from_the_emitter():
+    peers = [peer(range(5, 13))]
+    s = Stall(since=0.0, piece=13, edge=12, received=0)
+    s.update(peers, 12, 13, 15.0)  # stuck 15 s: we reconnect
+    s.reconnected_edge, s.reconnected_at = 12, 15.0
+    s.update([peer(range(150, 200))], 199, 13, 16.5)  # fresh bitfield: far ahead
+    assert s.cause(0, 17, 1000, 0.5).startswith("stale peer connections")
+
+
+def test_emitter_resuming_after_a_reconnect_is_still_the_emitter():
+    peers = [peer(range(5, 13))]
+    s = Stall(since=0.0, piece=13, edge=12, received=0)
+    s.update(peers, 12, 13, 15.0)
+    s.reconnected_edge, s.reconnected_at = 12, 15.0
+    s.update(peers, 12, 13, 16.5)  # fresh connections: still stuck
+    s.update([peer(range(5, 40))], 39, 13, 25.0)  # the emitter resumes later
+    assert s.cause(0, 25, 1000, 0.5).startswith("emitter")
