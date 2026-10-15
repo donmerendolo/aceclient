@@ -3,6 +3,7 @@
 import asyncio
 import collections
 import concurrent.futures
+import dataclasses
 import hashlib
 import logging
 import random
@@ -37,6 +38,68 @@ STATS_EVERY = 30.0  # seconds between status lines (with -v)
 
 class ChannelDead(Exception):
     pass
+
+
+STALL_MIN = 2.0  # output gaps shorter than this (or 3 pieces' worth) are just jitter
+
+
+@dataclasses.dataclass
+class Stall:
+    """The output stopped: what we saw meanwhile, to say whose fault it was."""
+
+    since: float  # when the last piece went out
+    piece: int  # the piece we were waiting for
+    edge: int  # live edge then
+    received: int  # bytes received then
+    peers: int = 0  # most peers with pieces seen meanwhile
+    top_edge: int = 0  # furthest live edge seen meanwhile
+    edge_moved_at: float = 0.0  # when the live edge last moved forward
+    still: float = 0.0  # longest time the live edge stood still meanwhile
+    offered: bool = False  # some unchoked peer had the piece at some point
+    asked: bool = False  # and we requested it
+
+    def __post_init__(self):
+        self.top_edge, self.edge_moved_at = self.edge, self.since
+
+    def update(self, peers, newest, piece, now):
+        self.peers = max(self.peers, len(peers))
+        if newest > self.top_edge:
+            self.top_edge, self.edge_moved_at = newest, now
+        self.still = max(self.still, now - self.edge_moved_at)
+        self.offered |= any(not p.choked and piece in p.have for p in peers)
+        self.asked |= any(piece in p.pending for p in peers)
+
+    def cause(self, received, secs, needed, piece_secs):
+        """Why the output stopped, in a few words."""
+        moved = self.top_edge - self.edge
+        rate = (received - self.received) / secs / 1e3
+        if not self.peers:
+            return "no peers: every peer with pieces was gone"
+        # the source making nothing: the live edge stands still. (It still looks
+        # like a piece "offered" past the edge: sources announce the piece they are
+        # filling. And when it resumes it may catch up in a burst, so what counts
+        # is how long the edge stood still, not how far it got in the end.)
+        if self.still >= max(secs / 2, 3 * piece_secs):
+            if self.peers == 1:  # we only see the edge through peers
+                return (
+                    f"emitter, or our only peer: the live edge stood still for "
+                    f"{self.still:.1f}s (a new piece is due every {piece_secs:.1f}s)"
+                )
+            return (
+                f"emitter: the live edge stood still for {self.still:.1f}s on all "
+                f"{self.peers} peers (a new piece is due every {piece_secs:.1f}s)"
+            )
+        if not self.offered:
+            return (
+                f"peers: the live edge moved {moved} pieces but no unchoked peer "
+                f"had piece {self.piece} ({self.peers} peers)"
+            )
+        return (
+            f"download: piece {self.piece} was offered"
+            f"{' and asked for' if self.asked else ''} but came late; "
+            f"got {rate:.0f} KB/s meanwhile, the stream needs {needed:.0f} KB/s "
+            f"({self.peers} peers)"
+        )
 
 
 class Swarm:
@@ -74,6 +137,9 @@ class Swarm:
             time.monotonic()
         )  # last video written / start
         self.emitted_any = False
+        self.stall = None  # Stall while the output is stopped
+        self.stalls = []  # durations of the stalls since the last status line
+        self.edge_at_emit, self.received_at_emit = None, 0
         self.rounds = 0  # completed tracker rounds
         self.answered = set()  # peers that ever completed a handshake (real ones)
         self.newest = None  # live edge seen by the last schedule()
@@ -298,7 +364,7 @@ class Swarm:
         tops = sorted(max(p.have) for p in peers)
         # live edge: highest claim that isn't wildly beyond what most peers report
         newest = max(t for t in tops if t <= tops[len(tops) // 2] + OUTLIER)
-        secs = self.piece_secs or self.t.content_len / self.t.bitrate  # declared pace
+        secs = self.secs()  # measured pace, else the declared one
         behind = int(cfg.stream.start_behind / secs)
         if self.next is None:
             self.next = max(newest - behind, min(min(p.have) for p in peers))
@@ -314,12 +380,16 @@ class Swarm:
             and now - self.opened_at < PACE_WAIT
         )
         while self.next in self.done and not pacing:
+            if self.stall:
+                self.end_stall(now)
             data = self.done.pop(self.next)
             self.out(data)
             self.written += len(data)
             self.next += 1
             self.stall_since, self.progress_at = None, now
             self.emitted_at, self.emitted_any = now, True
+            self.edge_at_emit, self.received_at_emit = newest, self.received
+        self.watch_stall(peers, newest, now, secs)
         if newest > self.next:
             # skip a piece nobody can give us
             # only unchoked peers can actually send us a piece
@@ -352,6 +422,39 @@ class Swarm:
                 )
                 self.next, self.progress_at = target, now
         self.request_missing(peers, newest, now)
+
+    def watch_stall(self, peers, newest, now, secs):
+        if not self.emitted_any:
+            return
+        if self.stall is None and now - self.emitted_at > max(STALL_MIN, 3 * secs):
+            self.stall = Stall(
+                self.emitted_at, self.next, self.edge_at_emit, self.received_at_emit
+            )
+        if self.stall:
+            self.stall.update([p for p in peers if p.have], newest, self.next, now)
+
+    def secs(self):
+        return self.piece_secs or self.t.content_len / self.t.bitrate
+
+    def stall_cause(self, now):
+        s, secs = self.stall, self.secs()
+        return s.cause(
+            self.received, now - s.since, self.t.content_len / secs / 1e3, secs
+        )
+
+    def end_stall(self, now):
+        took = now - self.stall.since
+        why, piece, self.stall = self.stall_cause(now), self.stall.piece, None
+        self.stalls.append(took)
+        jumped = f", went on at piece {self.next}" if self.next != piece else ""
+        log.warning(
+            "%s: video stopped %.1fs at piece %d%s. Cause: %s",
+            self.t.content_id[:8],
+            took,
+            piece,
+            jumped,
+            why,
+        )
 
     def request_missing(self, peers, newest, now):
         for d in (self.chunks, self.done):
@@ -442,7 +545,15 @@ class Swarm:
         try:
             await self.loop()
         except asyncio.CancelledError:  # closed (no viewers): say how it was going
-            self.log_peers(time.monotonic())
+            now = time.monotonic()
+            if self.stall:
+                log.warning(
+                    "%s: closed while the video was stopped (%.0fs). Cause: %s",
+                    self.t.content_id[:8],
+                    now - self.stall.since,
+                    self.stall_cause(now),
+                )
+            self.log_peers(now)
             raise
         finally:
             if swarms.get(self.t.infohash) is self:
@@ -479,6 +590,8 @@ class Swarm:
                 self.stats(now)
                 self.log_peers(now, logging.DEBUG)
             if dead := self.dead(now):
+                if self.stall:
+                    dead += f". Cause: {self.stall_cause(now)}"
                 self.log_peers(now)
                 raise ChannelDead(dead)
             await asyncio.sleep(1)
@@ -495,11 +608,16 @@ class Swarm:
             rate = (self.newest - edge0) * self.t.content_len / secs
             behind = (self.newest + 1 - self.next) * self.t.content_len / rate
             live = f", live {rate / 1e3:.0f} KB/s, {behind:.0f}s behind the live edge"
+        stalls = ""
+        if self.stalls:
+            stalls = f", {len(self.stalls)} stalls ({sum(self.stalls):.0f}s)"
+            self.stalls = []
         log.info(
-            "%s: out %.0f KB/s%s, %d peers (%d unchoked, %d incoming)",
+            "%s: out %.0f KB/s%s%s, %d peers (%d unchoked, %d incoming)",
             self.t.content_id[:8],
             out,
             live,
+            stalls,
             sum(p.since is not None for p in self.connected.values()),
             sum(not p.choked for p in self.connected.values()),
             sum(p.incoming and p.since is not None for p in self.connected.values()),

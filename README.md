@@ -201,6 +201,23 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 - Firma del EXTEND: el dict incluye `node_id` (clave pública Ed25519) y `signature`. Primero se pone `signature = 64 bytes a cero` y se hace el bencode. La firma es `ed25519(sha256(bencode))`, y se sustituye en el bencode en el lugar del placeholder. Con `{m, v, pv}` más la firma basta.
 - Pieza = `piece_length` bytes, que son `contenido TS (piece_length - 96)` + firma RSA-768 PKCS#1 v1.5 de `sha1(contenido)`. Concatenando los contenidos en orden sale el MPEG-TS continuo; la salida arranca en el primer paquete TS alineado.
 
+## Diagnóstico de parones
+
+Cuando el vídeo que sale de aceclient se para más de lo normal (2 s, o 3 piezas en canales de piezas lentas), al reanudarse queda una línea con la duración y la causa:
+
+```text
+1e7f5efc: video stopped 9.2s at piece 3627. Cause: emitter: the live edge stood still for 9.0s on all 3 peers (a new piece is due every 1.0s)
+```
+
+| Causa | Qué significa |
+|---|---|
+| `emitter` | El directo no avanzó: el emisor no creó piezas. No es cosa nuestra. Con un solo peer sale `emitter, or our only peer`, porque el directo solo se ve a través de los peers. |
+| `peers` | El directo avanzó, pero ningún peer que nos deje descargar tenía la pieza que tocaba. Faltan peers buenos. |
+| `download` | La pieza estaba ofrecida y pedida, pero llegó tarde. Incluye lo que llegó mientras tanto frente a lo que necesita el stream. |
+| `no peers` | Se fueron todos los peers que tenían piezas. |
+
+La línea de estado de cada 30 s (`-v`) cuenta los parones de ese intervalo (`2 stalls (7s)`), y si el canal muere o se cierra con el vídeo parado, el motivo también lleva la causa. Si Jellyfin o Dispatcharr se paran y aceclient no registra nada, el parón está después de aceclient.
+
 ## Límites
 
 - Sin DHT, sin PEX, sin transports HLS/DASH ni VOD. Tampoco sube datos a otros peers.

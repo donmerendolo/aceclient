@@ -1,0 +1,55 @@
+from types import SimpleNamespace
+
+from aceclient.swarm import Stall
+
+
+def peer(have, choked=False, pending=()):
+    return SimpleNamespace(
+        have=set(have), choked=choked, pending=dict.fromkeys(pending)
+    )
+
+
+def stall(peers, newest, piece=10, now=5.0, still_until=None):
+    s = Stall(since=0.0, piece=piece, edge=12, received=0)
+    if still_until is not None:  # the edge stood still, then caught up at once
+        s.update(peers, 12, piece, still_until)
+    s.update(peers, newest, piece, now)
+    return s
+
+
+def test_edge_not_moving_is_the_emitter():
+    assert (
+        stall([peer(range(5, 13))], newest=12)
+        .cause(0, 5, 900, 1.0)
+        .startswith("emitter")
+    )
+
+
+def test_missing_piece_is_the_peers():
+    s = stall([peer(range(11, 20)), peer(range(10, 20), choked=True)], newest=19)
+    assert s.cause(0, 5, 900, 1.0).startswith("peers")
+
+
+def test_offered_but_late_is_the_download():
+    s = stall([peer(range(5, 20), pending=[10])], newest=19)
+    why = s.cause(1_000_000, 5, 900, 1.0)
+    assert why.startswith("download") and "200 KB/s" in why and "asked" in why
+
+
+def test_no_peers():
+    assert stall([], newest=0).cause(0, 5, 900, 1.0).startswith("no peers")
+
+
+def test_source_stopped_mid_piece_is_the_emitter():
+    # the source announced the piece it was filling, then stopped: offered, asked,
+    # but the edge moved one piece in 9 s of a stream making one a second
+    peers = [peer(range(5, 14), pending=[13])]
+    s = Stall(since=0.0, piece=13, edge=12, received=0)
+    s.update(peers, 13, 13, 0.5)  # announced as it started filling it
+    s.update(peers, 13, 13, 9.0)  # and nothing since
+    assert s.cause(0, 9, 62, 1.0).startswith("emitter")
+
+
+def test_source_catching_up_after_a_pause_is_still_the_emitter():
+    s = stall([peer(range(5, 20), pending=[13])], newest=19, now=9, still_until=8)
+    assert s.cause(0, 9, 62, 1.0).startswith("emitter")
