@@ -105,3 +105,22 @@ def test_bursty_emitters_raise_the_stall_threshold():
     assert 4 < threshold <= 8
     s.edge_gaps = [0.7] * 29 + [40.0]  # one long freeze doesn't inflate it
     assert Swarm.stall_threshold(s, 0.7) == pytest.approx(2.1)
+
+
+def test_myinfo_and_handshake_come_from_the_same_stats():
+    from aceclient.bencode import bdecode
+    from aceclient.swarm import HANDSHAKE_STATS, Swarm
+
+    t = SimpleNamespace(infohash=bytes(20), content_len=60000, bitrate=60000)
+    s = Swarm(t, [], lambda data: None)
+    s.next, s.start_piece, s.newest = 120, 100, 130
+    stats = s.own_stats()
+    assert set(stats) >= HANDSHAKE_STATS
+    mi = {k.decode(): v for k, v in bdecode(s.myinfo()).items()}
+    assert list(mi) == list("abcdefghijklmnopqrst")
+    assert mi["g"] == 120  # our position, not where we started
+    assert mi["r"] == 130  # the newest piece we know of
+    assert mi["s"] == min(120 + 16 - 1, 130)  # furthest piece we ask for
+    assert mi["c"] == mi["d"] == mi["e"] == 0  # we don't upload
+    hs = bdecode(s.handshake("192.0.2.1"))
+    assert hs[b"mi"][b"position"] == 120 and hs[b"lsp"] == 130

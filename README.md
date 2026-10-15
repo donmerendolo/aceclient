@@ -251,7 +251,7 @@ Los nombres salen del propio motor oficial: en el laboratorio, un aceclient mand
 
 Hasta la versión de octubre de 2026, aceclient mandaba en `g` la pieza por la que empezó, como parece hacer el cliente oficial, y nunca la actualizaba. Tras reproducir `h` piezas (823: unos 7 min en un canal de 0,5 s por pieza, 15 min en uno de 1 s), los peers dejaban de anunciarnos piezas y el canal se paraba para siempre. Reproducido en el laboratorio sin forzar nada: se atascó justo 823 piezas después de empezar. Ahora `g` es la pieza que toca reproducir. `q` y `u` no los lee ningún método: con `q=0` o `u=1` no cambia nada en el motor (ni su `node_type`, que sale de otro sitio).
 
-Tras el primer mensaje solo van las claves que cambian; `k`, `n`, `o`, `p` y `q` llegan además en uno corto al conectar. aceclient manda el suyo con sus valores reales (`a` según si escucha en el puerto reenviado, `k` según sus peers, `c`/`e` a 0 porque no sube), usa `u` para reconocer al emisor y `r` para saber si un peer conoce piezas más nuevas que las que nos ha anunciado.
+Tras el primer mensaje solo van las claves que cambian; `k`, `n`, `o`, `p` y `q` llegan además en uno corto al conectar. aceclient manda el suyo con sus valores reales (`a` según si escucha en el puerto reenviado, `g` la pieza que toca reproducir, `k` según sus peers, `c`/`d`/`e` a 0 porque no sube, `r` la pieza más nueva que conoce, `s` la más lejana que pide), y los mismos en las estadísticas del handshake (EXTEND `mi`, que usa estos mismos nombres), usa `u` para reconocer al emisor y `r` para saber si un peer conoce piezas más nuevas que las que nos ha anunciado.
 
 ## Límites
 

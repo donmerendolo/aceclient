@@ -34,6 +34,55 @@ ANNOUNCE_POOL = concurrent.futures.ThreadPoolExecutor(16, "announce")
 REJOIN_EVERY = 3.0  # retry interval for peers we hung up on to reconnect
 RECONNECT_WINDOW = 5.0  # seconds after reconnecting in which a jump means stale peers
 MAX_RETRY_WAIT = 600.0  # longest wait before retrying a peer that never answers
+# MYINFO keys, named after the official engine's getters for them (see the README)
+MYINFO_KEYS = dict(
+    zip(
+        "abcdefghijklmnopqrst",
+        [
+            "is_accessible",
+            "down_rate",
+            "up_rate",
+            "top_up_rate",
+            "top_session_up_rate",
+            "upload_rating",
+            "position",
+            "live_window_size",
+            "min_piece",
+            "max_piece",
+            "distance_from_source",
+            "ping_from_source",
+            "time_from_source",
+            "peer_type",
+            "dedicated_download_rate",
+            "channel_download_rate",
+            "q",
+            "lsp",
+            "download_window_end",
+            "mam",
+        ],
+        strict=True,
+    )
+)
+# the stats the official engine puts in its handshake (EXTEND "mi")
+HANDSHAKE_STATS = {
+    "distance_from_source",
+    "down_rate",
+    "download_window_end",
+    "is_accessible",
+    "live_window_size",
+    "lsp",
+    "mam",
+    "max_piece",
+    "min_piece",
+    "peer_type",
+    "ping_from_source",
+    "position",
+    "time_from_source",
+    "top_session_up_rate",
+    "top_up_rate",
+    "up_rate",
+    "upload_rating",
+}
 STARTUP = 5.0  # seconds the official client says f=1 (starting up) in MYINFO
 PACE_SPAN = 2.0  # seconds of stream timestamps needed to measure the real pace
 PACE_WAIT = 3.0  # seconds the first video may wait for the real pace to be measured
@@ -214,27 +263,10 @@ class Swarm:
         placeholder = bytes(64)
         d = {
             "ace_metadata_version": 1,
-            "lsp": -1,
+            "lsp": self.own_stats()["lsp"],
             "m": {"ut_metadata": 2},
-            "mi": {
-                "distance_from_source": -1,
-                "down_rate": 0,
-                "download_window_end": -1,
-                "is_accessible": int(listener.port is not None),
-                "live_window_size": 823,
-                "lsp": -1,
-                "mam": -1,
-                "max_piece": -1,
-                "min_piece": -1,
-                "peer_type": 0,
-                "ping_from_source": -1,
-                "position": -1,
-                "time_from_source": -1,
-                "top_session_up_rate": 0,
-                "top_up_rate": 0,
-                "up_rate": 0,
-                "upload_rating": 0,
-            },
+            "mi": {k: v for k, v in self.own_stats().items() if k in HANDSHAKE_STATS}
+            | {"live_window_size": 823, "upload_rating": 0},  # as the engine sends
             "node_id": self.node_key.public_key().public_bytes(
                 Encoding.Raw, PublicFormat.Raw
             ),
@@ -265,45 +297,48 @@ class Swarm:
         (t0, b0), (t1, b1) = self.rates[0], self.rates[-1]
         return int((b1 - b0) / (t1 - t0)) if t1 > t0 else 0
 
-    def myinfo(self):
-        """MYINFO (0x0b) payload: the stats the official engine sends every second.
-
-        Keys as the official client sends them; names from its own getters (see
-        the README): a accessible, b/c down/up rate, d/e max up rates (we upload
-        nothing but PONGs), f upload rating, g position, h live window size, i/j
-        min/max piece, k distance from the source, r last source piece."""
+    def own_stats(self):
+        """What we tell peers about ourselves: in the handshake (EXTEND "mi", by
+        name) and every second in MYINFO (by letter, see MYINFO_KEYS). Names are
+        the official engine's own; what each one does is in the README."""
         last = self.next - 1 if self.next is not None else -1
         first = self.start_piece if self.start_piece is not None else -1
-        held = max(0, min(823, last - first + 1)) if first >= 0 else 0
-        rate = self.rate()
-        return bencode(
-            {
-                "a": int(listener.port is not None),  # accessible from outside
-                "b": rate,
-                "c": 0,
-                "d": self.top_rate,
-                "e": 0,
-                "f": int(time.monotonic() - self.opened_at < STARTUP),
-                # our position: peers only announce pieces within their live window
-                # (h, 823 by default) of it. Sending the start piece, as the
-                # official client seems to, made every peer go quiet once we had
-                # played that many pieces: the channel stalled for good
-                "g": self.next if self.next is not None else first,
-                "h": held,
-                "i": first,
-                "j": last,
-                "k": self.distance(),
-                "l": -1,
-                "m": -1,
-                "n": 0,
-                "o": 0,
-                "p": 0,
-                "q": 1,
-                "r": last,
-                "s": last,
-                "t": -1,
-            }
-        )
+        newest = self.newest if self.newest is not None else last
+        return {
+            "is_accessible": int(listener.port is not None),
+            "down_rate": self.rate(),
+            "up_rate": 0,  # we upload nothing but PONGs
+            "top_up_rate": 0,
+            "top_session_up_rate": 0,
+            "upload_rating": int(time.monotonic() - self.opened_at < STARTUP),
+            # peers only announce pieces within their live window (823 by default)
+            # of our position. Sending the start piece, as the official client
+            # seems to, made every peer go quiet once we had played that many
+            # pieces: the channel stalled for good
+            "position": self.next if self.next is not None else first,
+            "live_window_size": max(0, min(823, last - first + 1)) if first >= 0 else 0,
+            "min_piece": first,
+            "max_piece": last,
+            "distance_from_source": self.distance(),
+            "ping_from_source": -1,
+            "time_from_source": -1,
+            "peer_type": 0,
+            "dedicated_download_rate": 0,
+            "channel_download_rate": 0,
+            "q": 1,  # no getter reads it; the official client sends 1
+            "lsp": newest,  # the source's newest piece we know of
+            "download_window_end": (
+                min(self.next + cfg.peers.window - 1, newest)
+                if self.next is not None
+                else last
+            ),
+            "mam": -1,  # manifest access mode (HLS)
+        }
+
+    def myinfo(self):
+        """MYINFO (0x0b) payload, sent every second."""
+        stats = self.own_stats()
+        return bencode({letter: stats[name] for letter, name in MYINFO_KEYS.items()})
 
     def distance(self):
         """Our distance from the source (MYINFO k): 0 with the emitter among our
