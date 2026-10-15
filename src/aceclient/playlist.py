@@ -27,6 +27,13 @@ INFOHASH = re.compile(r"[?&]infohash=([0-9a-fA-F]{40})")
 _infohashes = {}  # content id -> (infohash hex, or None if no server knew it; when)
 _loaded_from = None  # cache file already read into _infohashes
 _saved = 0  # resolved ids in the cache file
+# one pool and one resolution per id for all lists: the same id in several lists, or
+# lists filtered at the same time, cost one request, and never more than `workers`
+_pool, _pool_size = None, 0
+_inflight = {}  # content id -> Future of its resolution
+_lock = threading.RLock()  # RLock: a finished future's callback runs right away
+OUTAGE_BACKOFF = 60.0  # resolver servers failing: don't try other ids for this long
+_resolver_down_until = 0.0
 
 
 def cache_file():
@@ -76,21 +83,66 @@ def save_cache():
             os.remove(tmp)
 
 
-def infohash_of(cid):
+def cached(cid):
+    """(True, infohash or None) if the cache answers for this id, else (False, None)."""
     known = _infohashes.get(cid)
     if known and (
         known[0] or time.monotonic() - known[1] < cfg.playlists.unknown_retry
     ):
-        return known[0]
+        return True, known[0]
+    return False, None
+
+
+def infohash_of(cid):
+    hit, infohash = cached(cid)
+    if hit:
+        return infohash
+    global _resolver_down_until
+    if time.monotonic() < _resolver_down_until:
+        return None  # an outage: every id would just wait out the timeouts
     try:
         infohash = Transport(resolve_content_id(cid)).infohash.hex()
     except (UnknownContentId, ValueError):  # unknown id, or not a live stream
         infohash = None
-    except Exception as e:  # noqa: BLE001 - servers unreachable: ask again next time
-        log.debug("content id %s: %r", cid, e)
+    except Exception as e:  # noqa: BLE001 - servers unreachable: ask again later
+        log.info(
+            "content id %s: %r; resolving paused for %.0fs", cid, e, OUTAGE_BACKOFF
+        )
+        _resolver_down_until = time.monotonic() + OUTAGE_BACKOFF
         return None
     _infohashes[cid] = (infohash, time.monotonic())
     return infohash
+
+
+def forget(cid):
+    with _lock:
+        _inflight.pop(cid, None)
+
+
+def resolve_all(cids):
+    """{content id: infohash or None}, sharing work with lists filtered meanwhile."""
+    global _pool, _pool_size
+    out, waiting = {}, {}
+    with _lock:
+        if _pool_size != cfg.playlists.workers:
+            if _pool:
+                _pool.shutdown(wait=False)
+            _pool = concurrent.futures.ThreadPoolExecutor(
+                cfg.playlists.workers, "resolve"
+            )
+            _pool_size = cfg.playlists.workers
+        for cid in cids:
+            hit, out[cid] = cached(cid)
+            if hit:
+                continue
+            fut = _inflight.get(cid)
+            if fut is None:
+                fut = _inflight[cid] = _pool.submit(infohash_of, cid)
+                fut.add_done_callback(lambda _, c=cid: forget(c))
+            waiting[cid] = fut
+    for cid, fut in waiting.items():
+        out[cid] = fut.result()
+    return out
 
 
 def entries(text):
@@ -115,8 +167,7 @@ def live_only(text, name):
     header, blocks, trailer = entries(text)
     cids = {m.group(1).lower() for _, url in blocks if (m := CONTENT_ID.search(url))}
     load_cache()
-    with concurrent.futures.ThreadPoolExecutor(cfg.playlists.workers) as pool:
-        resolved = dict(zip(cids, pool.map(infohash_of, cids), strict=True))
+    resolved = resolve_all(cids)
     save_cache()
     out, live, ace, unknown = list(header), 0, 0, 0
     for lines, url in blocks:

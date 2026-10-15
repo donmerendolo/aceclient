@@ -25,6 +25,7 @@ def fresh_cache(monkeypatch):
     monkeypatch.setattr(playlist, "_infohashes", {})
     monkeypatch.setattr(playlist, "load_cache", lambda: None)
     monkeypatch.setattr(playlist, "save_cache", lambda: None)
+    monkeypatch.setattr(playlist, "_resolver_down_until", 0.0)
 
 
 def test_keeps_live_and_non_ace(monkeypatch):
@@ -73,3 +74,41 @@ def test_filter_off_serves_the_list_unchanged(monkeypatch, tmp_path):
     monkeypatch.setattr(cfg.playlists, "filter", False)
     monkeypatch.setattr(playlist, "live_index", lambda: pytest.fail("no index needed"))
     assert playlist.playlist("l") == M3U
+
+
+def test_outage_pauses_resolving(monkeypatch):
+    calls = []
+
+    def down(cid):
+        calls.append(cid)
+        raise RuntimeError("cannot resolve (9 servers failed)")
+
+    monkeypatch.setattr(playlist, "resolve_content_id", down)
+    assert playlist.resolve_all([A, B, C]) == {A: None, B: None, C: None}
+    playlist.infohash_of("d" * 40)
+    assert "d" * 40 not in calls  # paused after the failure
+
+
+def test_same_id_resolved_once_across_lists(monkeypatch):
+    import threading
+
+    calls, gate = [], threading.Event()
+
+    def slow(cid):
+        calls.append(cid)
+        gate.wait(2)
+        raise UnknownContentId(cid)
+
+    monkeypatch.setattr(playlist, "resolve_content_id", slow)
+    results = []
+    threads = [
+        threading.Thread(target=lambda: results.append(playlist.resolve_all([A])))
+        for _ in range(5)
+    ]
+    for t in threads:
+        t.start()
+    gate.set()
+    for t in threads:
+        t.join()
+    assert calls == [A]
+    assert results == [{A: None}] * 5
