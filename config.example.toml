@@ -52,8 +52,6 @@ peers = true             # connect to peers through `source` as well; false: dir
 
 [playlists]
 filter = true            # false: serve the lists unchanged, inactive channels included
-clean_names = false      # true: names without emojis, relay tags ("--> ELCANO", "New Era
-                         # III ...05d") or quality (FHD, 1080p), for matching channels
 workers = 8              # content ids resolved in parallel the first time a list is filtered
 unknown_retry = 21600.0  # seconds before retrying an id no server knew
 cache_file = ""          # resolved ids kept across restarts; "" uses $STATE_DIRECTORY
