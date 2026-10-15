@@ -57,6 +57,8 @@ lista = "https://example.org/lista.m3u"   # o la ruta de un fichero local
 http://<ip de la VM>:6878/ace/playlist/lista.m3u
 ```
 
+- El índice de Ace se descarga una sola vez para todas las listas (y los canales que se abren), como mucho cada 5 min (`index.ttl`). Las listas se vuelven a filtrar solas cada 10 min.
+- Con `[playlists] filter = false` se sirven tal cual, con los canales inactivos incluidos, sin consultar el índice ni resolver ids. Se puede cambiar en caliente.
 - Cada entrada se identifica por su content id (`acestream://<id>`, `...getstream?id=<id>` o `content_id=<id>`) o por su infohash (`infohash=<infohash>`).
 - El índice solo trae infohashes, así que cada content id se resuelve una vez a su infohash (la misma petición que al abrir el canal). No hay forma de evitarlo: los dos son SHA-1 del transport file, así que uno no se puede sacar del otro sin el fichero, y la API pública de Ace no da content ids.
   - La primera vez cuesta una petición por id. Si un id no existe, cuesta dos: con dos servidores que no lo conocen basta, porque son espejos.

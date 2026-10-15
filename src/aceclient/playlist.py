@@ -146,7 +146,7 @@ async def keep_warm(every=600.0):
     """Filter every configured playlist now and then, so the content ids in them
     are already resolved when Dispatcharr asks (the first pass can take a while)."""
     while True:
-        for name in list(cfg.playlists.sources):
+        for name in list(cfg.playlists.sources) if cfg.playlists.filter else []:
             try:
                 await asyncio.to_thread(playlist, name)
             except Exception as e:  # noqa: BLE001 - retried on the next pass
@@ -155,7 +155,8 @@ async def keep_warm(every=600.0):
 
 
 def playlist(name):
-    """The live-only version of a configured playlist, or None if there's no such name."""
+    """The live-only version of a configured playlist (unchanged with filter = false),
+    or None if there's no such name."""
     source = cfg.playlists.sources.get(name)
     if source is None:
         return None
@@ -164,4 +165,4 @@ def playlist(name):
     else:
         with open(source, encoding="utf-8", errors="replace") as f:
             text = f.read()
-    return live_only(text, name)
+    return live_only(text, name) if cfg.playlists.filter else text

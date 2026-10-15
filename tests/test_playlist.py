@@ -62,3 +62,14 @@ def test_unknown_id_is_cached(monkeypatch):
     monkeypatch.setattr(playlist, "resolve_content_id", unknown)
     assert playlist.infohash_of(A) is None
     assert playlist._infohashes[A][0] is None
+
+
+def test_filter_off_serves_the_list_unchanged(monkeypatch, tmp_path):
+    from aceclient.config import cfg
+
+    f = tmp_path / "l.m3u"
+    f.write_text(M3U)
+    monkeypatch.setattr(cfg.playlists, "sources", {"l": str(f)})
+    monkeypatch.setattr(cfg.playlists, "filter", False)
+    monkeypatch.setattr(playlist, "live_index", lambda: pytest.fail("no index needed"))
+    assert playlist.playlist("l") == M3U

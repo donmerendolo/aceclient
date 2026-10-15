@@ -7,6 +7,7 @@ channel we are about to watch.
 
 import json
 import logging
+import threading
 import time
 
 from .config import cfg
@@ -17,13 +18,20 @@ log = logging.getLogger("ace")
 INDEX_URL = "https://api.acestream.me/all?api_version=1&api_key=test_api_key"
 _data = None  # {infohash hex: entry dict as the API returns it}
 _next_fetch = 0.0  # monotonic time after which the index is downloaded again
+_lock = threading.Lock()
 
 
 def live_index():
-    """Ace's index of live published channels, or None if it can't be fetched."""
+    """Ace's index of live published channels, or None if it can't be fetched.
+
+    One copy for everything (channels, every playlist), downloaded at most once per
+    index.ttl; playlists filtered at the same time wait for the same download."""
+    with _lock:
+        return _fetch() if time.monotonic() >= _next_fetch else _data
+
+
+def _fetch():
     global _data, _next_fetch
-    if time.monotonic() < _next_fetch:
-        return _data
     try:
         items = json.loads(http_get(INDEX_URL, 15))
         _data = {i["infohash"]: i for i in items}

@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 
 from aceclient.channel import Output
 
@@ -18,10 +19,8 @@ def test_late_viewer_gets_the_recent_backlog():
             if len(got) == 2:
                 raise asyncio.CancelledError
 
-        try:
+        with contextlib.suppress(asyncio.CancelledError):
             await out.consume(send)
-        except asyncio.CancelledError:
-            pass
         return got
 
     got = asyncio.run(first_two())

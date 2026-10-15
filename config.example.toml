@@ -51,6 +51,7 @@ peers = true             # connect to peers through `source` as well; false: dir
                          # trackers, resolution, the index and incoming peers use the VPN)
 
 [playlists]
+filter = true            # false: serve the lists unchanged, inactive channels included
 workers = 8              # content ids resolved in parallel the first time a list is filtered
 unknown_retry = 21600.0  # seconds before retrying an id no server knew
 cache_file = ""          # resolved ids kept across restarts; "" uses $STATE_DIRECTORY
