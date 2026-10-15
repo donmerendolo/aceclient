@@ -156,6 +156,18 @@ En el log sale `listening for peers on 10.2.0.2:LOCAL` e `incoming peers reach u
 
   Ajusta el usuario, las rutas y la lista `IPAddressAllow` antes de instalarlo (instrucciones en el propio fichero).
 
+## Subida a otros peers
+
+aceclient sube lo que descarga, como el motor oficial: los peers prefieren a quien les da algo a cambio, y cuantos más peers tengan el directo, mejor llega a todos. Con `[upload] enabled = true` (por defecto):
+
+- guarda las últimas `upload.pieces` piezas completas (32; memoria: piezas × tamaño de pieza, como mucho 32 MB con piezas de 1 MB), con su firma y la hora a la que las hizo el emisor, tal como llegaron;
+- las anuncia: BITFIELD al conectar, HAVE por cada pieza nueva y LOST por cada una que sale de la caché;
+- deja descargar (UNCHOKE) a `upload.slots` peers interesados (4), primero a los que más nos mandan a nosotros; a los demás los mantiene en espera (CHOKE);
+- atiende sus REQUEST solo de piezas que tiene, como mucho 256 en cola por peer, y responde con PIECE;
+- `upload.max_rate` limita la subida de todos los canales juntos en KB/s (0: sin límite). Sin límite, cada peer pide más o menos al ritmo del directo, así que la subida ronda `slots` veces el bitrate del canal.
+
+Sin port forwarding también sube, pero solo a los peers a los que nos conectamos nosotros. La línea de estado lo muestra (`up 105 KB/s to 2`) y la lista de peers dice cuánto se ha mandado a cada uno (`sent … KB`). Probado en el laboratorio: un cliente oficial que solo podía conseguir el directo a través de aceclient lo descargó entero de él, y un segundo aceclient en la misma situación sacó una salida idéntica byte a byte a la fuente.
+
 ## Protocolo (engine 3.2.11)
 
 Lo he sacado instrumentando el engine oficial (`live.so`, `Transport.so`, `CoreApp.so`, que son Cython con las cadenas ofuscadas) y validado contra él en local: un nodo emisor oficial (`--stream-source-node`), un cliente oficial y este cliente.
@@ -186,8 +198,10 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 | id | mensaje | payload |
 |---|---|---|
 | 0x14 | EXTEND | `\x00` + bencode(dict) firmado (ver abajo). **Obligatorio**: sin él el peer cierra la conexión |
-| 0x02 | INTERESTED | — |
+| 0x02 / 0x03 | INTERESTED / NOT_INTERESTED | — |
 | 0x00 / 0x01 | CHOKE / UNCHOKE | — |
+| 0x08 | CANCEL | `u64 pieza, u16 chunk` |
+| 0x0a | LOST | `u64 pieza` (o varias): el peer la ha sacado de su ventana |
 | 0x05 | BITFIELD | `u64 primera_pieza, u32 n, bits (MSB primero)` |
 | 0x04 | HAVE | `u64 pieza` |
 | 0x06 | REQUEST | `u64 pieza, u16 chunk` |
@@ -255,7 +269,7 @@ Tras el primer mensaje solo van las claves que cambian; `k`, `n`, `o`, `p` y `q`
 
 ## Límites
 
-- Sin DHT, sin PEX, sin transports HLS/DASH ni VOD. Tampoco sube datos a otros peers.
+- Sin DHT, sin PEX, sin transports HLS/DASH ni VOD.
 - Sin port forwarding (ver arriba) no acepta conexiones entrantes. Muchos peers están detrás de NAT (dan timeout), así que en canales con pocos peers puede no encontrar a nadie que tenga vídeo aunque lo haya.
 - Validado en local contra el engine oficial 3.2.11 y probado en la red real con canales que funcionan.
 
@@ -266,7 +280,7 @@ uv run ruff check && uv run ruff format --check
 uv run pytest
 ```
 
-Los tests (`tests/`) cubren lo que parsea datos de fuera: mensajes de peers, respuestas de `gettorrent`, URLs, el `id=` del servidor y el filtrado de listas.
+Los tests (`tests/`) cubren lo que parsea datos de fuera (mensajes de peers, respuestas de `gettorrent`, URLs, el `id=` del servidor, el filtrado de listas), el diagnóstico de parones, MYINFO y la subida.
 
 Código en `src/aceclient/`:
 

@@ -75,3 +75,19 @@ def test_emitter_recognized_from_myinfo_updates():
     relay.on_message(bytes([MYINFO]) + bencode({b"a": 0, b"h": 111}))
     relay.on_message(bytes([MYINFO]) + b"garbage")
     assert not relay.is_emitter
+
+
+def test_requests_are_served_only_when_unchoked_and_valid():
+    from aceclient.peer import REQUEST
+
+    p = peer()
+    p.swarm.chunk = lambda idx, chunk: (
+        (1.0, b"data") if (idx, chunk) == (7, 0) else None
+    )
+    req = lambda idx, chunk: bytes([REQUEST]) + struct.pack(">QH", idx, chunk)
+    p.on_message(req(7, 0))
+    assert not p.uploads  # choked: ignored
+    p.am_choking = False
+    p.on_message(req(7, 0))
+    p.on_message(req(8, 0))  # a piece we don't have
+    assert list(p.uploads) == [(7, 0)]

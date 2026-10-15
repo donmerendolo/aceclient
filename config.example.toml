@@ -61,5 +61,11 @@ cache_file = ""          # resolved ids kept across restarts; "" uses $STATE_DIR
                          # at /ace/playlist/<name>.m3u with only the channels that are live
 # lista = "https://example.org/lista.m3u"
 
+[upload]
+enabled = true           # serve the pieces we have to other peers (they serve us better)
+pieces = 32              # recent pieces kept to serve; memory: pieces x piece size (<= 32 MB)
+slots = 4                # peers allowed to download from us at once
+max_rate = 0.0           # KB/s for all channels together; 0: no limit
+
 [log]
 level = "warning"        # warning, info or debug (-v / -vv override it)

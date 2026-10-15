@@ -90,6 +90,14 @@ class Playlists:
 
 
 @dataclass
+class Upload:
+    enabled: bool = True  # serve the pieces we have to other peers
+    pieces: int = 32  # recent pieces kept to serve (memory: pieces x piece size)
+    slots: int = 4  # peers allowed to download from us at once
+    max_rate: float = 0.0  # KB/s for all channels together; 0: no limit
+
+
+@dataclass
 class Log:
     level: str = "warning"  # warning, info or debug
 
@@ -103,6 +111,7 @@ class Settings:
     index: Index = field(default_factory=Index)
     vpn: Vpn = field(default_factory=Vpn)
     playlists: Playlists = field(default_factory=Playlists)
+    upload: Upload = field(default_factory=Upload)
     log: Log = field(default_factory=Log)
 
 

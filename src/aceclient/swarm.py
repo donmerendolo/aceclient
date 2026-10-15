@@ -9,6 +9,7 @@ import logging
 import random
 import socket
 import string
+import struct
 import time
 
 from cryptography.hazmat.primitives.asymmetric import ed25519
@@ -17,7 +18,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from .bencode import bencode
 from .config import cfg
 from .listen import listener, swarms
-from .peer import Duplicate, Peer
+from .peer import HAVE, LOST, Duplicate, Peer
 from .trackers import announce
 from .transport import ENGINE_CODE
 
@@ -33,6 +34,7 @@ NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, giv
 ANNOUNCE_POOL = concurrent.futures.ThreadPoolExecutor(16, "announce")
 REJOIN_EVERY = 3.0  # retry interval for peers we hung up on to reconnect
 RECONNECT_WINDOW = 5.0  # seconds after reconnecting in which a jump means stale peers
+UPLOAD_CLOCK = [0.0]  # when the upload rate limit lets the next chunk go, all channels
 MAX_RETRY_WAIT = 600.0  # longest wait before retrying a peer that never answers
 # MYINFO keys, named after the official engine's getters for them (see the README)
 MYINFO_KEYS = dict(
@@ -219,6 +221,10 @@ class Swarm:
         self.ignored = set()  # addresses that turned out to be us
         self.tasks = set()
         self.fails = {}  # addr -> connection attempts in a row that got no answer
+        self.store = {}  # piece -> (source time, piece with signature): to upload
+        self.uploaded = 0  # bytes of chunks sent to peers
+        self.up_rates = collections.deque(maxlen=6)  # (time, uploaded) once a second
+        self.top_up_rate = 0
         self.rejoin = {}  # addr -> until when to retry it often (we hung up on it)
         self.known, self.connected, self.failed = (
             set(peers),
@@ -290,11 +296,12 @@ class Swarm:
         signature = self.node_key.sign(hashlib.sha256(raw).digest())
         return raw.replace(bencode(placeholder), bencode(signature))
 
-    def rate(self):
-        """Download rate over the last few seconds, bytes/s."""
-        if len(self.rates) < 2:
+    def rate(self, samples=None):
+        """Download (or other) rate over the last few seconds, bytes/s."""
+        samples = self.rates if samples is None else samples
+        if len(samples) < 2:
             return 0
-        (t0, b0), (t1, b1) = self.rates[0], self.rates[-1]
+        (t0, b0), (t1, b1) = samples[0], samples[-1]
         return int((b1 - b0) / (t1 - t0)) if t1 > t0 else 0
 
     def own_stats(self):
@@ -307,9 +314,9 @@ class Swarm:
         return {
             "is_accessible": int(listener.port is not None),
             "down_rate": self.rate(),
-            "up_rate": 0,  # we upload nothing but PONGs
-            "top_up_rate": 0,
-            "top_session_up_rate": 0,
+            "up_rate": self.rate(self.up_rates),
+            "top_up_rate": self.top_up_rate,
+            "top_session_up_rate": self.top_up_rate,
             "upload_rating": int(time.monotonic() - self.opened_at < STARTUP),
             # peers only announce pieces within their live window (823 by default)
             # of our position. Sending the start piece, as the official client
@@ -317,8 +324,8 @@ class Swarm:
             # pieces: the channel stalled for good
             "position": self.next if self.next is not None else first,
             "live_window_size": max(0, min(823, last - first + 1)) if first >= 0 else 0,
-            "min_piece": first,
-            "max_piece": last,
+            "min_piece": min(self.store) if self.store else first,
+            "max_piece": max(self.store) if self.store else last,
             "distance_from_source": self.distance(),
             "ping_from_source": -1,
             "time_from_source": -1,
@@ -384,7 +391,7 @@ class Swarm:
             )
             self.next = self.start_piece = start
 
-    def got_chunk(self, peer, idx, chunk, data):
+    def got_chunk(self, peer, idx, chunk, data, ts=0.0):
         """Store a requested chunk; returns True when it completed a piece."""
         size = min(self.t.chunk_len, self.t.piece_len - chunk * self.t.chunk_len)
         if (
@@ -406,10 +413,85 @@ class Swarm:
             p.forget(idx)
         if self.t.verify(piece):
             self.done[idx] = piece[: self.t.content_len]
+            self.keep(idx, piece, ts)
         else:
             log.warning("bad signature on piece %d from %s:%d", idx, *peer.addr)
             peer.have.discard(idx)
         return True
+
+    # --- uploading: the recent pieces we hold, as the peers we got them from had them
+    # (content + signature, and the time the source made them)
+
+    def keep(self, idx, piece, ts):
+        if not cfg.upload.enabled or idx in self.store:
+            return
+        self.store[idx] = (ts, piece)
+        self.tell(HAVE, idx)
+        while len(self.store) > max(cfg.upload.pieces, 0):
+            old = min(self.store)
+            del self.store[old]
+            self.tell(LOST, old)
+
+    def drop_store(self):
+        for idx in list(self.store):
+            self.tell(LOST, idx)
+        self.store.clear()
+
+    def tell(self, kind, idx):
+        for p in self.connected.values():
+            if p.since is not None and p.writer:
+                p.send(kind, struct.pack(">Q", idx))
+
+    def bitfield(self):
+        """BITFIELD payload for the pieces we hold, or None."""
+        if not self.store:
+            return None
+        first, last = min(self.store), max(self.store)
+        bits = bytearray((last - first + 8) // 8)
+        for i in self.store:
+            bits[(i - first) >> 3] |= 0x80 >> ((i - first) & 7)
+        return struct.pack(">QI", first, last - first + 1) + bytes(bits)
+
+    def chunk(self, idx, chunk):
+        """(source time, data) of a chunk we can serve, or None."""
+        found = self.store.get(idx)
+        if found is None or not 0 <= chunk < self.t.n_chunks:
+            return None
+        ts, piece = found
+        return ts, piece[chunk * self.t.chunk_len : (chunk + 1) * self.t.chunk_len]
+
+    def rechoke(self):
+        """Let up to upload.slots interested peers download from us, those that
+        send us the most first (they keep us fed; it's what BitTorrent does)."""
+        peers = [p for p in self.connected.values() if p.since is not None]
+        slots = cfg.upload.slots if cfg.upload.enabled else 0
+        for p in peers:
+            if not p.am_choking and not p.wants:
+                p.choke(True)
+        open_ = [p for p in peers if not p.am_choking]
+        for p in sorted(open_, key=lambda p: p.got_bytes)[: max(0, len(open_) - slots)]:
+            p.choke(True)
+            open_.remove(p)
+        waiting = sorted(
+            (p for p in peers if p.wants and p.am_choking),
+            key=lambda p: -p.got_bytes,
+        )
+        for p in waiting[: max(0, slots - len(open_))]:
+            p.choke(False)
+
+    def uploading(self):
+        return sum(not p.am_choking for p in self.connected.values())
+
+    async def throttle(self, n):
+        """Wait so that uploads of all channels stay within upload.max_rate."""
+        rate = cfg.upload.max_rate * 1000
+        if rate <= 0:
+            return
+        now = time.monotonic()
+        start = max(UPLOAD_CLOCK[0], now)
+        UPLOAD_CLOCK[0] = start + n / rate
+        if start > now:
+            await asyncio.sleep(start - now)
 
     def numberings(self, peers):
         """Peers that have pieces, grouped by piece numbering."""
@@ -458,6 +540,7 @@ class Swarm:
                     p.forget(i)
             self.chunks.clear()
             self.done.clear()
+            self.drop_store()
             self.next = None
         tops = sorted(max(p.have) for p in peers)
         # live edge: highest claim that isn't wildly beyond what most peers report
@@ -664,6 +747,7 @@ class Swarm:
             self.failed[addr] = time.monotonic()
         finally:
             del self.connected[addr]
+            self.rechoke()  # its slot, if it had one, goes to someone else
             if peer.since is not None:
                 self.answered.add(addr)
                 self.fails.pop(addr, None)
@@ -762,6 +846,11 @@ class Swarm:
                 log.exception("scheduler error")
             self.rates.append((now, self.received))
             self.top_rate = max(self.top_rate, self.rate())
+            if self.store and not cfg.upload.enabled:  # turned off while running
+                self.drop_store()
+            self.up_rates.append((now, self.uploaded))
+            self.top_up_rate = max(self.top_up_rate, self.rate(self.up_rates))
+            self.rechoke()
             if now - self.stats_at >= STATS_EVERY:
                 self.stats(now)
                 self.log_peers(now, logging.DEBUG)
@@ -788,11 +877,14 @@ class Swarm:
         if self.stalls:
             stalls = f", {len(self.stalls)} stalls ({sum(self.stalls):.0f}s)"
             self.stalls = []
+        up = self.rate(self.up_rates)
+        up = f", up {up / 1e3:.0f} KB/s to {self.uploading()}" if up else ""
         log.info(
-            "%s: out %.0f KB/s%s%s, %d peers (%d unchoked, %d incoming)",
+            "%s: out %.0f KB/s%s%s%s, %d peers (%d unchoked, %d incoming)",
             self.t.content_id[:8],
             out,
             live,
+            up,
             stalls,
             sum(p.since is not None for p in self.connected.values()),
             sum(not p.choked for p in self.connected.values()),
@@ -815,6 +907,7 @@ class Swarm:
             f"{'choked' if p.choked else 'unchoked'} for {now - p.since:.0f}s, "
             f"has {len(p.have)} pieces{span}, asked {p.asked_chunks} chunks, "
             f"got {p.got_chunks} ({p.got_bytes / 1e3:.0f} KB), "
+            f"sent {p.uploaded / 1e3:.0f} KB, "
             f"{len(p.pending)} pieces pending)"
         )
 

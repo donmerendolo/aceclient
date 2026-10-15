@@ -27,6 +27,7 @@ CHOKE, UNCHOKE, INTERESTED, HAVE, BITFIELD, REQUEST, PIECE, EXTEND, PING, PONG =
     0x22,
     0x23,
 )
+NOT_INTERESTED, CANCEL = 3, 8
 CLOSE = 0x0D  # peer is hanging up; payload may say why
 MYINFO = 0x0B  # bencoded stats, sent about once a second
 LOST = 0x0A  # peer dropped a piece from its window (same payload as HAVE)
@@ -35,6 +36,7 @@ MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
 # pieces a BITFIELD may list: live windows hold hundreds, a few thousand at most
 MAX_BITFIELD = 1 << 16
 PING_EVERY = 5.0  # peers PING about every 10 s; faster than this is abuse
+MAX_UPLOADS = 256  # chunk requests a peer may have queued with us
 
 
 class Duplicate(ConnectionError):
@@ -66,6 +68,11 @@ class Peer:
         self.closed_with = (
             None  # payload of a CLOSE (0x0d) message, if the peer sent one
         )
+        # uploading: we choke everyone until it asks (INTERESTED) and gets a slot
+        self.am_choking, self.wants = True, False
+        self.uploads = collections.deque()  # (piece, chunk) it asked us for
+        self.upload_ready = asyncio.Event()
+        self.uploaded = 0  # bytes of chunks sent to it
 
     @property
     def newest_known(self):
@@ -134,8 +141,11 @@ class Peer:
                 "connected to %s:%d%s", *self.addr, " (incoming)" if incoming else ""
             )
             self.since = time.monotonic()
+            if bitfield := sw.bitfield():
+                self.send(BITFIELD, bitfield)
             keepalive = asyncio.create_task(self.keepalive())
             myinfo = asyncio.create_task(self.myinfo())
+            uploader = asyncio.create_task(self.uploader())
             try:
                 while True:
                     (n,) = struct.unpack(
@@ -149,6 +159,7 @@ class Peer:
             finally:
                 keepalive.cancel()
                 myinfo.cancel()
+                uploader.cancel()
         finally:
             self.writer.close()
 
@@ -156,6 +167,29 @@ class Peer:
         while True:  # like the official engine: our stats, every second
             self.send(MYINFO, self.swarm.myinfo())
             await asyncio.sleep(1)
+
+    async def uploader(self):
+        """Send the chunks it asked for, in order, within the upload rate limit."""
+        while True:
+            await self.upload_ready.wait()
+            while self.uploads and not self.am_choking:
+                idx, chunk = self.uploads.popleft()
+                if (found := self.swarm.chunk(idx, chunk)) is None:
+                    continue  # no longer kept
+                ts, data = found
+                await self.swarm.throttle(len(data))
+                self.send(PIECE, struct.pack(">QdH", idx, ts, chunk) + data)
+                self.uploaded += len(data)
+                self.swarm.uploaded += len(data)
+                await self.writer.drain()
+            self.upload_ready.clear()
+
+    def choke(self, choking):
+        if choking != self.am_choking:
+            self.am_choking = choking
+            self.send(CHOKE if choking else UNCHOKE)
+            if choking:
+                self.uploads.clear()  # as in BitTorrent: requests die with a choke
 
     async def keepalive(self):
         while True:
@@ -184,7 +218,7 @@ class Peer:
             idx, ts, chunk = struct.unpack(">QdH", m[1:19])
             self.swarm.piece_time(idx, ts)
             self.inflight.discard((idx, chunk))
-            done = self.swarm.got_chunk(self, idx, chunk, m[19:])
+            done = self.swarm.got_chunk(self, idx, chunk, m[19:], ts)
             self.pump()
             return done
         if k == HAVE:
@@ -206,6 +240,22 @@ class Peer:
                 self.forget(idx)
         elif k == UNCHOKE:
             self.choked = False
+        elif k in (INTERESTED, NOT_INTERESTED):
+            self.wants = k == INTERESTED
+            self.swarm.rechoke()
+        elif k == REQUEST and len(m) >= 11:
+            idx, chunk = struct.unpack(">QH", m[1:11])
+            if (
+                not self.am_choking
+                and len(self.uploads) < MAX_UPLOADS
+                and self.swarm.chunk(idx, chunk) is not None
+            ):
+                self.uploads.append((idx, chunk))
+                self.upload_ready.set()
+        elif k == CANCEL and len(m) >= 11:
+            req = struct.unpack(">QH", m[1:11])
+            if req in self.uploads:
+                self.uploads.remove(req)
         elif k == PING:  # bandwidth probe, sent every ~10 s
             # the PONG must carry exactly the requested padding (~1-2 s of the stream's
             # bitrate): a short one gets us disconnected. Bigger or more frequent
