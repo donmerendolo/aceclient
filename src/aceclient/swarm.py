@@ -268,17 +268,17 @@ class Swarm:
     def myinfo(self):
         """MYINFO (0x0b) payload: the stats the official engine sends every second.
 
-        Keys as the official client sends them (see the README for what each one
-        is known to mean): b/d download rate and its peak, c/e upload rate and
-        its peak (we upload nothing but PONGs), f 1 while starting up, g/i the
-        piece we started at, j newest piece held, r/s newest known."""
+        Keys as the official client sends them; names from its own getters (see
+        the README): a accessible, b/c down/up rate, d/e max up rates (we upload
+        nothing but PONGs), f upload rating, g position, h live window size, i/j
+        min/max piece, k distance from the source, r last source piece."""
         last = self.next - 1 if self.next is not None else -1
         first = self.start_piece if self.start_piece is not None else -1
         held = max(0, min(823, last - first + 1)) if first >= 0 else 0
         rate = self.rate()
         return bencode(
             {
-                "a": 1,
+                "a": int(listener.port is not None),  # accessible from outside
                 "b": rate,
                 "c": 0,
                 "d": self.top_rate,
@@ -288,7 +288,7 @@ class Swarm:
                 "h": held,
                 "i": first,
                 "j": last,
-                "k": 0,
+                "k": self.distance(),
                 "l": -1,
                 "m": -1,
                 "n": 0,
@@ -300,6 +300,15 @@ class Swarm:
                 "t": -1,
             }
         )
+
+    def distance(self):
+        """Our distance from the source (MYINFO k): 0 with the emitter among our
+        peers, else one more than the closest peer that says its own."""
+        peers = [p for p in self.connected.values() if p.since is not None]
+        if any(p.is_emitter for p in peers):
+            return 0
+        known = [k for p in peers if isinstance(k := p.info.get(b"k"), int) and k >= 0]
+        return min(known) + 1 if known else -1
 
     def piece_time(self, idx, ts):
         """Note when the source created a piece (Unix time in every PIECE message):

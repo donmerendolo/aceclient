@@ -224,28 +224,32 @@ Cuenta como parón una pausa de más de 2 s (o 3 piezas), o, en canales cuyo emi
 
 ### Claves de MYINFO
 
-Investigado en el laboratorio con el emisor y el cliente oficiales: un aceclient registrando cada MYINFO con su hora, frente a la API de estadísticas del cliente (`stat_url`), con el emisor sin señal 12 s, el reproductor parado 20 s, y peers que se conectan antes y después de empezar a reproducir.
+Los nombres salen del propio motor oficial: en el laboratorio, un aceclient mandó un valor distinto en cada clave (`a`=1000 … `u`=1020) a un cliente oficial, y un hilo dentro de ese cliente llamó a los métodos `get_*` de su objeto de conexión (`live.ConnecterConnection`) para ver cuál devolvía cada valor. El comportamiento se midió aparte, con el emisor y el cliente oficiales frente a la API de estadísticas del cliente.
 
-| Clave | Emisor | Cliente/repetidor | Qué es |
-|---|---|---|---|
-| `b` / `d` | 0 | varía | Velocidad de bajada en bytes/s (= `speed_down` ×1000 de la API), media que decae; `d` su máximo |
-| `c` / `e` | varía | varía | Velocidad de subida en bytes/s (= `speed_up` ×1000); `e` su máximo |
-| `j` | directo | varía | Pieza más nueva que tiene |
-| `r` / `s` | = `j` | `j` o `j+1` | Pieza más nueva que sabe que existe |
-| `p` | varía | varía | Ancho de banda de esa conexión medido con PING/PONG; cambia cada 10-20 s y es distinto en cada conexión |
-| `u` | 1 | no está | Solo lo manda el emisor |
-| `f` | 0 | 1 → 0 | 1 durante los primeros segundos del peer (arranque), luego 0. No son "saltos hasta el emisor" |
-| `n` | 0 | 0 → 1 | 0 en el primer mensaje de cada conexión, 1 un momento después |
-| `q` | 1 | 1 | Vale 0 en un solo mensaje cada 10 s: el que actualiza `h` |
-| `g` / `i` | `g` = directo, `i` = `g` − constante | pieza de arranque | En un cliente, la pieza por la que empezó |
-| `h` | 823 fijo | ~110 al empezar, +1/s | Sin aclarar: no son las piezas que tiene (el repetidor tenía 12 y decía 111) |
-| `l` | -1 | 11-43 s al empezar → ~0,8-1,6 s | Sin aclarar: un tiempo en ms que baja al estabilizarse. No es la latencia de las piezas (llegan ~10 ms después de que el emisor las termina) |
-| `a` | 1 | 1 | Sin aclarar (0 visto una vez, en un cliente recién arrancado) |
-| `k` | -1 | 0 | Sin aclarar |
-| `o` | 0 | 0 | Sin aclarar: no es el total subido (0 con 589 KB subidos); 8021579 visto una vez |
-| `m`, `t` | -1 | -1 | Siempre -1 |
+| Clave | Método del motor | Emisor | Cliente/repetidor | Qué se ha visto |
+|---|---|---|---|---|
+| `a` | `get_external_accessible` | 1 | 1 | Se puede conectar con él desde fuera |
+| `b` | `get_external_down_rate` | 0 | varía | Bajada en bytes/s (= `speed_down` ×1000 de la API) |
+| `c` | `get_external_up_rate` | varía | varía | Subida en bytes/s (= `speed_up` ×1000) |
+| `d` | `get_external_max_up_rate` | 0 | varía | Subida máxima |
+| `e` | `get_external_max_session_up_rate` | máx. de `c` | máx. de `c` | Subida máxima de la sesión |
+| `f` | `get_external_upload_rating` | 0 | 1 → 0 | Valoración de su capacidad de subida |
+| `g` | `get_remote_position` | = directo | pieza de arranque | Posición de reproducción que anuncia (no cambió con el reproductor parado) |
+| `h` | `get_remote_live_window_size` | 823 | ~110, +1/s | Tamaño de su ventana del directo, en piezas |
+| `i` / `j` | `get_external_min_piece` / `…max_piece` | | | Pieza más antigua / más nueva que ofrece |
+| `k` | `get_distance_from_source` | -1 | 0 conectado al emisor | Saltos hasta el emisor |
+| `l` | `get_ping_from_source` | -1 | 11-43 s → ~1 s | "Ping" hasta el emisor, en ms (no es la antigüedad de las piezas, que llegan ~10 ms después de terminarse) |
+| `m` | `get_time_from_source` | -1 | -1 | Tiempo hasta el emisor |
+| `n` | `get_remote_peer_type` | 0 | 0 → 1 | Tipo de peer |
+| `o` | `get_remote_dedicated_download_rate` | 0 | 0 | Bajada "dedicada" |
+| `p` | `get_remote_channel_download_rate` | varía | varía | Bajada del canal; cambia cada 10-20 s (va con los PING) |
+| `q` | (sin método) | 1 | 1 | 0 en un solo mensaje cada 10 s |
+| `r` | `get_lsp` | = `j` | `j` o `j+1` | Última pieza del emisor (*last source piece*) que conoce |
+| `s` | `get_download_window_end` | = `j` | | Fin de su ventana de descarga |
+| `t` | `get_external_manifest_access_mode` | -1 | -1 | Modo de acceso al manifiesto (HLS) |
+| `u` | (sin método) | 1 | no está | Solo el emisor; el motor lo ve como `node_type` 2 (los demás, 1) |
 
-No reflejan la posición de reproducción: con el reproductor parado 20 s no cambia ninguna clave. `k`, `n`, `o`, `p` y `q` llegan además en un mensaje corto al conectar.
+Tras el primer mensaje solo van las claves que cambian; `k`, `n`, `o`, `p` y `q` llegan además en uno corto al conectar. aceclient manda el suyo con sus valores reales (`a` según si escucha en el puerto reenviado, `k` según sus peers, `c`/`e` a 0 porque no sube), usa `u` para reconocer al emisor y `r` para saber si un peer conoce piezas más nuevas que las que nos ha anunciado.
 
 ## Límites
 
