@@ -1,5 +1,7 @@
 from types import SimpleNamespace
 
+import pytest
+
 from aceclient.swarm import Stall
 
 
@@ -84,3 +86,22 @@ def test_emitter_resuming_after_a_reconnect_is_still_the_emitter():
     s.update(peers, 12, 13, 16.5)  # fresh connections: still stuck
     s.update([peer(range(5, 40))], 39, 13, 25.0)  # the emitter resumes later
     assert s.cause(0, 25, 1000, 0.5).startswith("emitter")
+
+
+def test_peers_saying_there_are_newer_pieces_means_stale_connections():
+    p = peer(range(5, 13))
+    p.newest_known = 40  # its MYINFO: piece 40 exists, but it told us up to 12
+    s = Stall(since=0.0, piece=13, edge=12, received=0)
+    s.update([p], 12, 13, 9.0)
+    why = s.cause(0, 9, 1000, 0.5)
+    assert why.startswith("stale peer connections") and "piece 40" in why
+
+
+def test_bursty_emitters_raise_the_stall_threshold():
+    from aceclient.swarm import Swarm
+
+    s = SimpleNamespace(edge_gaps=[0.1, 2.8] * 15)  # pieces come in bursts every 2.8 s
+    threshold = Swarm.stall_threshold(s, 0.7)
+    assert 4 < threshold <= 8
+    s.edge_gaps = [0.7] * 29 + [40.0]  # one long freeze doesn't inflate it
+    assert Swarm.stall_threshold(s, 0.7) == pytest.approx(2.1)

@@ -193,7 +193,7 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 | 0x06 | REQUEST | `u64 pieza, u16 chunk` |
 | 0x07 | PIECE | `u64 pieza, f64 timestamp, u16 chunk, datos` |
 | 0x22 / 0x23 | PING / PONG | `u32 seq, u32 n`; el PONG repite esos 8 bytes y añade `n` bytes de relleno (medida de ancho de banda) |
-| 0x0b | MYINFO | dict bencode con claves de una letra, cada segundo. Por cómo cambian sus valores: `b`/`c` velocidad de descarga, `d`/`e` velocidades máximas, `f` saltos desde el emisor, `g`/`i` primera pieza, `h` piezas que tiene, `j`/`r`/`s` última pieza, `p` ancho de banda medido con PING/PONG, `u=1` solo el emisor. aceclient manda el suyo con sus datos reales |
+| 0x0b | MYINFO | dict bencode con claves de una letra, cada segundo; tras el primero solo van las que cambian. Comprobado en el laboratorio (emisor y cliente oficiales, con el emisor sin señal 12 s): `b` velocidad de bajada y `c` de subida (medias que decaen), `d`/`e` sus máximos; `j` pieza más nueva que tiene, `r`/`s` pieza más nueva que sabe que existe (`j` o `j+1` en un repetidor); `h` piezas que guarda (823 en el emisor, su ventana; crece en un cliente); `p` ancho de banda medido con PING/PONG; `u=1` solo el emisor. Sin aclarar: `a` (1 en emisor y repetidor), `f` (0 en ambos: no son "saltos"), `g`/`i` (la pieza de arranque en un cliente; en el emisor `g` sigue al directo e `i` cuenta piezas), `l` (baja de ~1460 a ~750 tras el parón), `q` (alterna 0/1 cada ~10 s), `k`/`m`/`n`/`o`/`t`. aceclient usa `u` para reconocer al emisor y `r` para ver si un peer sabe de piezas más nuevas que las que nos ha anunciado |
 | 0x0c, 0x24 | PEERS, BROADCAST_V2 | se ignoran |
 
 - aceclient manda el mismo EXTEND que el engine oficial como descargador: `ace_metadata_version`, `lsp`, `m` (`ut_metadata`), `mi` (estadísticas), `nt`, `p`, `platform`, `pv`, `stream_statuses`, `ts`, `tt`, `v` y `yourip` (la IP del otro peer tal como la vemos).
@@ -213,14 +213,14 @@ Cuando el vídeo que sale de aceclient se para más de lo normal (2 s, o 3 pieza
 | `emitter` | El directo no avanzó: el emisor no creó piezas. No es cosa nuestra. Con un solo peer sale `emitter, or our only peer`, porque el directo solo se ve a través de los peers. |
 | `peers` | El directo avanzó, pero ningún peer que nos deje descargar tenía la pieza que tocaba. Faltan peers buenos. |
 | `download` | La pieza estaba ofrecida y pedida, pero llegó tarde. Incluye lo que llegó mientras tanto frente a lo que necesita el stream. |
-| `stale peer connections` | El directo parecía parado, pero al reconectar con los peers estaba muchas piezas más adelante: las conexiones se habían quedado congeladas (el peer dejó de avisarnos de sus piezas nuevas). |
+| `stale peer connections` | El directo parecía parado, pero los peers sabían de piezas más nuevas: lo dicen en su MYINFO (`r`) aunque no nos las anuncien, o al reconectar estaba muchas piezas más adelante. Las conexiones se habían quedado congeladas. |
 | `no peers` | Se fueron todos los peers que tenían piezas. |
 
 aceclient reconoce al emisor cuando es uno de sus peers, porque solo él manda `u=1` en su MYINFO: sale `peer … is the emitter`, aparece como `the emitter` en la lista de peers, y las causas de parón lo mencionan. Normalmente no está entre nuestros peers: el nodo emisor oficial solo sirve directamente a unos pocos (`--maxclients`, 7 por defecto), que suelen ser repetidores o seedboxes del propio emisor, y puede ocultarse de los trackers (`--private-source`).
 
 Si el directo lleva 15 s (`stream.stall_resync`) sin moverse en ningún peer, aceclient cuelga y vuelve a conectar con todos ellos (`live edge stuck … reconnecting to them`), reintentando cada 3 s mientras haga falta. Es la forma de distinguir un emisor parado de unas conexiones congeladas, y en el segundo caso, de salir de él. Cuando el directo vuelve a moverse tras estar parado, se espera a descargar lo que mande el emisor en vez de saltar adelante.
 
-La línea de estado de cada 30 s (`-v`) cuenta los parones de ese intervalo (`2 stalls (7s)`), y si el canal muere o se cierra con el vídeo parado, el motivo también lleva la causa. Si Jellyfin o Dispatcharr se paran y aceclient no registra nada, el parón está después de aceclient.
+Cuenta como parón una pausa de más de 2 s (o 3 piezas), o, en canales cuyo emisor entrega a ráfagas, de más de 1,5 veces sus huecos habituales; nunca hace falta más de 8 s (`stream.start_behind`, el colchón con el que empiezan los espectadores). La línea de estado de cada 30 s (`-v`) cuenta los parones de ese intervalo (`2 stalls (7s)`), y si el canal muere o se cierra con el vídeo parado, el motivo también lleva la causa. Si Jellyfin o Dispatcharr se paran y aceclient no registra nada, el parón está después de aceclient.
 
 ## Límites
 

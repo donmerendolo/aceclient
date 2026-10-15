@@ -64,6 +64,8 @@ class Stall:
     reconnected_at: float = 0.0
     stale_jump: int = 0  # how far ahead the fresh connections put the edge at once
     emitter: bool = False  # the emitter itself was one of the peers
+    told: int = 0  # newest piece peers said exists in their MYINFO stats
+    told_edge: int = 0  # live edge from their HAVEs when they said so
 
     def __post_init__(self):
         self.top_edge, self.edge_moved_at = self.edge, self.since
@@ -71,6 +73,9 @@ class Stall:
     def update(self, peers, newest, piece, now):
         self.peers = max(self.peers, len(peers))
         self.emitter |= any(getattr(p, "is_emitter", False) for p in peers)
+        told = [n for p in peers if (n := getattr(p, "newest_known", None))]
+        if told and max(told) - newest > self.told - self.told_edge:
+            self.told, self.told_edge = max(told), newest
         if newest > self.top_edge:
             self.top_edge, self.edge_moved_at = newest, now
         self.still = max(self.still, now - self.edge_moved_at)
@@ -93,6 +98,14 @@ class Stall:
         rate = (received - self.received) / secs / 1e3
         if not self.peers:
             return "no peers: every peer with pieces was gone"
+        # MYINFO keeps coming every second: peers that say there are newer pieces
+        # than they have told us about (HAVE) are lagging or stale, not the emitter
+        if self.told - self.told_edge > 2:
+            return (
+                f"stale peer connections: the live edge stood still for "
+                f"{self.still:.1f}s here, while the peers' own stats said piece "
+                f"{self.told} existed, {self.told - self.told_edge} pieces further on"
+            )
         if self.stale_jump:
             return (
                 f"stale peer connections: the live edge stood still for "
@@ -177,6 +190,7 @@ class Swarm:
         self.answered = set()  # peers that ever completed a handshake (real ones)
         self.newest = None  # live edge seen by the last schedule()
         self.edge_moved_at = self.edge_resumed_at = 0.0  # it moved / after standing
+        self.edge_gaps = collections.deque(maxlen=60)  # seconds between edge moves
         self.written = 0  # bytes of video written out
         self.stats_at, self.stats_from = self.opened_at, (None, 0)  # (edge, written)
 
@@ -408,8 +422,10 @@ class Swarm:
         # flush in-order pieces; the very first ones wait (3 s at most) until the
         # real pace is known, in case the start has to move further back
         if self.newest is None or newest > self.newest:
-            if self.newest is not None and now - self.edge_moved_at > 3 * secs:
-                self.edge_resumed_at = now  # the edge had stood still: see resync
+            if self.newest is not None:
+                self.edge_gaps.append(now - self.edge_moved_at)
+                if now - self.edge_moved_at > 3 * secs:
+                    self.edge_resumed_at = now  # it had stood still: see resync
             self.edge_moved_at = now
         self.newest = newest
         pacing = (
@@ -467,7 +483,7 @@ class Swarm:
     def watch_stall(self, peers, newest, now, secs):
         if not self.emitted_any:
             return
-        if self.stall is None and now - self.emitted_at > max(STALL_MIN, 3 * secs):
+        if self.stall is None and now - self.emitted_at > self.stall_threshold(secs):
             self.stall = Stall(
                 self.emitted_at, self.next, self.edge_at_emit, self.received_at_emit
             )
@@ -490,6 +506,19 @@ class Swarm:
             for p in kick:
                 p.kick()
                 self.rejoin[p.addr] = now + cfg.stream.dead_after
+
+    def stall_threshold(self, secs):
+        """How long the output may pause before it counts as a stall: some
+        emitters deliver in bursts every few seconds, which viewers' buffers
+        absorb; only pauses well beyond the channel's usual gaps are reported."""
+        usual = 0.0
+        if len(self.edge_gaps) >= 20:  # enough that one long freeze doesn't count
+            usual = sorted(self.edge_gaps)[int(len(self.edge_gaps) * 0.9)]
+        # but a pause longer than the cushion viewers start with always counts
+        return min(
+            max(STALL_MIN, 3 * secs, 1.5 * usual),
+            max(STALL_MIN, cfg.stream.start_behind),
+        )
 
     def secs(self):
         return self.piece_secs or self.t.content_len / self.t.bitrate

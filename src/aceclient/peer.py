@@ -68,6 +68,12 @@ class Peer:
         )
 
     @property
+    def newest_known(self):
+        """The newest piece it says (MYINFO r) it knows of, if it said."""
+        r = self.info.get(b"r")
+        return r if isinstance(r, int) and r >= 0 else None
+
+    @property
     def is_emitter(self):
         """The source node itself: only it sends u=1 in its MYINFO."""
         return self.info.get(b"u") == 1
