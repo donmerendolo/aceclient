@@ -112,3 +112,38 @@ def test_same_id_resolved_once_across_lists(monkeypatch):
         t.join()
     assert calls == [A]
     assert results == [{A: None}] * 5
+
+
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        ("NBA League Pass FHDp ** --> ELCANO", "NBA League Pass"),
+        ("Real Madrid TV 1080p *", "Real Madrid TV"),
+        (
+            "\U0001f13b\U0001f130\U0001f13b\U0001f138\U0001f136\U0001f130 TV",
+            "LALIGA TV",
+        ),
+        ("Dazn F1 (SOLO EVENTOS) - New Era III ...d19", "Dazn F1"),
+        ("ES: DAZN FORMULA 1 FHD - New Loop ...af8", "DAZN FORMULA 1"),
+        ("Extreme Sports ...082", "Extreme Sports"),
+        ("LUZ —> New Era", "LUZ"),
+        ("\U0001f1ea\U0001f1f8AXN Spain\U0001f1ea\U0001f1f8", "AXN Spain"),
+        ("\U0001f6b4‍♂️ EUROSPORT 1\U0001f6b4‍♂️", "EUROSPORT 1"),
+        ("\U0001f539Movistar La Liga HDR by @Imhotepl", "Movistar La Liga"),
+        ("\U0001f539Canal 1 <1RFEF>", "Canal 1 1RFEF"),
+        ("Eventual (Mundial)", "Eventual (Mundial)"),
+    ],
+)
+def test_clean_name(raw, clean):
+    assert playlist.clean_name(raw) == clean
+
+
+def test_clean_names_in_extinf():
+    m3u = (
+        '#EXTM3U\n#EXTINF:-1 tvg-name="Gol TV 1080p **" group-title="A, B",'
+        "Gol TV 1080p **\nacestream://x\n#EXTINF:-1,\U0001f539\nacestream://y\n"
+    )
+    assert playlist.clean_names(m3u) == (
+        '#EXTM3U\n#EXTINF:-1 tvg-name="Gol TV" group-title="A, B",Gol TV\n'
+        "acestream://x\n#EXTINF:-1,\U0001f539\nacestream://y\n"
+    )

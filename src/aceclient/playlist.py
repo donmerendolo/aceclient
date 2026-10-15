@@ -14,6 +14,7 @@ import os
 import re
 import threading
 import time
+import unicodedata
 
 from .config import cfg
 from .index import live_index
@@ -145,6 +146,55 @@ def resolve_all(cids):
     return out
 
 
+# clean_names: what list makers put in names that isn't the channel's name
+EMOJI = re.compile(
+    "[\U0001f1e6-\U0001f1ff\U0001f300-\U0001faff\u2600-\u27bf\u2b00-\u2bff"
+    "\ufe0f\u200d\u20e3]"
+)
+NOISE = re.compile(
+    "|".join(
+        f"(?:{n})"
+        for n in (
+            "\\s*[-\u2013\u2014]+>.*$",  # "--> ELCANO", "—> New Era": who relays it
+            r"\s*-\s*New (?:Era|Loop)\b.*$",  # "- New Era III ...05d"
+            r"\s*\.{3}[0-9a-f]{3}\s*$",  # "...05d": the end of the id
+            r"\s+by\s+@\S+",  # "by @someone"
+            r"^[A-Z]{2}:\s*",  # "ES: "
+            r"\((?:SOLO EVENTOS|DETENIDO)\)",
+            r"\s\*+(?=\s|$)",  # "1080p **"
+            r"\b(?:FHD|UHD|HD|SD|4K|HDR|1080|720|2160)[pPi]?\b",  # quality
+        )
+    ),
+    re.IGNORECASE,
+)
+EXTINF_NAME = re.compile(r'(?P<attrs>#EXTINF:(?:[^",]|"[^"]*")*),(?P<name>.*)$')
+TVG_NAME = re.compile(r'(tvg-name=")([^"]*)(")')
+
+
+def clean_name(name):
+    """The bare channel name, for matching: no emojis, relay tags or quality."""
+    name = unicodedata.normalize("NFKC", name)  # "🄻🄰🄻🄸🄶🄰" (squared letters) -> LALIGA
+    name = EMOJI.sub("", name)
+    name = NOISE.sub("", name)
+    name = re.sub(r"<([^>]*)>", r"\1", name)  # "<1RFEF>" -> "1RFEF"
+    return re.sub(r"\s+", " ", name).strip(" -")
+
+
+def clean_names(text):
+    """clean_name on every #EXTINF title and tvg-name (left alone if nothing's left)."""
+
+    def tidy(name):
+        return clean_name(name) or name
+
+    out = []
+    for line in text.splitlines():
+        if m := EXTINF_NAME.match(line):
+            attrs = TVG_NAME.sub(lambda t: t[1] + tidy(t[2]) + t[3], m["attrs"])
+            line = f"{attrs},{tidy(m['name'])}"
+        out.append(line)
+    return "\n".join(out) + "\n"
+
+
 def entries(text):
     """(header lines, [(entry lines, URL)]) of an M3U; directives stay with their URL."""
     lines = text.splitlines()
@@ -216,4 +266,6 @@ def playlist(name):
     else:
         with open(source, encoding="utf-8", errors="replace") as f:
             text = f.read()
-    return live_only(text, name) if cfg.playlists.filter else text
+    if cfg.playlists.filter:
+        text = live_only(text, name)
+    return clean_names(text) if cfg.playlists.clean_names else text

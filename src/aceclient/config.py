@@ -82,6 +82,7 @@ class Playlists:
     # /ace/playlist/<name>.m3u with only the channels in Ace's index of live ones
     sources: dict[str, str] = field(default_factory=dict)
     filter: bool = True  # false: serve the lists as they are, inactive channels too
+    clean_names: bool = False  # strip emojis, relay tags and quality from names
     workers: int = 8  # content ids resolved in parallel the first time
     unknown_retry: float = 21600.0  # seconds before retrying an id no server knew
     # where resolved ids are kept across restarts; "" uses $STATE_DIRECTORY (set by
