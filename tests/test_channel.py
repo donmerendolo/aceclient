@@ -1,28 +1,72 @@
 import asyncio
 import contextlib
 
+from aceclient import channel
 from aceclient.channel import Output
+from aceclient.ts import H264, HEVC, KeyframeFinder, is_keyframe
 
-PACKET = b"\x47" + bytes(187)
+PMT_PID, VIDEO_PID = 0x1000, 0x100
 
 
-def test_late_viewer_gets_the_recent_backlog():
+def packet(pid, payload, pusi=True):
+    head = bytes([0x47, (0x40 if pusi else 0) | pid >> 8, pid & 0xFF, 0x10])
+    return head + payload[:184].ljust(184, b"\xff")
+
+
+PAT = packet(
+    0, bytes([0, 0x00, 0xB0, 13, 0, 1, 0xC1, 0, 0, 0, 1, 0xF0, 0x00]) + bytes(4)
+)
+PMT = packet(
+    PMT_PID,
+    bytes([0, 0x02, 0xB0, 18, 0, 1, 0xC1, 0, 0, 0xE1, 0x00, 0xF0, 0x00])
+    + bytes([H264, 0xE1, 0x00, 0xF0, 0x00])
+    + bytes(4),
+)
+
+
+def video(nal):
+    pes = b"\x00\x00\x01\xe0\x00\x00\x80\x00\x00" + b"\x00\x00\x00\x01" + bytes([nal])
+    return packet(VIDEO_PID, pes)
+
+
+P_SLICE, IDR = video(0x41), video(0x65)  # 0x41 would be an HEVC VPS header
+
+
+def first_send(pieces):
     out = Output()
-    for i in range(5):
-        out(PACKET * 3 + bytes([i]))  # not a packet multiple: tells pieces apart
+    for p in pieces:
+        out(p)
 
-    async def first_two():
+    async def run():
         got = []
 
         async def send(data):
             got.append(data)
-            if len(got) == 2:
-                raise asyncio.CancelledError
+            raise asyncio.CancelledError
 
         with contextlib.suppress(asyncio.CancelledError):
             await out.consume(send)
-        return got
+        return got[0]
 
-    got = asyncio.run(first_two())
-    assert got[0].startswith(PACKET)  # starts on a packet boundary
-    assert got[1] == PACKET * 3 + bytes([1])  # then the pieces that followed
+    return asyncio.run(run())
+
+
+def test_viewer_starts_at_the_pat_before_a_keyframe():
+    pieces = [P_SLICE * 3, PAT + PMT + P_SLICE, PAT + PMT + IDR + P_SLICE, P_SLICE]
+    got = first_send(pieces)
+    assert got == PAT + PMT + IDR + P_SLICE  # from there on
+
+
+def test_without_a_keyframe_starts_at_the_first_packet(monkeypatch):
+    monkeypatch.setattr(channel, "KEYFRAME_WAIT", 0.05)
+    got = first_send([b"junk" + PAT + PMT + P_SLICE * 3])
+    assert got == PAT + PMT + P_SLICE * 3
+
+
+def test_keyframes_are_judged_by_the_codec():
+    es = b"\x00\x00\x01\x41"  # H.264 P slice; as HEVC it would read as a VPS
+    assert not is_keyframe(es, H264)
+    assert is_keyframe(es, HEVC)
+    f = KeyframeFinder()
+    assert f.feed(PAT + PMT + P_SLICE * 3) is None
+    assert f.feed(IDR) is not None

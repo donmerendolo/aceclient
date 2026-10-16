@@ -51,7 +51,7 @@ def test_outage_is_not_cached(monkeypatch):
     def down(cid):
         raise RuntimeError("cannot resolve (9 servers failed)")
 
-    monkeypatch.setattr(playlist, "resolve_content_id", down)
+    monkeypatch.setattr(playlist, "transport_for", down)
     assert playlist.infohash_of(A) is None
     assert playlist._infohashes == {}
 
@@ -60,7 +60,7 @@ def test_unknown_id_is_cached(monkeypatch):
     def unknown(cid):
         raise UnknownContentId(cid)
 
-    monkeypatch.setattr(playlist, "resolve_content_id", unknown)
+    monkeypatch.setattr(playlist, "transport_for", unknown)
     assert playlist.infohash_of(A) is None
     assert playlist._infohashes[A][0] is None
 
@@ -83,7 +83,7 @@ def test_outage_pauses_resolving(monkeypatch):
         calls.append(cid)
         raise RuntimeError("cannot resolve (9 servers failed)")
 
-    monkeypatch.setattr(playlist, "resolve_content_id", down)
+    monkeypatch.setattr(playlist, "transport_for", down)
     assert playlist.resolve_all([A, B, C]) == {A: None, B: None, C: None}
     playlist.infohash_of("d" * 40)
     assert "d" * 40 not in calls  # paused after the failure
@@ -99,7 +99,7 @@ def test_same_id_resolved_once_across_lists(monkeypatch):
         gate.wait(2)
         raise UnknownContentId(cid)
 
-    monkeypatch.setattr(playlist, "resolve_content_id", slow)
+    monkeypatch.setattr(playlist, "transport_for", slow)
     results = []
     threads = [
         threading.Thread(target=lambda: results.append(playlist.resolve_all([A])))

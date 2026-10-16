@@ -9,8 +9,12 @@ from .config import cfg
 from .index import describe, live_index
 from .swarm import ChannelDead, Swarm
 from .transport import load_source
+from .ts import KeyframeFinder
 
 log = logging.getLogger("ace")
+
+KEYFRAME_WAIT = 2.0  # seconds after the first data to wait for a video keyframe
+MAX_START = 1 << 24  # data a viewer may wait on before its first byte (16 MB)
 
 
 class Output:
@@ -45,6 +49,34 @@ class Output:
         for q in list(self.queues):
             self.drop(q)
 
+    @staticmethod
+    async def start(get):
+        """The first data a viewer gets: from the PAT before a video keyframe, so
+        its player shows a picture at once instead of decoding nothing until the
+        next one. Without a keyframe within KEYFRAME_WAIT of the first data, from
+        the first TS packet, as before."""
+        finder, deadline = KeyframeFinder(), None
+        while True:
+            left = None if deadline is None else deadline - time.monotonic()
+            try:
+                if left is None:
+                    data = await get()
+                    deadline = time.monotonic() + KEYFRAME_WAIT
+                elif left > 0:
+                    data = await asyncio.wait_for(get(), left)
+                else:
+                    data = b""
+            except TimeoutError:
+                data = b""
+            if (start := finder.feed(data)) is not None:
+                return finder.buf[start:]
+            if time.monotonic() >= deadline:
+                if (start := finder.first_sync()) is not None:
+                    return finder.buf[start:]
+                deadline = None  # no TS sync yet either: keep reading
+            if len(finder.buf) > MAX_START:
+                raise ValueError("no MPEG-TS sync in stream")
+
     async def consume(self, send):
         q = asyncio.Queue(cfg.stream.output_backlog)
         for _, data in list(self.recent)[-(q.maxsize - 1) :]:
@@ -58,18 +90,7 @@ class Output:
             return data
 
         try:
-            buf, sync = b"", -1
-            while sync < 0:  # start at the first packet boundary: 0x47 every 188 bytes
-                i = max(0, len(buf) - 376)  # only look at what's new
-                buf += await get()
-                while (i := buf.find(b"\x47", i)) >= 0 and i + 376 < len(buf):
-                    if buf[i + 188] == buf[i + 376] == 0x47:
-                        sync = i
-                        break
-                    i += 1
-                if sync < 0 and len(buf) > 1 << 22:
-                    raise ValueError("no MPEG-TS sync in stream")
-            await send(buf[sync:])
+            await send(await self.start(get))
             while True:
                 await send(await get())
         finally:

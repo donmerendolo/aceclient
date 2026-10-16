@@ -18,7 +18,7 @@ import time
 from .config import cfg
 from .index import live_index
 from .net import http_get
-from .transport import Transport, UnknownContentId, resolve_content_id
+from .transport import Transport, UnknownContentId, transport_for
 
 log = logging.getLogger("ace")
 
@@ -101,7 +101,7 @@ def infohash_of(cid):
     if time.monotonic() < _resolver_down_until:
         return None  # an outage: every id would just wait out the timeouts
     try:
-        infohash = Transport(resolve_content_id(cid)).infohash.hex()
+        infohash = Transport(transport_for(cid)).infohash.hex()
     except (UnknownContentId, ValueError):  # unknown id, or not a live stream
         infohash = None
     except Exception as e:  # noqa: BLE001 - servers unreachable: ask again later

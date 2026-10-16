@@ -5,6 +5,7 @@ import collections
 import concurrent.futures
 import dataclasses
 import hashlib
+import json
 import logging
 import random
 import socket
@@ -16,7 +17,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from .bencode import bencode
-from .config import cfg
+from .config import cfg, state_path, write_atomic
 from .listen import listener, swarms
 from .peer import HAVE, LOST, Duplicate, Peer
 from .trackers import announce
@@ -197,6 +198,33 @@ class Stall:
         )
 
 
+REMEMBER_PEERS = 8  # good peers kept per channel, to try first next time
+REMEMBER_CHANNELS = 500
+_good_peers = None  # infohash hex -> ["host:port", ...], loaded on first use
+
+
+def good_peers():
+    """Peers that gave us data, per channel: on reopening it we connect to them at
+    once instead of waiting for the trackers and trying dead peers first."""
+    global _good_peers
+    if _good_peers is None:
+        _good_peers = {}
+        if path := state_path("peers.json"):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    _good_peers = json.load(f)
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError) as e:
+                log.warning("ignoring %s: %r", path, e)
+    return _good_peers
+
+
+def addr_of(text):
+    host, _, port = text.rpartition(":")
+    return host, int(port)
+
+
 class Swarm:
     def __init__(self, transport, peers, out):
         self.t, self.out = transport, out
@@ -226,8 +254,9 @@ class Swarm:
         self.up_rates = collections.deque(maxlen=6)  # (time, uploaded) once a second
         self.top_up_rate = 0
         self.rejoin = {}  # addr -> until when to retry it often (we hung up on it)
+        remembered = good_peers().get(transport.infohash.hex(), [])
         self.known, self.connected, self.failed = (
-            set(peers),
+            set(peers) | {addr_of(a) for a in remembered if isinstance(a, str)},
             {},
             {},
         )  # failed: addr -> time
@@ -431,6 +460,26 @@ class Swarm:
             old = min(self.store)
             del self.store[old]
             self.tell(LOST, old)
+
+    def remember_peers(self):
+        """Keep the peers we connected to that sent us data, the best first."""
+        best = sorted(
+            (p for p in self.connected.values() if not p.incoming and p.got_bytes),
+            key=lambda p: -p.got_bytes,
+        )
+        if not best:
+            return
+        key, peers = self.t.infohash.hex(), good_peers()
+        new = [f"{p.addr[0]}:{p.addr[1]}" for p in best]
+        old = [a for a in peers.pop(key, []) if a not in new]
+        peers[key] = (new + old)[:REMEMBER_PEERS]  # last written goes last
+        while len(peers) > REMEMBER_CHANNELS:
+            del peers[next(iter(peers))]
+        if path := state_path("peers.json"):
+            try:
+                write_atomic(path, json.dumps(peers).encode())
+            except OSError as e:
+                log.warning("can't keep good peers in %s: %r", path, e)
 
     def drop_store(self):
         for idx in list(self.store):
@@ -816,6 +865,7 @@ class Swarm:
             self.log_peers(now)
             raise
         finally:
+            self.remember_peers()
             if swarms.get(self.t.infohash) is self:
                 del swarms[self.t.infohash]
             for t in self.tasks:
@@ -854,6 +904,7 @@ class Swarm:
             if now - self.stats_at >= STATS_EVERY:
                 self.stats(now)
                 self.log_peers(now, logging.DEBUG)
+                self.remember_peers()
             if dead := self.dead(now):
                 if self.stall:
                     dead += f". Cause: {self.stall_cause(now)}"

@@ -30,7 +30,11 @@ aceclient --http 6878
 ```
 
 - Abre cada canal bajo demanda y lo comparte entre todos los que lo están viendo.
-- Deja de descargarlo cuando lleva 30 s sin nadie viéndolo (`server.idle_close`).
+- Deja de descargarlo cuando lleva 30 s sin nadie viéndolo (`server.idle_close`). Subirlo (por ejemplo a 300) hace que volver a un canal visto hace poco sea instantáneo, a cambio de seguir descargándolo mientras.
+- Para arrancar rápido:
+  - cada espectador empieza en la PAT justo antes de un fotograma clave de vídeo (H.264, HEVC o MPEG-2, según la PMT), así que el reproductor pinta imagen en cuanto recibe datos, sin descartar nada hasta el siguiente fotograma clave. Si en 2 s no aparece ninguno, empieza en el primer paquete TS, como antes;
+  - el fichero del canal (`.acelive`) de cada content id se guarda tras resolverlo, en `transports/` del directorio de estado (`/var/lib/aceclient` con el servicio de systemd), y no se vuelve a pedir a `torrentstream`. Las listas lo guardan al filtrarse, así que abrir un canal de ellas ya no lo pide nunca;
+  - los peers a los que nos conectamos y nos dieron datos se guardan por canal (`peers.json`, los 8 mejores) y al volver a abrirlo se prueban desde el primer segundo, a la vez que los trackers.
 - El `200 OK` se manda con el primer vídeo. Si el canal muere antes (ningún peer contesta tras la primera ronda de trackers, ningún vídeo en los primeros 20 s (`stream.start_deadline`), o 60 s sin vídeo una vez arrancado (`stream.dead_after`)), responde `503`, y Dispatcharr puede pasar al siguiente stream.
 - Por defecto solo escucha en `127.0.0.1`. Para que llegue desde otra máquina de la LAN o desde Docker (Dispatcharr), añade `--bind 0.0.0.0`.
 - Solo acepta content ids (40 hex, con o sin `acestream://`); cualquier otra cosa en `id=` recibe `400`. Así nadie que llegue al servidor puede hacerle abrir URLs o ficheros locales. Para un `.acelive` o una URL, arráncalo con él como canal fijo (`aceclient canal.acelive --http 6878`).

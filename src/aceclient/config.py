@@ -6,6 +6,7 @@ request...) without restarting; only server.port and server.bind need a restart.
 """
 
 import asyncio
+import contextlib
 import dataclasses
 import logging
 import os
@@ -116,6 +117,29 @@ class Settings:
 
 
 cfg = Settings()  # the live settings; modules read it at the moment they need a value
+
+
+def state_path(name):
+    """A file in the state directory systemd gives us (StateDirectory=), or None:
+    without one, what would go there lives in memory only."""
+    state = os.environ.get("STATE_DIRECTORY", "").split(":")[0]
+    return os.path.join(state, name) if state else None
+
+
+def write_atomic(path, data):
+    """Replace a file in one step, so a crash never leaves half of it behind."""
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{id(data)}.tmp"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(tmp)
+        raise
+
+
 RESTART_ONLY = {"server.port", "server.bind"}
 LEVELS = {"warning": logging.WARNING, "info": logging.INFO, "debug": logging.DEBUG}
 

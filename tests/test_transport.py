@@ -1,5 +1,6 @@
 import base64
 import hashlib
+from pathlib import Path
 
 import pytest
 
@@ -42,3 +43,18 @@ def test_unreachable_servers_are_not_unknown(monkeypatch):
     with pytest.raises(RuntimeError) as e:
         resolve_content_id(CID)
     assert not isinstance(e.value, UnknownContentId)
+
+
+def test_transport_kept_after_first_resolution(monkeypatch, tmp_path):
+    raw = (Path(__file__).parent / "data" / "test.acelive").read_bytes()
+    calls = []
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(transport, "_transports", {})
+    monkeypatch.setattr(
+        transport, "resolve_content_id", lambda c: calls.append(c) or raw
+    )
+    assert transport.transport_for(CID) == raw
+    monkeypatch.setattr(transport, "_transports", {})  # as after a restart
+    assert transport.transport_for(CID) == raw
+    assert calls == [CID]
+    assert (tmp_path / "transports" / f"{CID}.acelive").read_bytes() == raw

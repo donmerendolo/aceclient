@@ -54,3 +54,19 @@ def test_rechoke_fills_slots_with_those_that_feed_us(monkeypatch):
     b.wants = False  # b stops asking: its slot goes to a
     s.rechoke()
     assert [p.am_choking for p in (a, b, c)] == [False, True, False]
+
+
+def test_good_peers_remembered_and_tried_first(monkeypatch, tmp_path):
+    from aceclient import swarm as sw
+
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(sw, "_good_peers", None)
+    s = swarm()
+    good = SimpleNamespace(incoming=False, got_bytes=500, addr=("192.0.2.7", 8621))
+    poor = SimpleNamespace(incoming=False, got_bytes=0, addr=("192.0.2.8", 8621))
+    them = SimpleNamespace(incoming=True, got_bytes=900, addr=("192.0.2.9", 40000))
+    s.connected = {1: good, 2: poor, 3: them}
+    s.remember_peers()
+    monkeypatch.setattr(sw, "_good_peers", None)  # as after a restart
+    assert ("192.0.2.7", 8621) in swarm().known
+    assert ("192.0.2.9", 40000) not in swarm().known  # incoming: ephemeral port

@@ -1,6 +1,7 @@
 """Transport files (.acelive) and resolving a content id into one."""
 
 import base64
+import contextlib
 import hashlib
 import logging
 import random
@@ -15,6 +16,7 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
 from .bencode import bdecode, bencode
+from .config import state_path, write_atomic
 from .net import http_get
 
 log = logging.getLogger("ace")
@@ -172,6 +174,34 @@ def resolve_content_id(cid):
     )
 
 
+_transports = {}  # content id -> transport file, as resolved
+
+
+def transport_for(cid):
+    """The transport file of a content id: resolved once, then kept (in memory and
+    in the state directory). A content id names one published file, so the
+    answer never changes; asking again only costs time on every channel open."""
+    raw = _transports.get(cid)
+    path = state_path(f"transports/{cid}.acelive")
+    if raw is None and path:
+        with contextlib.suppress(OSError), open(path, "rb") as f:
+            raw = f.read()
+    if raw is not None:
+        try:
+            Transport(raw)
+        except ValueError:
+            raw = None  # damaged copy: resolve it again
+    if raw is None:
+        raw = resolve_content_id(cid)
+        if path:
+            try:
+                write_atomic(path, raw)
+            except OSError as e:
+                log.warning("can't keep the transport file of %s: %r", cid, e)
+    _transports[cid] = raw
+    return raw
+
+
 def content_id(src):
     """The content id in src (bare or acestream://), lowercased; None if it's not one."""
     src = src.removeprefix("acestream://")
@@ -180,7 +210,7 @@ def content_id(src):
 
 def load_source(src):
     if cid := content_id(src):
-        t = Transport(resolve_content_id(cid))
+        t = Transport(transport_for(cid))
         t.content_id = cid  # the id names the published file, not this copy of it
         return t
     if src.startswith(("http://", "https://")):
