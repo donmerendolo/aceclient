@@ -33,7 +33,9 @@ class Stream:
     dead_after: float = 60.0  # no video for this long once playing: channel is dead
     stall_skip: float = 6.0  # skip a piece nobody has after this long
     stall_resync: float = 15.0  # no progress at all for this long: jump to the edge
-    output_backlog: int = 32  # pieces a slow viewer may lag behind before it's dropped
+    # pieces a viewer may have waiting before it's dropped; one that reads nothing
+    # for dead_after seconds is dropped too
+    output_backlog: int = 256
 
 
 @dataclass

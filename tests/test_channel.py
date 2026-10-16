@@ -70,3 +70,18 @@ def test_keyframes_are_judged_by_the_codec():
     f = KeyframeFinder()
     assert f.feed(PAT + PMT + P_SLICE * 3) is None
     assert f.feed(IDR) is not None
+
+
+def test_a_viewer_behind_is_kept_until_it_stops_reading(monkeypatch):
+    out = Output()
+    q = asyncio.Queue()
+    out.queues[q] = 0.0  # last read: long ago
+    clock = iter([1.0, 2.0, 100.0])
+    monkeypatch.setattr(channel.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(channel.cfg.stream, "dead_after", 60)
+    out(b"a")  # nothing waiting yet: it gets the data
+    out(b"b")  # behind, but only for a moment
+    assert q.qsize() == 2 and q in out.queues
+    out(b"c")  # and then nothing read for 100 s
+    assert q not in out.queues
+    assert isinstance(q.get_nowait(), ConnectionError)

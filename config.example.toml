@@ -25,8 +25,9 @@ dead_after = 60.0
 stall_skip = 6.0
 # no progress at all for this long: jump to the live edge
 stall_resync = 15.0
-# pieces a slow viewer may lag behind before it is dropped
-output_backlog = 32
+# pieces a viewer may have waiting before it is dropped (one that reads
+# nothing for dead_after seconds is dropped too)
+output_backlog = 256
 
 [peers]
 # ["host:port", ...] tried on every channel

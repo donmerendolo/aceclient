@@ -25,7 +25,7 @@ class Output:
     first one, instead of right at the live edge where any delay is a stall."""
 
     def __init__(self):
-        self.queues = set()
+        self.queues = {}  # viewer's queue -> when it last took something from it
         self.recent = collections.deque()  # (when, data) sent in the last seconds
 
     def __call__(self, data):
@@ -33,21 +33,26 @@ class Output:
         self.recent.append((now, data))
         while now - self.recent[0][0] > cfg.stream.start_behind:
             self.recent.popleft()
-        for q in list(self.queues):
-            if q.full():  # consumer stopped reading: cut it loose, don't buffer forever
-                self.drop(q)
+        for q, read_at in list(self.queues.items()):
+            # a viewer may fall behind for a while (players pause reading when they
+            # reset on a timestamp jump, as emitters bursts arrive): only one that
+            # stopped reading, or would need too much memory, is cut loose
+            if q.qsize() >= cfg.stream.output_backlog:
+                self.drop(q, f"too slow: {q.qsize()} pieces waiting")
+            elif q.qsize() and now - read_at > cfg.stream.dead_after:
+                self.drop(q, f"stopped reading {now - read_at:.0f}s ago")
             else:
                 q.put_nowait(data)
 
-    def drop(self, q):
-        self.queues.discard(q)
+    def drop(self, q, why):
+        self.queues.pop(q, None)
         while not q.empty():
             q.get_nowait()
-        q.put_nowait(None)
+        q.put_nowait(ConnectionError(why))
 
     def close(self):  # stream is over: disconnect every consumer
         for q in list(self.queues):
-            self.drop(q)
+            self.drop(q, "stream ended")
 
     @staticmethod
     async def start(get):
@@ -78,15 +83,17 @@ class Output:
                 raise ValueError("no MPEG-TS sync in stream")
 
     async def consume(self, send):
-        q = asyncio.Queue(cfg.stream.output_backlog)
-        for _, data in list(self.recent)[-(q.maxsize - 1) :]:
+        q = asyncio.Queue()
+        for _, data in list(self.recent)[-(cfg.stream.output_backlog - 1) :]:
             q.put_nowait(data)
-        self.queues.add(q)
+        self.queues[q] = time.monotonic()
 
         async def get():
             data = await q.get()
-            if data is None:
-                raise ConnectionError("dropped (too slow or stream ended)")
+            if isinstance(data, ConnectionError):
+                raise data
+            if q in self.queues:
+                self.queues[q] = time.monotonic()
             return data
 
         try:
@@ -94,7 +101,7 @@ class Output:
             while True:
                 await send(await get())
         finally:
-            self.queues.discard(q)
+            self.queues.pop(q, None)
 
 
 def parse_peers(peers):
