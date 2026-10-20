@@ -85,3 +85,29 @@ def test_a_viewer_behind_is_kept_until_it_stops_reading(monkeypatch):
     out(b"c")  # and then nothing read for 100 s
     assert q not in out.queues
     assert isinstance(q.get_nowait(), ConnectionError)
+
+
+def pes_with_pts(seconds):
+    pts = int(seconds * 90000)
+    stamp = bytes(
+        [
+            0x21 | (pts >> 29 & 0x0E),
+            pts >> 22 & 0xFF,
+            pts >> 14 & 0xFE | 1,
+            pts >> 7 & 0xFF,
+            pts << 1 & 0xFE | 1,
+        ]
+    )
+    return packet(VIDEO_PID, b"\x00\x00\x01\xe0\x00\x00\x80\x80\x05" + stamp)
+
+
+def test_timeline_tells_repeats_and_gaps_apart_from_reordering():
+    from aceclient.ts import Timeline
+
+    t = Timeline()
+    frames = [pes_with_pts(s) for s in (100, 100.2, 100.12, 100.24)]  # B-frames
+    stream = PAT + PMT + b"".join(frames)
+    assert t.feed(stream[:500]) == [] and t.feed(stream[500:]) == []  # split packets
+    assert t.feed(pes_with_pts(97.0) + P_SLICE) == [-3.24]  # went back: a repeat
+    assert t.feed(pes_with_pts(97.04)) == []
+    assert t.feed(pes_with_pts(110)) == [12.96]

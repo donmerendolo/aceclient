@@ -542,6 +542,27 @@ class Swarm:
         if start > now:
             await asyncio.sleep(start - now)
 
+    def live_peers(self):
+        """Connected peers, without those far behind the live edge by their own
+        account: one that happened to answer first would otherwise set where we
+        start (minutes or hours back) and then seem to stall."""
+        live = []
+        for p in self.connected.values():
+            if not p.writer:
+                continue
+            if p.lagging:
+                if not p.said_lagging:
+                    p.said_lagging = True
+                    log.info(
+                        "peer %s:%d is %d pieces behind the newest one: "
+                        "not used for the live edge",
+                        *p.addr,
+                        p.newest_known - max(p.have),
+                    )
+                continue
+            live.append(p)
+        return live
+
     def numberings(self, peers):
         """Peers that have pieces, grouped by piece numbering."""
         groups = []
@@ -574,7 +595,7 @@ class Swarm:
 
     def schedule(self):
         now = time.monotonic()
-        groups = self.numberings(p for p in self.connected.values() if p.writer)
+        groups = self.numberings(self.live_peers())
         if not groups:
             return
         peers = self.pick_numbering(groups, now)

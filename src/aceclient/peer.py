@@ -37,6 +37,9 @@ MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
 MAX_BITFIELD = 1 << 16
 PING_EVERY = 5.0  # peers PING about every 10 s; faster than this is abuse
 MAX_UPLOADS = 256  # chunk requests a peer may have queued with us
+# a peer whose newest piece is this far behind the newest one it says exists is
+# watching in time shift (or stuck): its pieces say nothing about the live edge
+LAGGING = 64
 
 
 class Duplicate(ConnectionError):
@@ -73,12 +76,19 @@ class Peer:
         self.uploads = collections.deque()  # (piece, chunk) it asked us for
         self.upload_ready = asyncio.Event()
         self.uploaded = 0  # bytes of chunks sent to it
+        self.said_lagging = False  # logged that it lags
 
     @property
     def newest_known(self):
         """The newest piece it says (MYINFO r) it knows of, if it said."""
         r = self.info.get(b"r")
         return r if isinstance(r, int) and r >= 0 else None
+
+    @property
+    def lagging(self):
+        """Its pieces are far behind the source's newest one, by its own account."""
+        r = self.newest_known
+        return r is not None and bool(self.have) and r - max(self.have) > LAGGING
 
     @property
     def is_emitter(self):
@@ -210,6 +220,16 @@ class Peer:
                 self.info.update(info)
             if self.is_emitter and not was:
                 log.info("peer %s:%d is the emitter", *self.addr)
+            return False
+        if k == EXTEND and len(m) > 2 and m[1] == 0 and len(m) < 1 << 16:
+            # its handshake says the source's newest piece (lsp) before its first
+            # MYINFO does, and before its pieces could be taken for the live edge
+            try:
+                hs = bdecode(m[2:])
+            except (ValueError, IndexError, TypeError, RecursionError):
+                hs = None
+            if isinstance(hs, dict) and isinstance(hs.get(b"lsp"), int):
+                self.info.setdefault(b"r", hs[b"lsp"])
             return False
         if k == CLOSE:
             self.closed_with = m[1:300]

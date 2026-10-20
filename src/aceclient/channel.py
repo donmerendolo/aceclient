@@ -9,7 +9,7 @@ from .config import cfg
 from .index import describe, live_index
 from .swarm import ChannelDead, Swarm
 from .transport import load_source
-from .ts import KeyframeFinder
+from .ts import KeyframeFinder, Timeline
 
 log = logging.getLogger("ace")
 
@@ -24,11 +24,23 @@ class Output:
     already open (or Dispatcharr reconnecting) starts with the same cushion as the
     first one, instead of right at the live edge where any delay is a stall."""
 
-    def __init__(self):
+    def __init__(self, name=""):
+        self.name = name  # for the log
         self.queues = {}  # viewer's queue -> when it last took something from it
         self.recent = collections.deque()  # (when, data) sent in the last seconds
+        self.timeline = Timeline()
 
     def __call__(self, data):
+        for jump in self.timeline.feed(data):
+            if jump < 0:
+                log.warning(
+                    "%s: the stream itself went back %.1fs (its video timestamps): "
+                    "the emitter is repeating a stretch",
+                    self.name,
+                    -jump,
+                )
+            else:
+                log.info("%s: the video timestamps jumped %.1fs ahead", self.name, jump)
         now = time.monotonic()
         self.recent.append((now, data))
         while now - self.recent[0][0] > cfg.stream.start_behind:
@@ -112,7 +124,7 @@ class Channel:
     """One live stream being downloaded, shared by all its viewers."""
 
     def __init__(self, t, index):
-        self.t, self.out = t, Output()
+        self.t, self.out = t, Output(t.content_id[:8])
         log.warning(
             "%s  content_id=%s infohash=%s piece=%d bitrate=%d trackers=%s",
             t.name,
