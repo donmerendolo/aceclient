@@ -32,7 +32,6 @@ _saved = 0  # resolved ids in the cache file
 _pool, _pool_size = None, 0
 _inflight = {}  # content id -> Future of its resolution
 _lock = threading.RLock()  # RLock: a finished future's callback runs right away
-OUTAGE_BACKOFF = 60.0  # resolver servers failing: don't try other ids for this long
 _resolver_down_until = 0.0
 
 
@@ -106,9 +105,12 @@ def infohash_of(cid):
         infohash = None
     except Exception as e:  # noqa: BLE001 - servers unreachable: ask again later
         log.info(
-            "content id %s: %r; resolving paused for %.0fs", cid, e, OUTAGE_BACKOFF
+            "content id %s: %r; resolving paused for %.0fs",
+            cid,
+            e,
+            cfg.playlists.outage_backoff,
         )
-        _resolver_down_until = time.monotonic() + OUTAGE_BACKOFF
+        _resolver_down_until = time.monotonic() + cfg.playlists.outage_backoff
         return None
     _infohashes[cid] = (infohash, time.monotonic())
     return infohash

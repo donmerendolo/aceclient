@@ -31,6 +31,27 @@ output_backlog = 256
 # leave out stretches the emitter re-sends (the player pauses instead of
 # showing them again); false: pass them on, only log them
 skip_repeats = true
+# seconds of frames remembered to recognise a repeat
+repeat_memory = 120.0
+# bytes of a frame's start that must match to count it as the same frame
+repeat_match_bytes = 32
+# timestamps going back less than this (seconds) are frames out of order
+reorder_tolerance = 1.0
+# timestamps jumping ahead more than this (seconds) are logged as a gap
+timestamp_gap = 5.0
+# seconds after the first data to wait for a video keyframe to start at
+keyframe_wait = 2.0
+# bytes a viewer may wait on before its first byte (no MPEG-TS: give up)
+max_start_bytes = 16777216
+# seconds of stream timestamps needed to measure the real pace
+pace_span = 2.0
+# seconds the first video may wait for that measurement
+pace_wait = 3.0
+# output gaps shorter than this (or 3 pieces) are jitter, not stalls
+stall_min = 2.0
+# seconds after reconnecting in which a jump of the live edge means the
+# old connections were stale
+reconnect_window = 5.0
 
 [peers]
 # ["host:port", ...] tried on every channel
@@ -51,6 +72,34 @@ max_inflight = 50
 request_timeout = 10.0
 # pieces ahead of the playhead we request
 window = 16
+# retry interval for peers we hung up on to reconnect
+rejoin_every = 3.0
+# longest wait before retrying a peer that never answers
+max_retry_wait = 600.0
+# good peers kept per channel (peers.json in the state directory)
+remember = 8
+# channels peers.json keeps peers for
+remember_channels = 500
+# a peer whose newest piece is this many behind the newest one it says
+# exists is watching in time shift: not used for the live edge
+lagging = 64
+# ignore HAVE claims this many pieces beyond what most peers report
+outlier = 64
+# peers whose newest pieces are farther apart than this number pieces
+# differently (a channel can have several sources)
+numbering_gap = 1000
+# largest peer message accepted, bytes
+max_message = 2097152
+# pieces a BITFIELD may list
+max_bitfield = 65536
+# peers PING every ~10 s; more often than this is abuse
+min_ping_interval = 5.0
+# incoming connections still sending their handshake
+max_incoming_handshakes = 64
+# seconds between the keep-alives we send
+keepalive = 30.0
+# a peer that sends nothing this long is dropped
+read_timeout = 120.0
 
 [trackers]
 # tracker URLs announced on every channel, besides the channel's own
@@ -61,6 +110,11 @@ timeouts = [2.0, 3.0]
 interval = 60.0
 # between rounds while we have none
 retry_interval = 15.0
+# rounds after which, if no peer ever answered, the channel gives up
+no_peers_rounds = 1
+# announce threads shared by all channels (a dead tracker blocks one
+# for up to 10 s); needs a restart
+threads = 16
 
 [index]
 # how long a downloaded copy of Ace's index is used
@@ -81,6 +135,12 @@ gateway = "10.2.0.1"
 # connect to peers through `source` as well; false: directly (only
 # trackers, resolution, the index and incoming peers use the VPN)
 peers = true
+# seconds a forwarded port is asked for
+mapping_lifetime = 60
+# renew it this often
+mapping_renew = 45.0
+# after a failed request, try again this soon
+mapping_retry = 15.0
 
 [playlists]
 # false: serve the lists unchanged, inactive channels included
@@ -92,6 +152,8 @@ unknown_retry = 21600.0
 # resolved ids kept across restarts; "" uses $STATE_DIRECTORY
 # (systemd StateDirectory=) if set, else memory only
 cache_file = ""
+# resolver servers failing: stop resolving ids for this long
+outage_backoff = 60.0
 
 # name = "URL or file of an M3U with Ace channels"; each one is served
 # at /ace/playlist/<name>.m3u with only the channels that are live
@@ -107,7 +169,11 @@ pieces = 32
 slots = 4
 # KB/s for all channels together; 0: no limit
 max_rate = 0.0
+# chunk requests a peer may have queued with us
+max_requests = 256
 
 [log]
 # warning, info or debug (-v / -vv override it)
 level = "warning"
+# seconds between a channel's status lines (info level)
+status_every = 30.0

@@ -32,15 +32,6 @@ CLOSE = 0x0D  # peer is hanging up; payload may say why
 MYINFO = 0x0B  # bencoded stats, sent about once a second
 LOST = 0x0A  # peer dropped a piece from its window (same payload as HAVE)
 
-MAX_MESSAGE = 1 << 21  # largest peer message we accept (chunks are 16 KiB)
-# pieces a BITFIELD may list: live windows hold hundreds, a few thousand at most
-MAX_BITFIELD = 1 << 16
-PING_EVERY = 5.0  # peers PING about every 10 s; faster than this is abuse
-MAX_UPLOADS = 256  # chunk requests a peer may have queued with us
-# a peer whose newest piece is this far behind the newest one it says exists is
-# watching in time shift (or stuck): its pieces say nothing about the live edge
-LAGGING = 64
-
 
 class Duplicate(ConnectionError):
     """The other end is us, or a peer we already have a connection with."""
@@ -65,7 +56,7 @@ class Peer:
         self.inflight = set()  # (piece, chunk) requested, awaiting data
         self.seen = collections.Counter()  # message ids received, for diagnostics
         self.started = time.monotonic()  # connection attempt began
-        self.last_ping = -PING_EVERY
+        self.last_ping = -cfg.peers.min_ping_interval
         self.tcp_at = None  # when the TCP connection was up
         self.since = None  # when the handshake completed
         self.closed_with = (
@@ -88,7 +79,9 @@ class Peer:
     def lagging(self):
         """Its pieces are far behind the source's newest one, by its own account."""
         r = self.newest_known
-        return r is not None and bool(self.have) and r - max(self.have) > LAGGING
+        return (
+            r is not None and bool(self.have) and r - max(self.have) > cfg.peers.lagging
+        )
 
     @property
     def is_emitter(self):
@@ -159,9 +152,12 @@ class Peer:
             try:
                 while True:
                     (n,) = struct.unpack(
-                        ">I", await asyncio.wait_for(reader.readexactly(4), 120)
+                        ">I",
+                        await asyncio.wait_for(
+                            reader.readexactly(4), cfg.peers.read_timeout
+                        ),
                     )
-                    if n > MAX_MESSAGE:
+                    if n > cfg.peers.max_message:
                         raise ConnectionError(f"oversized message ({n} bytes)")
                     if n and self.on_message(await reader.readexactly(n)):
                         sw.schedule()
@@ -203,7 +199,7 @@ class Peer:
 
     async def keepalive(self):
         while True:
-            await asyncio.sleep(30)
+            await asyncio.sleep(cfg.peers.keepalive)
             self.writer.write(bytes(4))
 
     def on_message(self, m):
@@ -249,7 +245,7 @@ class Peer:
         elif k == BITFIELD:
             first, count = struct.unpack(">QI", m[1:13])
             bits = m[13:]
-            if count > len(bits) * 8 or count > MAX_BITFIELD:
+            if count > len(bits) * 8 or count > cfg.peers.max_bitfield:
                 return False  # malformed or absurd: ignore rather than drop the peer
             self.have.update(
                 first + i for i in range(count) if bits[i >> 3] & (0x80 >> (i & 7))
@@ -267,7 +263,7 @@ class Peer:
             idx, chunk = struct.unpack(">QH", m[1:11])
             if (
                 not self.am_choking
-                and len(self.uploads) < MAX_UPLOADS
+                and len(self.uploads) < cfg.upload.max_requests
                 and self.swarm.chunk(idx, chunk) is not None
             ):
                 self.uploads.append((idx, chunk))
@@ -285,7 +281,7 @@ class Peer:
             if size > max(8 * self.swarm.t.bitrate, 1 << 20):
                 raise ConnectionError(f"absurd PING size {size}")
             now = time.monotonic()
-            if now - self.last_ping < PING_EVERY:
+            if now - self.last_ping < cfg.peers.min_ping_interval:
                 raise ConnectionError("PINGs too often")
             self.last_ping = now
             self.send(PONG, m[1:9] + bytes(size))

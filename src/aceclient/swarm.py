@@ -25,18 +25,21 @@ from .transport import ENGINE_CODE
 
 log = logging.getLogger("ace")
 
-OUTLIER = 64  # ignore HAVE claims this many pieces beyond what most peers report
-# peers whose newest pieces are farther apart than this number pieces differently: a
-# channel can have several sources, each with its own (validly signed) numbering
-NUMBERING_GAP = 1000
-NO_PEERS_ROUNDS = 1  # tracker rounds after which, if no peer ever answered, give up
-# announces block a thread for up to 10 s on a dead tracker: their own pool, so a
-# dozen dead ones can't hold up opening channels or serving playlists
-ANNOUNCE_POOL = concurrent.futures.ThreadPoolExecutor(16, "announce")
-REJOIN_EVERY = 3.0  # retry interval for peers we hung up on to reconnect
-RECONNECT_WINDOW = 5.0  # seconds after reconnecting in which a jump means stale peers
+_announce_pool = None
+
+
+def announce_pool():
+    """Announces block a thread for up to 10 s on a dead tracker: their own pool,
+    so a dozen dead ones can't hold up opening channels or serving playlists."""
+    global _announce_pool
+    if _announce_pool is None:
+        _announce_pool = concurrent.futures.ThreadPoolExecutor(
+            cfg.trackers.threads, "announce"
+        )
+    return _announce_pool
+
+
 UPLOAD_CLOCK = [0.0]  # when the upload rate limit lets the next chunk go, all channels
-MAX_RETRY_WAIT = 600.0  # longest wait before retrying a peer that never answers
 # MYINFO keys, named after the official engine's getters for them (see the README)
 MYINFO_KEYS = dict(
     zip(
@@ -87,16 +90,10 @@ HANDSHAKE_STATS = {
     "upload_rating",
 }
 STARTUP = 5.0  # seconds the official client says f=1 (starting up) in MYINFO
-PACE_SPAN = 2.0  # seconds of stream timestamps needed to measure the real pace
-PACE_WAIT = 3.0  # seconds the first video may wait for the real pace to be measured
-STATS_EVERY = 30.0  # seconds between status lines (with -v)
 
 
 class ChannelDead(Exception):
     pass
-
-
-STALL_MIN = 2.0  # output gaps shorter than this (or 3 pieces' worth) are just jitter
 
 
 @dataclasses.dataclass
@@ -138,7 +135,7 @@ class Stall:
         if (
             self.reconnected_edge is not None
             and not self.stale_jump
-            and now - self.reconnected_at <= RECONNECT_WINDOW
+            and now - self.reconnected_at <= cfg.stream.reconnect_window
             and newest > self.reconnected_edge + 2
         ):
             self.stale_jump = newest - self.reconnected_edge
@@ -198,8 +195,6 @@ class Stall:
         )
 
 
-REMEMBER_PEERS = 8  # good peers kept per channel, to try first next time
-REMEMBER_CHANNELS = 500
 _good_peers = None  # infohash hex -> ["host:port", ...], loaded on first use
 
 
@@ -395,7 +390,7 @@ class Swarm:
             (i, a), (j, b) = min(self.created.items()), max(self.created.items())
             # pieces fetched in a burst can carry nearly equal times (some sources
             # stamp them so): only trust a span of a few seconds of the stream
-            if j > i and b - a >= PACE_SPAN:
+            if j > i and b - a >= cfg.stream.pace_span:
                 self.piece_secs = (b - a) / (j - i)
                 self.restart_further_back()
 
@@ -472,8 +467,8 @@ class Swarm:
         key, peers = self.t.infohash.hex(), good_peers()
         new = [f"{p.addr[0]}:{p.addr[1]}" for p in best]
         old = [a for a in peers.pop(key, []) if a not in new]
-        peers[key] = (new + old)[:REMEMBER_PEERS]  # last written goes last
-        while len(peers) > REMEMBER_CHANNELS:
+        peers[key] = (new + old)[: cfg.peers.remember]  # last written goes last
+        while len(peers) > cfg.peers.remember_channels:
             del peers[next(iter(peers))]
         if path := state_path("peers.json"):
             try:
@@ -567,7 +562,10 @@ class Swarm:
         """Peers that have pieces, grouped by piece numbering."""
         groups = []
         for p in sorted((p for p in peers if p.have), key=lambda p: max(p.have)):
-            if groups and max(p.have) - max(groups[-1][-1].have) <= NUMBERING_GAP:
+            if (
+                groups
+                and max(p.have) - max(groups[-1][-1].have) <= cfg.peers.numbering_gap
+            ):
                 groups[-1].append(p)
             else:
                 groups.append([p])
@@ -575,7 +573,7 @@ class Swarm:
 
     def ours(self, group):
         return self.next is not None and any(
-            abs(max(p.have) - self.next) <= NUMBERING_GAP for p in group
+            abs(max(p.have) - self.next) <= cfg.peers.numbering_gap for p in group
         )
 
     def pick_numbering(self, groups, now):
@@ -614,7 +612,7 @@ class Swarm:
             self.next = None
         tops = sorted(max(p.have) for p in peers)
         # live edge: highest claim that isn't wildly beyond what most peers report
-        newest = max(t for t in tops if t <= tops[len(tops) // 2] + OUTLIER)
+        newest = max(t for t in tops if t <= tops[len(tops) // 2] + cfg.peers.outlier)
         secs = self.secs()  # measured pace, else the declared one
         behind = int(cfg.stream.start_behind / secs)
         if self.next is None:
@@ -634,7 +632,7 @@ class Swarm:
         pacing = (
             not self.emitted_any
             and self.piece_secs is None
-            and now - self.opened_at < PACE_WAIT
+            and now - self.opened_at < cfg.stream.pace_wait
         )
         while self.next in self.done and not pacing:
             if self.stall:
@@ -719,8 +717,8 @@ class Swarm:
             usual = sorted(self.edge_gaps)[int(len(self.edge_gaps) * 0.9)]
         # but a pause longer than the cushion viewers start with always counts
         return min(
-            max(STALL_MIN, 3 * secs, 1.5 * usual),
-            max(STALL_MIN, cfg.stream.start_behind),
+            max(cfg.stream.stall_min, 3 * secs, 1.5 * usual),
+            max(cfg.stream.stall_min, cfg.stream.start_behind),
         )
 
     def secs(self):
@@ -828,15 +826,15 @@ class Swarm:
         """Peers that never answer are retried less and less often; peers we just
         hung up on to reconnect are retried every few seconds for a while."""
         if time.monotonic() < self.rejoin.get(addr, 0):
-            return REJOIN_EVERY
+            return cfg.peers.rejoin_every
         n = self.fails.get(addr, 1)
-        return min(cfg.peers.retry_after * 2 ** (n - 1), MAX_RETRY_WAIT)
+        return min(cfg.peers.retry_after * 2 ** (n - 1), cfg.peers.max_retry_wait)
 
     async def announce(self, url):
         """Peers from one tracker, or None if it failed."""
         try:
             peers = await asyncio.get_running_loop().run_in_executor(
-                ANNOUNCE_POOL, announce, url, self.t.infohash, self.peer_id, self.port
+                announce_pool(), announce, url, self.t.infohash, self.peer_id, self.port
             )
         except Exception as e:  # noqa: BLE001 - a dead tracker is not fatal
             log.debug("%s: %r", url, e)
@@ -922,7 +920,7 @@ class Swarm:
             self.up_rates.append((now, self.uploaded))
             self.top_up_rate = max(self.top_up_rate, self.rate(self.up_rates))
             self.rechoke()
-            if now - self.stats_at >= STATS_EVERY:
+            if now - self.stats_at >= cfg.log.status_every:
                 self.stats(now)
                 self.log_peers(now, logging.DEBUG)
                 self.remember_peers()
@@ -1025,7 +1023,7 @@ class Swarm:
         if now - self.emitted_at > cfg.stream.dead_after:
             return f"no video for {cfg.stream.dead_after:.0f}s ({state})"
         if (
-            self.rounds >= NO_PEERS_ROUNDS
+            self.rounds >= cfg.trackers.no_peers_rounds
             and listener.port is None  # else peers may still connect to us
             and not self.answered
             and not self.connected

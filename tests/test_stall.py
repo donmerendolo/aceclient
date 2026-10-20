@@ -58,7 +58,8 @@ def test_source_catching_up_after_a_pause_is_still_the_emitter():
 
 
 def test_silent_peers_are_retried_less_and_less():
-    from aceclient.swarm import MAX_RETRY_WAIT, Swarm
+    from aceclient.config import cfg
+    from aceclient.swarm import Swarm
 
     s = SimpleNamespace(fails={}, rejoin={})
     wait = lambda a: Swarm.retry_wait(s, a)
@@ -66,7 +67,7 @@ def test_silent_peers_are_retried_less_and_less():
     s.fails["a"] = 3
     assert wait("a") == 4 * first
     s.fails["a"] = 50
-    assert wait("a") == MAX_RETRY_WAIT
+    assert wait("a") == cfg.peers.max_retry_wait
 
 
 def test_stale_connections_are_told_apart_from_the_emitter():

@@ -136,10 +136,6 @@ class KeyframeFinder:
 
 TICKS = 90000  # PTS clock: ticks per second
 WRAP = 1 << 33  # PTS is 33 bits
-BACK = TICKS  # frames come out of order (B-frames), but never a second back
-AHEAD = 5 * TICKS
-KEEP = 120 * TICKS  # how far back frames are remembered, to recognise a repeat
-SAME = 32  # bytes of a frame's start compared to tell it is the same frame
 
 
 def ahead(a, b):
@@ -148,8 +144,9 @@ def ahead(a, b):
     return d - WRAP if d >= WRAP // 2 else d
 
 
-def pes_pts(pl):
-    """(PTS, start of the elementary stream) of a video PES start, or None."""
+def pes_pts(pl, same):
+    """(PTS, first `same` bytes of the elementary stream) of a video PES start,
+    or None."""
     if len(pl) < 14 or pl[:3] != b"\x00\x00\x01" or not 0xE0 <= pl[3] <= 0xEF:
         return None
     if not pl[7] & 0x80:
@@ -161,7 +158,7 @@ def pes_pts(pl):
         | pl[12] << 7
         | pl[13] >> 1
     )
-    return pts, bytes(pl[9 + pl[8] :][:SAME])
+    return pts, bytes(pl[9 + pl[8] :][:same])
 
 
 class Timeline:
@@ -174,13 +171,17 @@ class Timeline:
     which a cushion hides, instead of seconds it already showed. Timestamps going
     back to frames never seen (a new source, its own clock) pass through."""
 
-    def __init__(self, skip_repeats=True):
+    def __init__(self, skip_repeats=True, memory=120.0, same=32, back=1.0, gap=5.0):
         self.skip_repeats = skip_repeats  # else only report them
+        self.keep = memory * TICKS  # how far back frames are remembered
+        self.same = same  # bytes of a frame's start that must match for a repeat
+        self.back = back * TICKS  # going back less: frames out of order (B-frames)
+        self.gap = gap * TICKS  # jumping ahead more: reported
         self.rest = b""
         self.synced = False
         self.pid = None  # the video PID: the first one whose PES has a PTS
         self.top = None  # newest PTS that went out
-        self.seen = {}  # PTS -> start of that frame, for the last KEEP ticks
+        self.seen = {}  # PTS -> start of that frame, for the last `keep` ticks
         self.order = collections.deque()  # PTS in self.seen, oldest first
         self.dropping = None  # PTS where the repeat being left out started
 
@@ -206,7 +207,7 @@ class Timeline:
                 continue
             pid = (buf[i + 1] & 0x1F) << 8 | buf[i + 2]
             if buf[i + 1] & 0x40 and self.pid in (None, pid):
-                found = pes_pts(payload(buf[i : i + PACKET])[0])
+                found = pes_pts(payload(buf[i : i + PACKET])[0], self.same)
                 if found:
                     self.pid = pid
                     was = self.dropping
@@ -238,7 +239,7 @@ class Timeline:
                 self.forget()
         if self.top is not None:
             d = ahead(pts, self.top)
-            if d < -BACK:
+            if d < -self.back:
                 if len(start) >= 8 and self.seen.get(pts) == start:
                     if self.skip_repeats:
                         self.dropping = pts
@@ -247,14 +248,14 @@ class Timeline:
                 else:
                     events.append(("back", d / TICKS))
                 self.forget()
-            elif d > AHEAD:
+            elif d > self.gap:
                 events.append(("ahead", d / TICKS))
                 self.forget()
         if self.top is None or ahead(pts, self.top) > 0:
             self.top = pts
         self.seen[pts] = start
         self.order.append(pts)
-        while self.order and ahead(self.top, self.order[0]) > KEEP:
+        while self.order and ahead(self.top, self.order[0]) > self.keep:
             self.seen.pop(self.order.popleft(), None)
         return events
 

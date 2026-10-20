@@ -58,7 +58,7 @@ def test_viewer_starts_at_the_pat_before_a_keyframe():
 
 
 def test_without_a_keyframe_starts_at_the_first_packet(monkeypatch):
-    monkeypatch.setattr(channel, "KEYFRAME_WAIT", 0.05)
+    monkeypatch.setattr(channel.cfg.stream, "keyframe_wait", 0.05)
     got = first_send([b"junk" + PAT + PMT + P_SLICE * 3])
     assert got == PAT + PMT + P_SLICE * 3
 

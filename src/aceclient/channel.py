@@ -13,9 +13,6 @@ from .ts import KeyframeFinder, Timeline
 
 log = logging.getLogger("ace")
 
-KEYFRAME_WAIT = 2.0  # seconds after the first data to wait for a video keyframe
-MAX_START = 1 << 24  # data a viewer may wait on before its first byte (16 MB)
-
 
 class Output:
     """Fan-out of the stream to consumers; each one starts on an MPEG-TS packet boundary.
@@ -28,7 +25,14 @@ class Output:
         self.name = name  # for the log
         self.queues = {}  # viewer's queue -> when it last took something from it
         self.recent = collections.deque()  # (when, data) sent in the last seconds
-        self.timeline = Timeline(cfg.stream.skip_repeats)
+        s = cfg.stream
+        self.timeline = Timeline(
+            s.skip_repeats,
+            s.repeat_memory,
+            s.repeat_match_bytes,
+            s.reorder_tolerance,
+            s.timestamp_gap,
+        )
 
     def __call__(self, data):
         data, events = self.timeline.feed(data)
@@ -80,7 +84,7 @@ class Output:
     async def start(get):
         """The first data a viewer gets: from the PAT before a video keyframe, so
         its player shows a picture at once instead of decoding nothing until the
-        next one. Without a keyframe within KEYFRAME_WAIT of the first data, from
+        next one. Without a keyframe within stream.keyframe_wait of the first data, from
         the first TS packet, as before."""
         finder, deadline = KeyframeFinder(), None
         while True:
@@ -88,7 +92,7 @@ class Output:
             try:
                 if left is None:
                     data = await get()
-                    deadline = time.monotonic() + KEYFRAME_WAIT
+                    deadline = time.monotonic() + cfg.stream.keyframe_wait
                 elif left > 0:
                     data = await asyncio.wait_for(get(), left)
                 else:
@@ -101,7 +105,7 @@ class Output:
                 if (start := finder.first_sync()) is not None:
                     return finder.buf[start:]
                 deadline = None  # no TS sync yet either: keep reading
-            if len(finder.buf) > MAX_START:
+            if len(finder.buf) > cfg.stream.max_start_bytes:
                 raise ValueError("no MPEG-TS sync in stream")
 
     async def consume(self, send):

@@ -18,10 +18,6 @@ from .peer import HEADER_LEN, PROTOCOL
 log = logging.getLogger("ace")
 
 NATPMP_PORT = 5351
-LIFETIME = 60  # seconds a mapping lasts; renewed well before it runs out
-RENEW_EVERY = 45.0
-RETRY_EVERY = 15.0  # after a failed request
-MAX_HANDSHAKING = 64  # incoming connections still sending their handshake
 
 swarms = {}  # infohash -> Swarm, for routing incoming connections
 
@@ -54,7 +50,9 @@ def forward(gateway, source, internal, public=0):
     public_ip = socket.inet_ntoa(reply[8:12])
     # ProtonVPN's guide asks for internal port 1, but its gateway does forward to the
     # internal port asked for: with 1, peers arrive at port 1, where nobody listens
-    request = struct.pack(">BBHHHI", 0, 2, 0, internal, public, LIFETIME)
+    request = struct.pack(
+        ">BBHHHI", 0, 2, 0, internal, public, cfg.vpn.mapping_lifetime
+    )
     reply = natpmp(gateway, source, request, 16)
     internal, public = struct.unpack(">HH", reply[8:12])
     return public_ip, public, internal
@@ -103,11 +101,11 @@ class Listener:
                             self.local_port,
                         )
                     self.public_ip, self.port = public_ip, port
-                    renew_at = time.monotonic() + RENEW_EVERY
+                    renew_at = time.monotonic() + cfg.vpn.mapping_renew
                 except (OSError, ConnectionError) as e:
                     log.warning("port forwarding via %s failed: %r", cfg.vpn.gateway, e)
                     await self.stop()
-                    renew_at = time.monotonic() + RETRY_EVERY
+                    renew_at = time.monotonic() + cfg.vpn.mapping_retry
             await asyncio.sleep(1)
 
     async def start(self, address):
@@ -127,7 +125,7 @@ class Listener:
 
     async def handle(self, reader, writer):
         addr = "%s:%d" % writer.get_extra_info("peername")[:2]  # noqa: UP031
-        if self.handshaking >= MAX_HANDSHAKING:
+        if self.handshaking >= cfg.peers.max_incoming_handshakes:
             writer.close()
             return
         self.handshaking += 1

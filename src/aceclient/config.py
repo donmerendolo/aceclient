@@ -39,6 +39,20 @@ class Stream:
     # leave out stretches the emitter re-sends (the player pauses instead of
     # showing them again); false: pass them on, only log them
     skip_repeats: bool = True
+    repeat_memory: float = 120.0  # seconds of frames remembered to recognise a repeat
+    repeat_match_bytes: int = (
+        32  # bytes of a frame's start compared to tell it's the same
+    )
+    # timestamps going back less than this are frames out of order (B-frames)
+    reorder_tolerance: float = 1.0
+    timestamp_gap: float = 5.0  # timestamps jumping ahead more than this: logged
+    keyframe_wait: float = 2.0  # seconds after the first data to wait for a keyframe
+    max_start_bytes: int = 1 << 24  # data a viewer may wait on before its first byte
+    pace_span: float = 2.0  # seconds of stream timestamps needed to measure the pace
+    pace_wait: float = 3.0  # seconds the first video may wait for that measurement
+    stall_min: float = 2.0  # output gaps shorter than this (or 3 pieces) are jitter
+    # seconds after reconnecting in which a jump of the edge means stale connections
+    reconnect_window: float = 5.0
 
 
 @dataclass
@@ -54,6 +68,23 @@ class Peers:
     max_inflight: int = 50  # chunk requests outstanding per peer; the engine uses 50
     request_timeout: float = 10.0  # give a requested piece to someone else after this
     window: int = 16  # pieces ahead of the playhead we request
+    rejoin_every: float = 3.0  # retry interval for peers we hung up on to reconnect
+    max_retry_wait: float = 600.0  # longest wait before retrying a silent peer
+    remember: int = 8  # good peers kept per channel (peers.json), tried first
+    remember_channels: int = 500  # channels peers.json keeps peers for
+    # a peer whose newest piece is this many behind the newest it says exists is
+    # watching in time shift: not used for the live edge
+    lagging: int = 64
+    outlier: int = 64  # ignore HAVE claims this many pieces beyond most peers'
+    # peers whose newest pieces are farther apart than this number pieces
+    # differently (a channel can have several sources)
+    numbering_gap: int = 1000
+    max_message: int = 1 << 21  # largest peer message accepted, bytes
+    max_bitfield: int = 1 << 16  # pieces a BITFIELD may list
+    min_ping_interval: float = 5.0  # peers PING every ~10 s; more often is abuse
+    max_incoming_handshakes: int = 64  # incoming connections still handshaking
+    keepalive: float = 30.0  # seconds between keep-alives we send
+    read_timeout: float = 120.0  # a peer that sends nothing this long is dropped
 
 
 @dataclass
@@ -62,6 +93,11 @@ class Trackers:
     timeouts: list[float] = field(default_factory=lambda: [2.0, 3.0])  # per UDP try
     interval: float = 60.0  # between announce rounds while we have peers
     retry_interval: float = 15.0  # between rounds while we have none
+    # rounds after which, if no peer ever answered, the channel gives up
+    no_peers_rounds: int = 1
+    # announce threads shared by all channels (a dead tracker blocks one for up
+    # to 10 s); read at start
+    threads: int = 16
 
 
 @dataclass
@@ -80,6 +116,9 @@ class Vpn:
     port_forwarding: bool = False
     peers: bool = True  # connect to peers through `source` too; false: directly
     gateway: str = "10.2.0.1"
+    mapping_lifetime: int = 60  # seconds a forwarded port is asked for
+    mapping_renew: float = 45.0  # renew it this often
+    mapping_retry: float = 15.0  # after a failed request
 
 
 @dataclass
@@ -93,6 +132,7 @@ class Playlists:
     # where resolved ids are kept across restarts; "" uses $STATE_DIRECTORY (set by
     # systemd's StateDirectory=) if there is one, else they live in memory only
     cache_file: str = ""
+    outage_backoff: float = 60.0  # resolver servers failing: pause resolving this long
 
 
 @dataclass
@@ -101,11 +141,13 @@ class Upload:
     pieces: int = 32  # recent pieces kept to serve (memory: pieces x piece size)
     slots: int = 4  # peers allowed to download from us at once
     max_rate: float = 0.0  # KB/s for all channels together; 0: no limit
+    max_requests: int = 256  # chunk requests a peer may have queued with us
 
 
 @dataclass
 class Log:
     level: str = "warning"  # warning, info or debug
+    status_every: float = 30.0  # seconds between a channel's status lines (info)
 
 
 @dataclass
@@ -145,7 +187,7 @@ def write_atomic(path, data):
         raise
 
 
-RESTART_ONLY = {"server.port", "server.bind"}
+RESTART_ONLY = {"server.port", "server.bind", "trackers.threads"}
 LEVELS = {"warning": logging.WARNING, "info": logging.INFO, "debug": logging.DEBUG}
 
 
