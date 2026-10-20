@@ -32,6 +32,7 @@ class Output:
             s.repeat_match_bytes,
             s.reorder_tolerance,
             s.timestamp_gap,
+            s.av_apart,
         )
 
     def __call__(self, data):
@@ -51,8 +52,17 @@ class Output:
                     self.name,
                     -secs,
                 )
-            else:
+            elif event == "ahead":
                 log.info("%s: the video timestamps jumped %.1fs ahead", self.name, secs)
+            elif event == "apart":
+                log.warning(
+                    "%s: the stream's audio is %.1fs %s its video",
+                    self.name,
+                    abs(secs),
+                    "ahead of" if secs > 0 else "behind",
+                )
+            else:
+                log.warning("%s: audio and video together again", self.name)
         if not data:
             return
         now = time.monotonic()

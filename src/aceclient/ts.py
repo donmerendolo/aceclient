@@ -144,12 +144,18 @@ def ahead(a, b):
     return d - WRAP if d >= WRAP // 2 else d
 
 
-def pes_pts(pl, same):
-    """(PTS, first `same` bytes of the elementary stream) of a video PES start,
-    or None."""
-    if len(pl) < 14 or pl[:3] != b"\x00\x00\x01" or not 0xE0 <= pl[3] <= 0xEF:
-        return None
-    if not pl[7] & 0x80:
+def is_video(sid):
+    return 0xE0 <= sid <= 0xEF
+
+
+def is_audio(sid):
+    return 0xC0 <= sid <= 0xDF or sid == 0xBD  # MPEG audio/AAC; AC-3 and the like
+
+
+def pes_start(pl, same):
+    """(stream id, PTS, first `same` bytes of the elementary stream) of a PES
+    start that carries a PTS, or None."""
+    if len(pl) < 14 or pl[:3] != b"\x00\x00\x01" or not pl[7] & 0x80:
         return None
     pts = (
         (pl[9] >> 1 & 7) << 30
@@ -158,7 +164,7 @@ def pes_pts(pl, same):
         | pl[12] << 7
         | pl[13] >> 1
     )
-    return pts, bytes(pl[9 + pl[8] :][:same])
+    return pl[3], pts, bytes(pl[9 + pl[8] :][:same])
 
 
 class Timeline:
@@ -169,14 +175,23 @@ class Timeline:
     re-sending a stretch, typically after its own source stalled), the repeat is
     left out until the stream gets past where it was: the player sees a pause,
     which a cushion hides, instead of seconds it already showed. Timestamps going
-    back to frames never seen (a new source, its own clock) pass through."""
+    back to frames never seen (a new source, its own clock) pass through.
 
-    def __init__(self, skip_repeats=True, memory=120.0, same=32, back=1.0, gap=5.0):
+    Audio timestamps are compared with the video's too: when they drift apart by
+    more than `apart` seconds, the stream itself has audio from one moment and
+    video from another (after a cut in it, say), and the player shows that."""
+
+    def __init__(
+        self, skip_repeats=True, memory=120.0, same=32, back=1.0, gap=5.0, apart=3.0
+    ):
         self.skip_repeats = skip_repeats  # else only report them
         self.keep = memory * TICKS  # how far back frames are remembered
         self.same = same  # bytes of a frame's start that must match for a repeat
         self.back = back * TICKS  # going back less: frames out of order (B-frames)
         self.gap = gap * TICKS  # jumping ahead more: reported
+        self.apart = apart * TICKS  # audio this far from the video: reported
+        self.apid = None  # the audio PID followed: the first one with a PTS
+        self.av_apart = False  # audio and video are apart right now
         self.rest = b""
         self.synced = False
         self.pid = None  # the video PID: the first one whose PES has a PTS
@@ -187,7 +202,8 @@ class Timeline:
 
     def feed(self, data):
         """Returns (data to send on, [(event, seconds)]); events are "repeat"
-        (left out), "back" (timestamps went back to new frames) and "ahead"."""
+        (left out), "back" (timestamps went back to new frames), "ahead", and
+        "apart" / "together" (audio vs video)."""
         buf = self.rest + data
         i = 0
         if not self.synced:
@@ -206,16 +222,20 @@ class Timeline:
                 i = kept_from = j
                 continue
             pid = (buf[i + 1] & 0x1F) << 8 | buf[i + 2]
-            if buf[i + 1] & 0x40 and self.pid in (None, pid):
-                found = pes_pts(payload(buf[i : i + PACKET])[0], self.same)
-                if found:
+            known = self.pid is not None and self.apid is not None
+            if buf[i + 1] & 0x40 and (not known or pid in (self.pid, self.apid)):
+                found = pes_start(payload(buf[i : i + PACKET])[0], self.same)
+                if found and is_video(found[0]) and self.pid in (None, pid):
                     self.pid = pid
                     was = self.dropping
-                    events += self.frame(*found)
+                    events += self.frame(*found[1:])
                     if was is None and self.dropping is not None:
                         out.append(buf[kept_from:i])
                     elif was is not None and self.dropping is None:
                         kept_from = i
+                elif found and is_audio(found[0]) and self.apid in (None, pid):
+                    self.apid = pid
+                    events += self.sound(found[1])
             i += PACKET
         if self.dropping is None:
             out.append(buf[kept_from:i])
@@ -226,16 +246,31 @@ class Timeline:
         self.rest = buf[i:]
         return b"".join(out), events
 
+    def sound(self, pts):
+        if self.dropping is not None or self.top is None:
+            return []
+        off = ahead(pts, self.top)
+        if not self.av_apart and abs(off) > self.apart:
+            self.av_apart = True
+            return [("apart", off / TICKS)]
+        if self.av_apart and abs(off) <= self.apart / 2:
+            self.av_apart = False
+            return [("together", off / TICKS)]
+        return []
+
     def frame(self, pts, start):
         events = []
         if self.dropping is not None:
-            if ahead(pts, self.top) > 0:
-                self.dropping = None  # past where the stream was: new frames again
+            d = ahead(pts, self.top)
+            if d > -self.back and self.seen.get(pts) != start:
+                # past where the stream was, or frames it never sent but just
+                # around there (B-frames go out before the frames they follow)
+                self.dropping = None
             elif self.seen.get(pts) == start:
                 return []  # still the repeat
-            else:  # frames we never sent: a new timeline after all
+            else:  # frames we never sent, well back: a new timeline after all
                 self.dropping = None
-                events.append(("back", ahead(pts, self.top) / TICKS))
+                events.append(("back", d / TICKS))
                 self.forget()
         if self.top is not None:
             d = ahead(pts, self.top)

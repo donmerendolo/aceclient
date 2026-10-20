@@ -133,3 +133,36 @@ def test_timestamps_going_back_to_new_frames_pass_through():
     other = pes_with_pts(70.01) + P_SLICE  # never sent: a new source
     out, events = t.feed(other)
     assert out == other and events == [("back", -31.95)]
+
+
+def test_new_frames_just_before_the_top_end_a_repeat_quietly():
+    from aceclient.ts import Timeline
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(50)))
+    repeat = b"".join(pes_with_pts(100.8 + i / 25) for i in range(30))
+    b_frame = pes_with_pts(101.94) + P_SLICE  # never sent, just before the top
+    out, events = t.feed(repeat + b_frame)
+    assert out == b_frame and [e for e, _ in events] == ["repeat"]
+
+
+def test_audio_drifting_from_the_video_is_reported():
+    from aceclient.ts import Timeline
+
+    def audio(seconds):
+        pts = int(seconds * 90000)
+        stamp = bytes(
+            [
+                0x21 | (pts >> 29 & 0x0E),
+                pts >> 22 & 0xFF,
+                pts >> 14 & 0xFE | 1,
+                pts >> 7 & 0xFF,
+                pts << 1 & 0xFE | 1,
+            ]
+        )
+        return packet(0x101, b"\x00\x00\x01\xc0\x00\x00\x80\x80\x05" + stamp)
+
+    t = Timeline()
+    assert t.feed(PAT + PMT + pes_with_pts(100) + audio(100.1))[1] == []
+    assert t.feed(audio(104))[1] == [("apart", 4.0)]  # video stopped, audio didn't
+    assert t.feed(pes_with_pts(104) + audio(104.1))[1] == [("together", 0.1)]

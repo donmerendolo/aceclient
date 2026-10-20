@@ -46,6 +46,9 @@ class Stream:
     # timestamps going back less than this are frames out of order (B-frames)
     reorder_tolerance: float = 1.0
     timestamp_gap: float = 5.0  # timestamps jumping ahead more than this: logged
+    # audio timestamps this many seconds from the video's: logged (the stream
+    # has audio from one moment and video from another)
+    av_apart: float = 3.0
     keyframe_wait: float = 2.0  # seconds after the first data to wait for a keyframe
     max_start_bytes: int = 1 << 24  # data a viewer may wait on before its first byte
     pace_span: float = 2.0  # seconds of stream timestamps needed to measure the pace
