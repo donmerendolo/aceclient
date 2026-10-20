@@ -28,19 +28,29 @@ class Output:
         self.name = name  # for the log
         self.queues = {}  # viewer's queue -> when it last took something from it
         self.recent = collections.deque()  # (when, data) sent in the last seconds
-        self.timeline = Timeline()
+        self.timeline = Timeline(cfg.stream.skip_repeats)
 
     def __call__(self, data):
-        for jump in self.timeline.feed(data):
-            if jump < 0:
+        data, events = self.timeline.feed(data)
+        for event, secs in events:
+            if event == "repeat":
                 log.warning(
-                    "%s: the stream itself went back %.1fs (its video timestamps): "
-                    "the emitter is repeating a stretch",
+                    "%s: the emitter re-sent %.1fs it had already sent%s",
                     self.name,
-                    -jump,
+                    secs,
+                    ": left out" if cfg.stream.skip_repeats else "",
+                )
+            elif event == "back":
+                log.warning(
+                    "%s: the video timestamps went back %.1fs, to frames not seen "
+                    "before (the emitter changed source?)",
+                    self.name,
+                    -secs,
                 )
             else:
-                log.info("%s: the video timestamps jumped %.1fs ahead", self.name, jump)
+                log.info("%s: the video timestamps jumped %.1fs ahead", self.name, secs)
+        if not data:
+            return
         now = time.monotonic()
         self.recent.append((now, data))
         while now - self.recent[0][0] > cfg.stream.start_behind:

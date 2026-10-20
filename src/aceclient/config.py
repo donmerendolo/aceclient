@@ -36,6 +36,9 @@ class Stream:
     # pieces a viewer may have waiting before it's dropped; one that reads nothing
     # for dead_after seconds is dropped too
     output_backlog: int = 256
+    # leave out stretches the emitter re-sends (the player pauses instead of
+    # showing them again); false: pass them on, only log them
+    skip_repeats: bool = True
 
 
 @dataclass

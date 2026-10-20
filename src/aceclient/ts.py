@@ -6,6 +6,8 @@ as data arrives. The start is the PAT right before the keyframe, so the player
 learns the programs (PAT, then PMT) before the frame itself.
 """
 
+import collections
+
 PACKET = 188
 H264, HEVC, MPEG2 = 0x1B, 0x24, (0x01, 0x02)  # PMT stream types
 
@@ -136,56 +138,128 @@ TICKS = 90000  # PTS clock: ticks per second
 WRAP = 1 << 33  # PTS is 33 bits
 BACK = TICKS  # frames come out of order (B-frames), but never a second back
 AHEAD = 5 * TICKS
+KEEP = 120 * TICKS  # how far back frames are remembered, to recognise a repeat
+SAME = 32  # bytes of a frame's start compared to tell it is the same frame
+
+
+def ahead(a, b):
+    """How far PTS a is past PTS b, across the 33-bit wrap."""
+    d = (a - b) % WRAP
+    return d - WRAP if d >= WRAP // 2 else d
+
+
+def pes_pts(pl):
+    """(PTS, start of the elementary stream) of a video PES start, or None."""
+    if len(pl) < 14 or pl[:3] != b"\x00\x00\x01" or not 0xE0 <= pl[3] <= 0xEF:
+        return None
+    if not pl[7] & 0x80:
+        return None
+    pts = (
+        (pl[9] >> 1 & 7) << 30
+        | pl[10] << 22
+        | (pl[11] >> 1) << 15
+        | pl[12] << 7
+        | pl[13] >> 1
+    )
+    return pts, bytes(pl[9 + pl[8] :][:SAME])
 
 
 class Timeline:
-    """Follows the video timestamps (PTS) of the stream as it goes out. We pass
-    each piece on once and in order, so timestamps going back mean the stream
-    itself repeats a stretch (an emitter re-sending what it already sent);
-    a jump ahead is a gap in it (or a skip of ours, which is logged anyway)."""
+    """Follows the video timestamps (PTS) of the stream as it goes out.
 
-    def __init__(self):
+    We pass each piece on once and in order, so timestamps going back come from
+    the stream itself. When the frames there are ones it already sent (an emitter
+    re-sending a stretch, typically after its own source stalled), the repeat is
+    left out until the stream gets past where it was: the player sees a pause,
+    which a cushion hides, instead of seconds it already showed. Timestamps going
+    back to frames never seen (a new source, its own clock) pass through."""
+
+    def __init__(self, skip_repeats=True):
+        self.skip_repeats = skip_repeats  # else only report them
         self.rest = b""
         self.synced = False
         self.pid = None  # the video PID: the first one whose PES has a PTS
-        self.last = None
+        self.top = None  # newest PTS that went out
+        self.seen = {}  # PTS -> start of that frame, for the last KEEP ticks
+        self.order = collections.deque()  # PTS in self.seen, oldest first
+        self.dropping = None  # PTS where the repeat being left out started
 
     def feed(self, data):
-        """Returns the jumps, in seconds (negative: back), this data makes."""
+        """Returns (data to send on, [(event, seconds)]); events are "repeat"
+        (left out), "back" (timestamps went back to new frames) and "ahead"."""
         buf = self.rest + data
         i = 0
         if not self.synced:
             i = sync_offset(buf)
-            if i is None:
+            if i is None:  # not yet: hold a little, in case a packet starts there
                 self.rest = buf[-2 * PACKET :]
-                return []
+                return buf[: -2 * PACKET], []
             self.synced = True
-        jumps = []
+        out, kept_from, events = [], i, []
         while i + PACKET <= len(buf):
             if buf[i] != 0x47:  # lost sync: find it again
                 if (j := sync_offset(buf, i)) is None:
                     break
-                i = j
+                if self.dropping is None:
+                    out.append(buf[kept_from:i])
+                i = kept_from = j
                 continue
             pid = (buf[i + 1] & 0x1F) << 8 | buf[i + 2]
             if buf[i + 1] & 0x40 and self.pid in (None, pid):
-                pl, _ = payload(buf[i : i + PACKET])
-                pes = len(pl) >= 14 and pl[:3] == b"\x00\x00\x01"
-                if pes and 0xE0 <= pl[3] <= 0xEF and pl[7] & 0x80:
+                found = pes_pts(payload(buf[i : i + PACKET])[0])
+                if found:
                     self.pid = pid
-                    pts = (
-                        (pl[9] >> 1 & 7) << 30
-                        | pl[10] << 22
-                        | (pl[11] >> 1) << 15
-                        | pl[12] << 7
-                        | pl[13] >> 1
-                    )
-                    if self.last is not None:
-                        d = (pts - self.last) % WRAP
-                        d = d - WRAP if d >= WRAP // 2 else d
-                        if d < -BACK or d > AHEAD:
-                            jumps.append(d / TICKS)
-                    self.last = pts
+                    was = self.dropping
+                    events += self.frame(*found)
+                    if was is None and self.dropping is not None:
+                        out.append(buf[kept_from:i])
+                    elif was is not None and self.dropping is None:
+                        kept_from = i
             i += PACKET
+        if self.dropping is None:
+            out.append(buf[kept_from:i])
+        if i + PACKET <= len(buf):  # sync lost for good: pass the rest on as is
+            if self.dropping is None:
+                out.append(buf[i : len(buf) - 2 * PACKET])
+            i = max(i, len(buf) - 2 * PACKET)
         self.rest = buf[i:]
-        return jumps
+        return b"".join(out), events
+
+    def frame(self, pts, start):
+        events = []
+        if self.dropping is not None:
+            if ahead(pts, self.top) > 0:
+                self.dropping = None  # past where the stream was: new frames again
+            elif self.seen.get(pts) == start:
+                return []  # still the repeat
+            else:  # frames we never sent: a new timeline after all
+                self.dropping = None
+                events.append(("back", ahead(pts, self.top) / TICKS))
+                self.forget()
+        if self.top is not None:
+            d = ahead(pts, self.top)
+            if d < -BACK:
+                if len(start) >= 8 and self.seen.get(pts) == start:
+                    if self.skip_repeats:
+                        self.dropping = pts
+                        return [("repeat", -d / TICKS)]
+                    events.append(("repeat", -d / TICKS))
+                else:
+                    events.append(("back", d / TICKS))
+                self.forget()
+            elif d > AHEAD:
+                events.append(("ahead", d / TICKS))
+                self.forget()
+        if self.top is None or ahead(pts, self.top) > 0:
+            self.top = pts
+        self.seen[pts] = start
+        self.order.append(pts)
+        while self.order and ahead(self.top, self.order[0]) > KEEP:
+            self.seen.pop(self.order.popleft(), None)
+        return events
+
+    def forget(self):
+        """A new timeline: what came before can't be repeated in this one."""
+        self.seen.clear()
+        self.order.clear()
+        self.top = None

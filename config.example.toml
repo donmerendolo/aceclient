@@ -28,6 +28,9 @@ stall_resync = 15.0
 # pieces a viewer may have waiting before it is dropped (one that reads
 # nothing for dead_after seconds is dropped too)
 output_backlog = 256
+# leave out stretches the emitter re-sends (the player pauses instead of
+# showing them again); false: pass them on, only log them
+skip_repeats = true
 
 [peers]
 # ["host:port", ...] tried on every channel
