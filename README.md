@@ -240,6 +240,10 @@ Si el directo lleva 15 s (`stream.stall_resync`) sin moverse en ningún peer, ac
 
 Cuenta como parón una pausa de más de 2 s (o 3 piezas), o, en canales cuyo emisor entrega a ráfagas, de más de 1,5 veces sus huecos habituales; nunca hace falta más de 8 s (`stream.start_behind`, el colchón con el que empiezan los espectadores). La línea de estado de cada 30 s (`-v`) cuenta los parones de ese intervalo (`2 stalls (7s)`), y si el canal muere o se cierra con el vídeo parado, el motivo también lleva la causa. Si Jellyfin o Dispatcharr se paran y aceclient no registra nada, el parón está después de aceclient.
 
+aceclient también sigue las marcas de tiempo del vídeo que sale. Como cada pieza sale una sola vez y en orden, si retroceden es que el propio stream repite un trozo (`the stream itself went back 3.2s … the emitter is repeating a stretch`); si saltan más de 5 s hacia delante, hay un hueco (o un salto nuestro, que ya sale en su propia línea).
+
+Un peer cuyas piezas van muy por detrás de la más nueva que él mismo dice que existe (MYINFO `r`, o `lsp` en su handshake) está viendo el canal en diferido: no se usa para saber por dónde va el directo (`peer … is N pieces behind the newest one`). Si no, uno así podía decidir dónde empezar y acabar sirviendo vídeo de hace horas.
+
 ### Claves de MYINFO
 
 Los nombres salen del propio motor oficial: en el laboratorio, un aceclient mandó un valor distinto en cada clave (`a`=1000 … `u`=1020) a un cliente oficial, y un hilo dentro de ese cliente llamó a los métodos `get_*` de su objeto de conexión (`live.ConnecterConnection`) para ver cuál devolvía cada valor. El comportamiento se midió aparte, con el emisor y el cliente oficiales frente a la API de estadísticas del cliente.
