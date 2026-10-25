@@ -5,8 +5,10 @@ import collections
 import concurrent.futures
 import dataclasses
 import hashlib
+import itertools
 import json
 import logging
+import math
 import random
 import socket
 import string
@@ -142,8 +144,9 @@ class Stall:
         self.offered |= any(not p.choked and piece in p.have for p in peers)
         self.asked |= any(piece in p.pending for p in peers)
 
-    def cause(self, received, secs, needed, piece_secs):
-        """Why the output stopped, in a few words."""
+    def cause(self, received, secs, needed, piece_secs, made_gap=None):
+        """Why the output stopped, in a few words. made_gap: the longest gap, by
+        the source's clock, between making the pieces around the stall."""
         moved = self.top_edge - self.edge
         rate = (received - self.received) / secs / 1e3
         if not self.peers:
@@ -167,6 +170,13 @@ class Stall:
         # filling. And when it resumes it may catch up in a burst, so what counts
         # is how long the edge stood still, not how far it got in the end.)
         if self.still >= max(secs / 2, 3 * piece_secs):
+            if made_gap is not None and made_gap < self.still / 2:
+                return (
+                    f"late news: the live edge stood still for {self.still:.1f}s "
+                    f"here, but the source made those pieces on time (its own "
+                    f"clock shows no gap over {made_gap:.1f}s): they reached us "
+                    f"late, through slow or stale connections ({self.peers} peers)"
+                )
             if self.emitter:
                 return (
                     f"emitter: the live edge stood still for {self.still:.1f}s, "
@@ -240,6 +250,7 @@ class Swarm:
         self.top_rate = 0
         self.start_piece = None
         self.created = {}  # piece -> when the source made it (PIECE timestamps)
+        self.made = {}  # the same for every recent piece: did the source pause?
         self.piece_secs = None  # real seconds per piece, once measured
         self.ignored = set()  # addresses that turned out to be us
         self.tasks = set()
@@ -383,6 +394,10 @@ class Swarm:
     def piece_time(self, idx, ts):
         """Note when the source created a piece (Unix time in every PIECE message):
         the declared bitrate can be way off, these give the real pace."""
+        if idx not in self.made:
+            self.made[idx] = ts
+            if len(self.made) > 4 * cfg.stream.output_backlog:
+                del self.made[min(self.made)]
         if idx in self.created or len(self.created) > 64:
             return
         self.created[idx] = ts
@@ -427,14 +442,19 @@ class Swarm:
         self.received += len(data)
         peer.got_chunks += 1
         peer.got_bytes += len(data)
+        peer.deliveries.append((time.monotonic(), len(data)))
         parts = self.chunks.setdefault(idx, {})
         parts[chunk] = data
         if len(parts) < self.t.n_chunks:
             return False
         piece = b"".join(parts[c] for c in range(self.t.n_chunks))
         del self.chunks[idx]
+        peer.forget(idx)
+        peer.slow = 0
         for p in self.connected.values():
-            p.forget(idx)
+            if idx in p.pending:  # it was asked as well, and the other won
+                p.forget(idx, cancel=True)
+                self.too_slow(p)
         if self.t.verify(piece):
             self.done[idx] = piece[: self.t.content_len]
             self.keep(idx, piece, ts)
@@ -728,8 +748,21 @@ class Swarm:
     def stall_cause(self, now):
         s, secs = self.stall, self.secs()
         return s.cause(
-            self.received, now - s.since, self.t.content_len / secs / 1e3, secs
+            self.received,
+            now - s.since,
+            self.t.content_len / secs / 1e3,
+            secs,
+            self.made_gap(s.edge, max(s.piece, s.top_edge)),
         )
+
+    def made_gap(self, first, last):
+        """Longest time, by the source's own clock, between making two pieces in
+        first..last (the ones we know of), or None: if the source paused, it
+        shows here; if not, the pieces were made on time and reached us late."""
+        times = [self.made[i] for i in range(first, last + 1) if i in self.made]
+        if len(times) < 2:
+            return None
+        return max(b - a for a, b in itertools.pairwise(times))
 
     def end_stall(self, now):
         took = now - self.stall.since
@@ -751,24 +784,85 @@ class Swarm:
                 del d[i]
         for p in peers:
             for i, t0 in list(p.pending.items()):
-                if now - t0 > cfg.peers.request_timeout or i < self.next:
-                    p.forget(i)
+                if i < self.next:
+                    p.forget(i, cancel=True)
+                elif now - t0 > cfg.peers.request_timeout:
+                    p.forget(i, cancel=True)
+                    self.too_slow(p)
             for i in [i for i in p.have if i < self.next - 64]:
                 p.have.discard(i)
-        # request missing pieces in order, each from one unchoked peer that has it
+        # as the official engine: each peer gets pieces in proportion to how fast
+        # it has been delivering, and each piece goes to the peer that should have
+        # it soonest. Peers not measured yet are taken to be as fast as the
+        # middle one, so they get the chance to show what they do.
+        rates = {p: p.rate(now) for p in peers}
+        known = sorted(r for r in rates.values() if r)
+        guess = known[len(known) // 2] if known else 1.0
+        piece = self.t.piece_len
+
+        def speed(p):
+            r = rates[p]
+            return guess if r is None else max(r, 1.0)
+
+        def limit(p):
+            r = rates[p]
+            if r is None:
+                return cfg.peers.min_pieces
+            return max(cfg.peers.min_pieces, math.ceil(r * cfg.peers.backlog / piece))
+
+        def eta(p):  # seconds until it would have delivered one more piece
+            return (len(p.pending) + 1) * piece / speed(p)
+
+        def can_give(p, i):
+            return not p.choked and i in p.have
+
+        # the piece due next, late on its peer: ask a second one too (priority,
+        # past the limits); whichever delivers later is cancelled
+        i = self.next
+        holders = [p for p in peers if i in p.pending]
+        if (
+            i not in self.done
+            and len(holders) == 1
+            and now - holders[0].pending[i] > cfg.peers.urgent_after
+        ):
+            got = self.chunks.get(i, {})
+            missing = [c for c in range(self.t.n_chunks) if c not in got]
+            others = [p for p in peers if p is not holders[0] and can_give(p, i)]
+            if missing and others:
+                best = min(others, key=eta)
+                log.debug(
+                    "%s: piece %d late on %s:%d, asking %s:%d too",
+                    self.t.content_id[:8],
+                    i,
+                    *holders[0].addr,
+                    *best.addr,
+                )
+                best.request(i, missing)
         busy = {i for p in peers for i in p.pending}
-        # enough pieces per peer to keep max_inflight chunk requests going, plus one
-        per_peer = -(-cfg.peers.max_inflight // self.t.n_chunks) + 1
         for i in range(self.next, min(self.next + cfg.peers.window, newest + 1)):
             if i in self.done or i in busy:
                 continue
-            cands = [
-                p
-                for p in peers
-                if not p.choked and i in p.have and len(p.pending) < per_peer
-            ]
+            cands = [p for p in peers if can_give(p, i) and len(p.pending) < limit(p)]
             if cands:
-                min(cands, key=lambda p: len(p.pending)).request(i)
+                min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
+
+    def too_slow(self, p):
+        """A piece timed out on it, or another peer delivered it first."""
+        p.slow += 1
+        kick = cfg.peers.kick_slow
+        if not kick or p.slow < kick or p.is_emitter or not p.writer:
+            return
+        others = [
+            q for q in self.connected.values() if q is not p and q.have and not q.choked
+        ]
+        if others:
+            log.info(
+                "%s: hanging up on %s:%d, too slow %d times in a row",
+                self.t.content_id[:8],
+                *p.addr,
+                p.slow,
+            )
+            p.writer.close()
 
     def accept(self, reader, writer, hs):
         """Take an incoming connection; False if we don't want it."""

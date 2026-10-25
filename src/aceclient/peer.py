@@ -68,6 +68,8 @@ class Peer:
         self.upload_ready = asyncio.Event()
         self.uploaded = 0  # bytes of chunks sent to it
         self.said_lagging = False  # logged that it lags
+        self.deliveries = collections.deque()  # (time, bytes) of chunks it sent us
+        self.slow = 0  # pieces in a row it was too slow with (timed out, beaten)
 
     @property
     def newest_known(self):
@@ -85,6 +87,16 @@ class Peer:
     def is_emitter(self):
         """The source node itself: only it sends u=1 in its MYINFO."""
         return self.info.get(b"u") == 1
+
+    def rate(self, now):
+        """Bytes per second it delivered over the last peers.rate_window seconds,
+        or None if it hasn't delivered anything yet (unknown, not slow)."""
+        window = cfg.peers.rate_window
+        while self.deliveries and now - self.deliveries[0][0] > window:
+            self.deliveries.popleft()
+        if not self.deliveries and not self.got_bytes:
+            return None
+        return sum(n for _, n in self.deliveries) / window
 
     def kick(self):
         """Hang up on purpose, to reconnect at once (not a failure of the peer)."""
@@ -286,10 +298,13 @@ class Peer:
             return False
         return k in (HAVE, LOST, BITFIELD, CHOKE, UNCHOKE)
 
-    def request(self, idx):
-        """Assign a piece to this peer; its chunks go out as the pipeline drains."""
+    def request(self, idx, chunks=None):
+        """Assign a piece to this peer (or only some of its chunks: the ones still
+        missing, when it is asked as a second peer); they go out as the pipeline
+        drains."""
         self.pending[idx] = time.monotonic()
-        self.queue.extend((idx, c) for c in range(self.swarm.t.n_chunks))
+        wanted = range(self.swarm.t.n_chunks) if chunks is None else chunks
+        self.queue.extend((idx, c) for c in wanted)
         self.pump()
 
     def pump(self):
@@ -300,8 +315,13 @@ class Peer:
                 self.send(REQUEST, struct.pack(">QH", *req))
                 self.asked_chunks += 1
 
-    def forget(self, idx):
-        """Stop expecting a piece from this peer (done elsewhere, timed out, choked)."""
+    def forget(self, idx, cancel=False):
+        """Stop expecting a piece from this peer (done elsewhere, timed out, choked);
+        with cancel, tell it to drop the chunk requests still out."""
         self.pending.pop(idx, None)
         self.queue = collections.deque(r for r in self.queue if r[0] != idx)
+        if cancel and self.writer:
+            for r in self.inflight:
+                if r[0] == idx:
+                    self.send(CANCEL, struct.pack(">QH", *r))
         self.inflight = {r for r in self.inflight if r[0] != idx}

@@ -250,6 +250,17 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 - Firma del EXTEND: el dict incluye `node_id` (clave pública Ed25519) y `signature`. Primero se pone `signature = 64 bytes a cero` y se hace el bencode. La firma es `ed25519(sha256(bencode))`, y se sustituye en el bencode en el lugar del placeholder. Con `{m, v, pv}` más la firma basta.
 - Pieza = `piece_length` bytes, que son `contenido TS (piece_length - 96)` + firma RSA-768 PKCS#1 v1.5 de `sha1(contenido)`. Concatenando los contenidos en orden sale el MPEG-TS continuo; la salida arranca en el primer paquete TS alineado.
 
+## Reparto de piezas
+
+Como el motor oficial (los nombres de sus métodos en `live.so`, y el descargador de torrents de Ace, que sí se puede leer, siguen este esquema):
+
+- cada pieza se pide a un solo peer: al que, por lo rápido que ha entregado en los últimos 5 s (`peers.rate_window`), la tendría antes;
+- cada peer tiene pedidas tantas piezas como entrega en 4 s (`peers.backlog`), y al menos una (`peers.min_pieces`): un peer nuevo, del que no se sabe nada, se toma por tan rápido como el del medio, para que pueda demostrar lo que hace;
+- si la pieza que toca reproducir lleva más de 2 s sin llegar (`peers.urgent_after`), se pide también lo que falte de ella a otro peer, y al que llegue después se le cancela;
+- a un peer que tarda (se le acaba el tiempo, `peers.request_timeout`, o se le adelanta otro) le sube un contador; si llega a 10 seguidas (`peers.kick_slow`) y hay otros peers con piezas, se le cuelga. Nunca al emisor.
+
+Un peer rápido que deja de entregar ve bajar su velocidad medida y recibe menos.
+
 ## Diagnóstico de parones
 
 Cuando el vídeo que sale de aceclient se para más de lo normal (2 s, o 3 piezas en canales de piezas lentas), al reanudarse queda una línea con la duración y la causa:
@@ -264,6 +275,7 @@ Cuando el vídeo que sale de aceclient se para más de lo normal (2 s, o 3 pieza
 | `peers` | El directo avanzó, pero ningún peer que nos deje descargar tenía la pieza que tocaba. Faltan peers buenos. |
 | `download` | La pieza estaba ofrecida y pedida, pero llegó tarde. Incluye lo que llegó mientras tanto frente a lo que necesita el stream. |
 | `stale peer connections` | El directo parecía parado, pero los peers sabían de piezas más nuevas: lo dicen en su MYINFO (`r`) aunque no nos las anuncien, o al reconectar estaba muchas piezas más adelante. Las conexiones se habían quedado congeladas. |
+| `late news` | El directo parecía parado, pero según el reloj del propio emisor (cada pieza lleva la hora a la que la hizo) las piezas se hicieron a su ritmo: nos llegaron tarde, por conexiones lentas o congeladas. No es una pausa del emisor. |
 | `no peers` | Se fueron todos los peers que tenían piezas. |
 
 aceclient reconoce al emisor cuando es uno de sus peers, porque solo él manda `u=1` en su MYINFO: sale `peer … is the emitter`, aparece como `the emitter` en la lista de peers, y las causas de parón lo mencionan. Normalmente no está entre nuestros peers: el nodo emisor oficial solo sirve directamente a unos pocos (`--maxclients`, 7 por defecto), que suelen ser repetidores o seedboxes del propio emisor, y puede ocultarse de los trackers (`--private-source`).

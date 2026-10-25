@@ -73,6 +73,17 @@ class Peers:
     max_inflight: int = 50  # chunk requests outstanding per peer; the engine uses 50
     request_timeout: float = 10.0  # give a requested piece to someone else after this
     window: int = 16  # pieces ahead of the playhead we request
+    # how pieces are shared out, as the official engine does: each peer gets
+    # pieces in proportion to how fast it has been delivering lately
+    rate_window: float = 5.0  # seconds a peer's delivery speed is measured over
+    backlog: float = 4.0  # seconds of a peer's speed kept requested from it
+    min_pieces: int = 1  # pieces any peer may have requested (new ones included)
+    # the piece due next not in after this many seconds: asked of a second peer
+    # too, and whichever is later gets the rest of its requests cancelled
+    urgent_after: float = 2.0
+    # a peer this many times too slow (timed out, or lost to another) in a row is
+    # hung up on, if others have pieces; 0: never
+    kick_slow: int = 10
     rejoin_every: float = 3.0  # retry interval for peers we hung up on to reconnect
     max_retry_wait: float = 600.0  # longest wait before retrying a silent peer
     remember: int = 8  # good peers kept per channel (peers.json), tried first

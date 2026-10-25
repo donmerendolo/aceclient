@@ -79,6 +79,20 @@ max_inflight = 50
 request_timeout = 10.0
 # pieces ahead of the playhead we request
 window = 16
+# pieces are shared out as the official engine does: each peer gets them
+# in proportion to how fast it has been delivering lately.
+# seconds a peer's delivery speed is measured over
+rate_window = 5.0
+# seconds of a peer's speed kept requested from it
+backlog = 4.0
+# pieces any peer may have requested (new ones included, to measure them)
+min_pieces = 1
+# the piece due next not in after this many seconds is asked of a second
+# peer too; whichever is later gets its requests for it cancelled
+urgent_after = 2.0
+# a peer too slow this many times in a row (timed out, or beaten to a
+# piece) is hung up on, if other peers have pieces; 0: never
+kick_slow = 10
 # retry interval for peers we hung up on to reconnect
 rejoin_every = 3.0
 # longest wait before retrying a peer that never answers
