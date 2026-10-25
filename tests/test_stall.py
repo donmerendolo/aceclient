@@ -130,11 +130,14 @@ def test_myinfo_and_handshake_come_from_the_same_stats():
 def test_a_peer_far_behind_the_newest_piece_does_not_set_the_live_edge():
     from aceclient.bencode import bencode
     from aceclient.peer import EXTEND, Peer
+    from aceclient.swarm import Swarm
 
+    swarm = SimpleNamespace(secs=lambda: 0.5)  # a piece every 0.5 s
+    lagging = lambda p: Swarm.lagging(swarm, p)
     p = Peer(None, ("1.2.3.4", 1))
     # its handshake says the source is at 10000 before its pieces arrive
     p.on_message(bytes([EXTEND, 0]) + bencode({b"lsp": 10000, b"p": 1}))
     p.have.update(range(150, 214))  # a viewer watching hours behind
-    assert p.lagging
-    p.have.update(range(9990, 10001))
-    assert not p.lagging
+    assert lagging(p)
+    p.have.update(range(9890, 9900))  # 100 pieces, 50 s: a viewer a bit behind
+    assert not lagging(p)

@@ -537,26 +537,23 @@ class Swarm:
         if start > now:
             await asyncio.sleep(start - now)
 
-    def live_peers(self):
-        """Connected peers, without those far behind the live edge by their own
-        account: one that happened to answer first would otherwise set where we
-        start (minutes or hours back) and then seem to stall."""
-        live = []
-        for p in self.connected.values():
-            if not p.writer:
-                continue
-            if p.lagging:
-                if not p.said_lagging:
-                    p.said_lagging = True
-                    log.info(
-                        "peer %s:%d is %d pieces behind the newest one: "
-                        "not used for the live edge",
-                        *p.addr,
-                        p.newest_known - max(p.have),
-                    )
-                continue
-            live.append(p)
-        return live
+    def lagging(self, p):
+        """Far behind the live edge by its own account (watching in time shift):
+        one that happened to answer first would otherwise set where we start
+        (minutes or hours back), and the edge would then seem to stall."""
+        lag = p.lag
+        if lag is None or lag * self.secs() <= cfg.peers.lagging:
+            return False
+        if not p.said_lagging:
+            p.said_lagging = True
+            log.info(
+                "peer %s:%d is %d pieces (%.0fs) behind the newest one: not used "
+                "to tell where the live edge is",
+                *p.addr,
+                lag,
+                lag * self.secs(),
+            )
+        return True
 
     def numberings(self, peers):
         """Peers that have pieces, grouped by piece numbering."""
@@ -585,6 +582,7 @@ class Swarm:
         return max(
             groups,
             key=lambda g: (
+                any(not self.lagging(p) for p in g),  # not only time-shifted ones
                 sum(not p.choked for p in g),
                 sum(p.got_bytes for p in g),
                 len(g),
@@ -593,7 +591,7 @@ class Swarm:
 
     def schedule(self):
         now = time.monotonic()
-        groups = self.numberings(self.live_peers())
+        groups = self.numberings(p for p in self.connected.values() if p.writer)
         if not groups:
             return
         peers = self.pick_numbering(groups, now)
@@ -610,8 +608,11 @@ class Swarm:
             self.done.clear()
             self.drop_store()
             self.next = None
-        tops = sorted(max(p.have) for p in peers)
-        # live edge: highest claim that isn't wildly beyond what most peers report
+        # live edge: highest claim that isn't wildly beyond what most peers report,
+        # leaving out peers in time shift (they are still downloaded from)
+        tops = sorted(
+            max(p.have) for p in [p for p in peers if not self.lagging(p)] or peers
+        )
         newest = max(t for t in tops if t <= tops[len(tops) // 2] + cfg.peers.outlier)
         secs = self.secs()  # measured pace, else the declared one
         behind = int(cfg.stream.start_behind / secs)
@@ -1022,6 +1023,12 @@ class Swarm:
             return f"no video within {deadline:.0f}s of opening ({state})"
         if now - self.emitted_at > cfg.stream.dead_after:
             return f"no video for {cfg.stream.dead_after:.0f}s ({state})"
+        if (stale := getattr(self.out, "repeating_for", None)) and (
+            secs := stale(now)
+        ) > cfg.stream.dead_after:
+            # the emitter loops over what it already sent: as dead as no video,
+            # and Dispatcharr can only switch to another source if we hang up
+            return f"the stream has only repeated itself for {secs:.0f}s ({state})"
         if (
             self.rounds >= cfg.trackers.no_peers_rounds
             and listener.port is None  # else peers may still connect to us

@@ -87,9 +87,10 @@ max_retry_wait = 600.0
 remember = 8
 # channels peers.json keeps peers for
 remember_channels = 500
-# a peer whose newest piece is this many behind the newest one it says
-# exists is watching in time shift: not used for the live edge
-lagging = 64
+# seconds a peer's newest piece may be behind the newest one it says
+# exists; further, it is watching in time shift: still downloaded from,
+# but not used to tell where the live edge is
+lagging = 60.0
 # ignore HAVE claims this many pieces beyond what most peers report
 outlier = 64
 # peers whose newest pieces are farther apart than this number pieces

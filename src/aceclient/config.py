@@ -77,9 +77,10 @@ class Peers:
     max_retry_wait: float = 600.0  # longest wait before retrying a silent peer
     remember: int = 8  # good peers kept per channel (peers.json), tried first
     remember_channels: int = 500  # channels peers.json keeps peers for
-    # a peer whose newest piece is this many behind the newest it says exists is
-    # watching in time shift: not used for the live edge
-    lagging: int = 64
+    # seconds a peer's newest piece may be behind the newest one it says exists;
+    # further, it is watching in time shift: still downloaded from, but not used
+    # to tell where the live edge is
+    lagging: float = 60.0
     outlier: int = 64  # ignore HAVE claims this many pieces beyond most peers'
     # peers whose newest pieces are farther apart than this number pieces
     # differently (a channel can have several sources)

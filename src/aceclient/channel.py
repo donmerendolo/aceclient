@@ -26,6 +26,7 @@ class Output:
         self.queues = {}  # viewer's queue -> when it last took something from it
         self.recent = collections.deque()  # (when, data) sent in the last seconds
         s = cfg.stream
+        self.fresh, self.fresh_at = 0, None  # timeline.fresh, when it last grew
         self.timeline = Timeline(
             s.skip_repeats,
             s.repeat_memory,
@@ -38,6 +39,8 @@ class Output:
 
     def __call__(self, data):
         data, events = self.timeline.feed(data)
+        if self.timeline.fresh != self.fresh:
+            self.fresh, self.fresh_at = self.timeline.fresh, time.monotonic()
         for event, secs in events:
             if event == "repeat":
                 log.warning(
@@ -87,6 +90,10 @@ class Output:
                 self.drop(q, f"stopped reading {now - read_at:.0f}s ago")
             else:
                 q.put_nowait(data)
+
+    def repeating_for(self, now):
+        """Seconds the stream has gone out with only frames already sent."""
+        return now - self.fresh_at if self.fresh_at is not None else 0.0
 
     def drop(self, q, why):
         self.queues.pop(q, None)

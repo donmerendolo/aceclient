@@ -210,6 +210,7 @@ class Timeline:
         self.seen = {}  # PTS -> (self.sent then, start of that frame)
         self.order = collections.deque()  # (self.sent, PTS) as they went out
         self.dropping = None  # PTS where the repeat being left out started
+        self.fresh = 0  # frames that went out never sent before (not repeats)
 
     def feed(self, data):
         """Returns (data to send on, [(event, seconds)]); events are "repeat"
@@ -294,6 +295,8 @@ class Timeline:
             elif d > self.gap:
                 events.append(("ahead", d / TICKS))
                 self.top = pts
+        if not self.was_sent(pts, start):
+            self.fresh += 1
         self.remember(pts, start)
         return events
 

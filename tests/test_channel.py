@@ -191,3 +191,15 @@ def test_long_repeats_pass_through_and_memory_survives_them():
     # back to frames only the first run had: still remembered, so left out
     out, events = t.feed(pes_with_pts(100.2))
     assert out == b"" and events == [("repeat", 1.28)]
+
+
+def test_a_stream_looping_over_itself_is_noticed(monkeypatch):
+    clock = iter([10.0, 20.0, 30.0, 40.0])
+    monkeypatch.setattr(channel.time, "monotonic", lambda: next(clock))
+    monkeypatch.setattr(channel.cfg.stream, "repeat_max_skip", 1.0)
+    out = Output()
+    loop = b"".join(pes_with_pts(100 + i / 25) for i in range(75))  # 3 s
+    out(PAT + PMT + loop)  # new frames, at 10
+    out(loop)  # the same 3 s again (too long to leave out), at 20
+    out(loop)  # and again, at 30
+    assert out.repeating_for(40.0) == 30.0  # nothing new since 10

@@ -76,12 +76,10 @@ class Peer:
         return r if isinstance(r, int) and r >= 0 else None
 
     @property
-    def lagging(self):
-        """Its pieces are far behind the source's newest one, by its own account."""
+    def lag(self):
+        """Pieces its newest is behind the source's newest, by its own account."""
         r = self.newest_known
-        return (
-            r is not None and bool(self.have) and r - max(self.have) > cfg.peers.lagging
-        )
+        return r - max(self.have) if r is not None and self.have else None
 
     @property
     def is_emitter(self):
