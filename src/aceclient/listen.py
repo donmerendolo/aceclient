@@ -77,7 +77,9 @@ class Listener:
                 log.warning("port forwarding off: not accepting incoming peers")
             if want and time.monotonic() >= renew_at:
                 try:
-                    if not self.server or self.address != cfg.vpn.source:
+                    fixed = cfg.vpn.listen_port
+                    moved = fixed and self.local_port != fixed
+                    if not self.server or self.address != cfg.vpn.source or moved:
                         await self.start(cfg.vpn.source)
                     public_ip, port, internal = await asyncio.to_thread(
                         forward,
@@ -110,7 +112,9 @@ class Listener:
 
     async def start(self, address):
         await self.stop()
-        self.server = await asyncio.start_server(self.handle, address, 0)
+        self.server = await asyncio.start_server(
+            self.handle, address, cfg.vpn.listen_port
+        )
         self.address = address
         self.local_port = self.server.sockets[0].getsockname()[1]
         log.warning("listening for peers on %s:%d", address, self.local_port)
@@ -130,7 +134,9 @@ class Listener:
             return
         self.handshaking += 1
         try:
-            hs = await asyncio.wait_for(reader.readexactly(HEADER_LEN), 10)
+            hs = await asyncio.wait_for(
+                reader.readexactly(HEADER_LEN), cfg.peers.handshake_timeout
+            )
         except (OSError, TimeoutError, asyncio.IncompleteReadError) as e:
             log.debug("incoming %s: no handshake (%r)", addr, e)
             writer.close()

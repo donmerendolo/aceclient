@@ -153,12 +153,37 @@ En el log sale `listening for peers on 10.2.0.2:LOCAL` e `incoming peers reach u
 
 ### Firewall y aislamiento
 
-- **ufw.** Con `default deny incoming`, ufw tira las conexiones que llegan por el túnel. Hay que permitirlas: `sudo ufw allow in on <interfaz> proto tcp to 10.2.0.2`, donde `<interfaz>` es el nombre del `.conf` de `/etc/wireguard/` sin la extensión (aquí, `proton`). Mejor todos los puertos que solo el reenviado, porque Proton puede cambiar el puerto al reconectar; Proton solo reenvía ese puerto, así que no se abre nada más.
-- **Aislamiento.** Si alguien encontrara un fallo en aceclient que le diera ejecución de código, lo que importa es que no pueda llegar a tu red. `contrib/aceclient.service` arranca aceclient con systemd:
-  - sin privilegios y con el sistema de ficheros en solo lectura;
-  - con `IPAddressDeny`, que bloquea, solo para ese proceso, todo el tráfico con redes privadas salvo el túnel y los equipos que reproducen (y el DNS si está en la LAN).
+- **Usuario propio.** El servicio de `contrib/aceclient.service` corre como el usuario de sistema `aceclient`, sin shell ni home. El código está en `/opt/aceclient`, que es de root (aceclient no puede cambiar su propio código), y la config en `/etc/aceclient/config.toml`, que puede leer pero no escribir. Solo puede escribir en `/var/lib/aceclient`. No ve `/home` ni `/root`, ni los procesos de otros usuarios.
+- **El túnel, solo para aceclient.** `contrib/aceclient.nft` lo carga el propio servicio antes de arrancar (como root, en su propia tabla: no toca las reglas de ufw):
+  - por el túnel solo sale el usuario `aceclient`: ningún otro programa de la máquina puede usar la VPN ni pedirle a su pasarela que abra un puerto;
+  - y `aceclient` solo sale por el túnel (más el loopback y la LAN, para los reproductores y el DNS): aunque alguien lo controlara, no podría usar tu conexión de casa ni revelar tu IP;
+  - desde el túnel solo se puede llegar al puerto de peers de aceclient (`vpn.listen_port`, fíjalo en `config.toml`); cualquier otra cosa que escuche en la máquina (ssh, etc.) no es alcanzable por la VPN.
+- **ufw.** Con `default deny incoming`, ufw tira las conexiones que llegan por el túnel. Abre solo el puerto de peers: `sudo ufw allow in on <interfaz> proto tcp to 10.2.0.2 port 8621`, donde `<interfaz>` es el nombre del `.conf` de `/etc/wireguard/` sin la extensión (aquí, `proton`) y `8621` es `vpn.listen_port`. Proton reenvía a ese puerto local aunque cambie el puerto público.
+- **Sin acceso a tu red.** Con `IPAddressDeny`, el servicio bloquea, solo para ese proceso y en los dos sentidos, todo el tráfico con redes privadas salvo el túnel y los equipos que reproducen (y el DNS si está en la LAN). También va sin privilegios y con el sistema de ficheros en solo lectura.
 
-  Ajusta el usuario, las rutas y la lista `IPAddressAllow` antes de instalarlo (instrucciones en el propio fichero).
+Para instalarlo (los pasos también están al principio de `contrib/aceclient.service`):
+
+```bash
+sudo useradd --system --home-dir /var/lib/aceclient --shell /usr/sbin/nologin aceclient
+sudo git clone https://github.com/donmerendolo/aceclient /opt/aceclient
+cd /opt/aceclient
+sudo env UV_PYTHON_INSTALL_DIR=/opt/aceclient/.python UV_PYTHON_PREFERENCE=only-managed "$(command -v uv)" sync --frozen --no-dev
+sudo install -d /etc/aceclient
+sudo install -m 640 -g aceclient /ruta/a/tu/config.toml /etc/aceclient/config.toml
+sudo install -m 644 contrib/aceclient.nft /etc/aceclient/aceclient.nft
+sudo cp contrib/aceclient.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now aceclient
+```
+
+Antes, ajusta en `aceclient.nft` la interfaz, el puerto y tu LAN, y en `aceclient.service` el `After=` del túnel y la lista `IPAddressAllow`. El Python va dentro de `/opt/aceclient/.python` (`UV_PYTHON_INSTALL_DIR`) porque el que uv instala normalmente vive en el home de quien lo ejecuta, y el servicio no ve ningún home. `sudo nft list table inet aceclient` muestra las reglas, con contadores de lo que han bloqueado. Hace falta el comando `nft` (`sudo apt install nftables`); no actives `nftables.service`, porque su `/etc/nftables.conf` empieza borrando todas las reglas, también las de ufw.
+
+Para actualizar:
+
+```bash
+cd /opt/aceclient && sudo git pull
+sudo env UV_PYTHON_INSTALL_DIR=/opt/aceclient/.python UV_PYTHON_PREFERENCE=only-managed "$(command -v uv)" sync --frozen --no-dev
+sudo systemctl restart aceclient
+```
 
 ## Subida a otros peers
 

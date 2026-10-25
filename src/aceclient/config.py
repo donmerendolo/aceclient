@@ -119,6 +119,9 @@ class Vpn:
     port_forwarding: bool = False
     peers: bool = True  # connect to peers through `source` too; false: directly
     gateway: str = "10.2.0.1"
+    # local port incoming peers are forwarded to; 0: any free one. A fixed one
+    # lets the firewall open just that port on the tunnel (see the README)
+    listen_port: int = 0
     mapping_lifetime: int = 60  # seconds a forwarded port is asked for
     mapping_renew: float = 45.0  # renew it this often
     mapping_retry: float = 15.0  # after a failed request

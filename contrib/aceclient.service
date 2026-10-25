@@ -1,34 +1,48 @@
-# systemd service for aceclient, sandboxed so that even a compromised aceclient
-# can't touch your files or reach your LAN. Adjust the User=, paths, the WireGuard
-# unit in After= (wg-quick@<name of the .conf in /etc/wireguard>) and the
-# IPAddressAllow= list, then:
+# systemd service for aceclient, as its own user and sandboxed, so that even a
+# compromised aceclient can't touch your files, reach your LAN or use your home
+# connection. Setup (see "Aislamiento" in the README):
+#   sudo useradd --system --home-dir /var/lib/aceclient --shell /usr/sbin/nologin aceclient
+#   sudo git clone https://github.com/donmerendolo/aceclient /opt/aceclient
+#   cd /opt/aceclient && sudo env UV_PYTHON_INSTALL_DIR=/opt/aceclient/.python UV_PYTHON_PREFERENCE=only-managed "$(command -v uv)" sync --frozen --no-dev
+#   sudo install -d /etc/aceclient
+#   sudo install -m 640 -g aceclient config.toml /etc/aceclient/config.toml
+#   sudo install -m 644 contrib/aceclient.nft /etc/aceclient/aceclient.nft
 #   sudo cp contrib/aceclient.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now aceclient
 #   journalctl -u aceclient -f
+# Adjust the WireGuard unit in After= (wg-quick@<name of the .conf in
+# /etc/wireguard>), the IPAddressAllow= list and /etc/aceclient/aceclient.nft.
 [Unit]
 Description=aceclient (Ace Stream live client)
 After=network-online.target wg-quick@proton.service
 Wants=network-online.target
 
 [Service]
-User=donmerendolo
-WorkingDirectory=/home/donmerendolo/Desktop/aceclient
-# the venv's entry point directly (create it once with `uv sync`): `uv run` would
-# want to write to the project, which is read-only here
-ExecStart=/home/donmerendolo/Desktop/aceclient/.venv/bin/aceclient -c /home/donmerendolo/Desktop/aceclient/config.toml
+User=aceclient
+Group=aceclient
+WorkingDirectory=/opt/aceclient
+# the venv's entry point directly: `uv run` would want to write to the project,
+# which is read-only here (and owned by root: aceclient can't change its own code)
+ExecStart=/opt/aceclient/.venv/bin/aceclient -c /etc/aceclient/config.toml
+# the firewall (the + runs it as root, outside the sandbox): the tunnel only for
+# aceclient, aceclient only through the tunnel. Refuses to start without it
+ExecStartPre=+/usr/sbin/nft -f /etc/aceclient/aceclient.nft
 Restart=always
 RestartSec=5
-# /var/lib/aceclient, writable despite the read-only filesystem: keeps the
-# content id -> infohash cache of the playlists across restarts
+# /var/lib/aceclient, writable despite the read-only filesystem: resolved ids,
+# transport files and good peers, kept across restarts
 StateDirectory=aceclient
+UMask=0077
 
-# no privileges, read-only filesystem, nothing it doesn't need
+# no privileges, read-only filesystem, no homes, nothing it doesn't need
 NoNewPrivileges=yes
 CapabilityBoundingSet=
 ProtectSystem=strict
-ProtectHome=read-only
+ProtectHome=yes
 PrivateTmp=yes
 PrivateDevices=yes
+ProtectProc=invisible
+ProcSubset=pid
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
@@ -38,6 +52,7 @@ ProtectHostname=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes
 RestrictSUIDSGID=yes
+RemoveIPC=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 SystemCallFilter=@system-service
