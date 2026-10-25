@@ -102,8 +102,9 @@ Table = 51820
 FwMark = 51820
 PostUp = ip rule add from 10.2.0.2 table 51820
 PostUp = ip rule add to 10.2.0.1 table 51820
-PreDown = ip rule del from 10.2.0.2 table 51820
-PreDown = ip rule del to 10.2.0.1 table 51820
+# `|| true`: si una regla ya no está, el túnel se apaga igualmente
+PreDown = ip rule del from 10.2.0.2 table 51820 || true
+PreDown = ip rule del to 10.2.0.1 table 51820 || true
 
 [Peer]
 PublicKey = ...
