@@ -166,3 +166,28 @@ def test_audio_drifting_from_the_video_is_reported():
     assert t.feed(PAT + PMT + pes_with_pts(100) + audio(100.1))[1] == []
     assert t.feed(audio(104))[1] == [("apart", 4.0)]  # video stopped, audio didn't
     assert t.feed(pes_with_pts(104) + audio(104.1))[1] == [("together", 0.1)]
+
+
+def test_a_re_encoded_repeat_is_still_a_repeat():
+    from aceclient.ts import Timeline
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + IDR for i in range(50)))
+    # the same timestamps, different bytes: re-encoded on the way back
+    repeat = b"".join(pes_with_pts(100.8 + i / 25) + P_SLICE for i in range(30))
+    new = pes_with_pts(102) + P_SLICE
+    out, events = t.feed(repeat + new)
+    assert out == new and events == [("repeat", 1.16)]
+
+
+def test_long_repeats_pass_through_and_memory_survives_them():
+    from aceclient.ts import Timeline
+
+    t = Timeline(max_skip=3.0)
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(100)))
+    out, events = t.feed(pes_with_pts(100.48))  # 3.48 s back: too long to skip
+    assert out and events == [("repeat shown", 3.48)]
+    t.feed(b"".join(pes_with_pts(100.48 + i / 25) for i in range(1, 26)))
+    # back to frames only the first run had: still remembered, so left out
+    out, events = t.feed(pes_with_pts(100.2))
+    assert out == b"" and events == [("repeat", 1.28)]

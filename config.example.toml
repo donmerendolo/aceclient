@@ -31,10 +31,14 @@ output_backlog = 256
 # leave out stretches the emitter re-sends (the player pauses instead of
 # showing them again); false: pass them on, only log them
 skip_repeats = true
-# seconds of frames remembered to recognise a repeat
-repeat_memory = 120.0
-# bytes of a frame's start that must match to count it as the same frame
-repeat_match_bytes = 32
+# seconds of stream sent that are remembered, to recognise a repeat
+repeat_memory = 300.0
+# repeats longer than this (seconds) pass through: leaving them out would
+# leave the player without video for that long
+repeat_max_skip = 20.0
+# bytes of a frame's start that must match too; 0: the same timestamps
+# are enough (emitters often re-encode what they re-send)
+repeat_match_bytes = 0
 # timestamps going back less than this (seconds) are frames out of order
 reorder_tolerance = 1.0
 # timestamps jumping ahead more than this (seconds) are logged as a gap

@@ -33,6 +33,7 @@ class Output:
             s.reorder_tolerance,
             s.timestamp_gap,
             s.av_apart,
+            s.repeat_max_skip,
         )
 
     def __call__(self, data):
@@ -44,6 +45,13 @@ class Output:
                     self.name,
                     secs,
                     ": left out" if cfg.stream.skip_repeats else "",
+                )
+            elif event == "repeat shown":
+                log.warning(
+                    "%s: the emitter re-sent %.1fs it had already sent: too long "
+                    "to leave out (stream.repeat_max_skip), passed on",
+                    self.name,
+                    secs,
                 )
             elif event == "back":
                 log.warning(

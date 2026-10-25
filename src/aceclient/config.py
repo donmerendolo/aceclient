@@ -39,10 +39,12 @@ class Stream:
     # leave out stretches the emitter re-sends (the player pauses instead of
     # showing them again); false: pass them on, only log them
     skip_repeats: bool = True
-    repeat_memory: float = 120.0  # seconds of frames remembered to recognise a repeat
-    repeat_match_bytes: int = (
-        32  # bytes of a frame's start compared to tell it's the same
-    )
+    repeat_memory: float = 300.0  # seconds of stream sent remembered, for repeats
+    # longer repeats pass through: leaving them out would starve the player
+    repeat_max_skip: float = 20.0
+    # bytes of a frame's start that must match too; 0: the same timestamps are
+    # enough (emitters often re-encode what they re-send)
+    repeat_match_bytes: int = 0
     # timestamps going back less than this are frames out of order (B-frames)
     reorder_tolerance: float = 1.0
     timestamp_gap: float = 5.0  # timestamps jumping ahead more than this: logged

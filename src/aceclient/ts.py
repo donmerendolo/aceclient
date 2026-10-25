@@ -171,33 +171,44 @@ class Timeline:
     """Follows the video timestamps (PTS) of the stream as it goes out.
 
     We pass each piece on once and in order, so timestamps going back come from
-    the stream itself. When the frames there are ones it already sent (an emitter
-    re-sending a stretch, typically after its own source stalled), the repeat is
-    left out until the stream gets past where it was: the player sees a pause,
-    which a cushion hides, instead of seconds it already showed. Timestamps going
-    back to frames never seen (a new source, its own clock) pass through.
+    the stream itself. When they go back to frames already sent (an emitter
+    re-sending a stretch, typically after its own source stalled; often
+    re-encoded, so only the timestamps are the same), the repeat is left out
+    until the stream gets past where it was: the player sees a pause, which a
+    cushion hides, instead of seconds it already showed. A repeat longer than
+    `max_skip` passes through: leaving it out would starve the player. Going back
+    to timestamps never sent (a new source, its own clock) passes through too.
 
     Audio timestamps are compared with the video's too: when they drift apart by
     more than `apart` seconds, the stream itself has audio from one moment and
     video from another (after a cut in it, say), and the player shows that."""
 
     def __init__(
-        self, skip_repeats=True, memory=120.0, same=32, back=1.0, gap=5.0, apart=3.0
+        self,
+        skip_repeats=True,
+        memory=300.0,
+        same=0,
+        back=1.0,
+        gap=5.0,
+        apart=3.0,
+        max_skip=20.0,
     ):
         self.skip_repeats = skip_repeats  # else only report them
-        self.keep = memory * TICKS  # how far back frames are remembered
-        self.same = same  # bytes of a frame's start that must match for a repeat
+        self.keep = memory * TICKS  # how much of the stream sent is remembered
+        self.same = same  # bytes of a frame's start that must match too (0: none)
         self.back = back * TICKS  # going back less: frames out of order (B-frames)
         self.gap = gap * TICKS  # jumping ahead more: reported
         self.apart = apart * TICKS  # audio this far from the video: reported
+        self.max_skip = max_skip * TICKS  # longer repeats aren't left out
         self.apid = None  # the audio PID followed: the first one with a PTS
         self.av_apart = False  # audio and video are apart right now
         self.rest = b""
         self.synced = False
         self.pid = None  # the video PID: the first one whose PES has a PTS
-        self.top = None  # newest PTS that went out
-        self.seen = {}  # PTS -> start of that frame, for the last `keep` ticks
-        self.order = collections.deque()  # PTS in self.seen, oldest first
+        self.top = None  # newest PTS of the stretch going out
+        self.sent = 0  # ticks of stream sent so far, to know what is old
+        self.seen = {}  # PTS -> (self.sent then, start of that frame)
+        self.order = collections.deque()  # (self.sent, PTS) as they went out
         self.dropping = None  # PTS where the repeat being left out started
 
     def feed(self, data):
@@ -261,41 +272,44 @@ class Timeline:
     def frame(self, pts, start):
         events = []
         if self.dropping is not None:
-            d = ahead(pts, self.top)
-            if d > -self.back and self.seen.get(pts) != start:
-                # past where the stream was, or frames it never sent but just
-                # around there (B-frames go out before the frames they follow)
-                self.dropping = None
-            elif self.seen.get(pts) == start:
+            if self.was_sent(pts, start):
                 return []  # still the repeat
-            else:  # frames we never sent, well back: a new timeline after all
-                self.dropping = None
+            d = ahead(pts, self.top)
+            self.dropping = None
+            if d <= -self.back:  # frames never sent, well back: a new stretch
                 events.append(("back", d / TICKS))
-                self.forget()
-        if self.top is not None:
+                self.top = pts
+            # else past (or just around, B-frames) where the stream was: go on
+        elif self.top is not None:
             d = ahead(pts, self.top)
             if d < -self.back:
-                if len(start) >= 8 and self.seen.get(pts) == start:
-                    if self.skip_repeats:
-                        self.dropping = pts
-                        return [("repeat", -d / TICKS)]
-                    events.append(("repeat", -d / TICKS))
-                else:
+                if not self.was_sent(pts, start):
                     events.append(("back", d / TICKS))
-                self.forget()
+                elif self.skip_repeats and -d <= self.max_skip:
+                    self.dropping = pts
+                    return [("repeat", -d / TICKS)]
+                else:
+                    events.append(("repeat shown", -d / TICKS))
+                self.top = pts
             elif d > self.gap:
                 events.append(("ahead", d / TICKS))
-                self.forget()
-        if self.top is None or ahead(pts, self.top) > 0:
-            self.top = pts
-        self.seen[pts] = start
-        self.order.append(pts)
-        while self.order and ahead(self.top, self.order[0]) > self.keep:
-            self.seen.pop(self.order.popleft(), None)
+                self.top = pts
+        self.remember(pts, start)
         return events
 
-    def forget(self):
-        """A new timeline: what came before can't be repeated in this one."""
-        self.seen.clear()
-        self.order.clear()
-        self.top = None
+    def was_sent(self, pts, start):
+        entry = self.seen.get(pts)
+        return entry is not None and (self.same == 0 or entry[1] == start)
+
+    def remember(self, pts, start):
+        if self.top is None:
+            self.top = pts
+        elif (d := ahead(pts, self.top)) > 0:
+            self.sent += d
+            self.top = pts
+        self.seen[pts] = (self.sent, start)
+        self.order.append((self.sent, pts))
+        while self.order and self.sent - self.order[0][0] > self.keep:
+            when, old = self.order.popleft()
+            if self.seen.get(old, (None,))[0] == when:
+                del self.seen[old]
