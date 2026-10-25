@@ -6,7 +6,7 @@
 #   cd /opt/aceclient && sudo env UV_PYTHON_INSTALL_DIR=/opt/aceclient/.python UV_PYTHON_PREFERENCE=only-managed "$(command -v uv)" sync --frozen --no-dev
 #   sudo install -d /etc/aceclient
 #   sudo install -m 640 -g aceclient config.toml /etc/aceclient/config.toml
-#   sudo install -m 644 contrib/aceclient.nft /etc/aceclient/aceclient.nft
+#   sudo install -m 644 contrib/aceclient.nft contrib/resolv.conf /etc/aceclient/
 #   sudo cp contrib/aceclient.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now aceclient
 #   journalctl -u aceclient -f
@@ -29,6 +29,9 @@ ExecStart=/opt/aceclient/.venv/bin/aceclient -c /etc/aceclient/config.toml
 ExecStartPre=+/usr/sbin/nft -f /etc/aceclient/aceclient.nft
 Restart=always
 RestartSec=5
+# its own resolv.conf: names are resolved by the VPN's DNS, through the tunnel,
+# not by your home connection's (which the firewall wouldn't let it reach)
+BindReadOnlyPaths=/etc/aceclient/resolv.conf:/etc/resolv.conf
 # /var/lib/aceclient, writable despite the read-only filesystem: resolved ids,
 # transport files and good peers, kept across restarts
 StateDirectory=aceclient

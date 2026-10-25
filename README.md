@@ -98,8 +98,12 @@ PrivateKey = ...
 Address = 10.2.0.2/32
 # sin la línea DNS: no queremos cambiar el DNS del sistema
 Table = 51820
+# marca los paquetes cifrados del propio túnel (para el firewall de aceclient)
+FwMark = 51820
 PostUp = ip rule add from 10.2.0.2 table 51820
+PostUp = ip rule add to 10.2.0.1 table 51820
 PreDown = ip rule del from 10.2.0.2 table 51820
+PreDown = ip rule del to 10.2.0.1 table 51820
 
 [Peer]
 PublicKey = ...
@@ -124,8 +128,10 @@ source = "10.2.0.2"
 Notas:
 
 - `Table = 51820` hace que `wg-quick` meta la ruta por defecto del túnel en esa tabla y no en la principal, así que el resto del sistema no pasa por la VPN.
+- La regla `to 10.2.0.1` manda por el túnel lo que va a la pasarela de Proton aunque no salga desde 10.2.0.2: así el servicio de `contrib/` resuelve nombres con el DNS de Proton (`contrib/resolv.conf`) a través del túnel.
+- `FwMark` marca los paquetes ya cifrados que WireGuard manda al servidor de la VPN. Hace falta para el firewall de `contrib/aceclient.nft`: WireGuard los envía con el usuario de quien metió los datos en el túnel, y sin la marca el firewall los tomaría por aceclient saliendo por tu conexión de casa y los tiraría.
 - Si el primer `curl` no responde, mira `sysctl net.ipv4.conf.all.rp_filter`. Con `1` (estricto), el kernel puede descartar las respuestas que llegan por el túnel; con `2` (laxo) funciona.
-- Las consultas DNS siguen usando el resolvedor del sistema. Si tu operador también bloquea por DNS, cambia el DNS del sistema.
+- Sin el servicio de `contrib/`, las consultas DNS siguen usando el resolvedor del sistema, fuera del túnel. Con él, aceclient usa el DNS de Proton por el túnel.
 
 ## Peers entrantes por la VPN (port forwarding de ProtonVPN)
 
@@ -156,7 +162,7 @@ En el log sale `listening for peers on 10.2.0.2:LOCAL` e `incoming peers reach u
 - **Usuario propio.** El servicio de `contrib/aceclient.service` corre como el usuario de sistema `aceclient`, sin shell ni home. El código está en `/opt/aceclient`, que es de root (aceclient no puede cambiar su propio código), y la config en `/etc/aceclient/config.toml`, que puede leer pero no escribir. Solo puede escribir en `/var/lib/aceclient`. No ve `/home` ni `/root`, ni los procesos de otros usuarios.
 - **El túnel, solo para aceclient.** `contrib/aceclient.nft` lo carga el propio servicio antes de arrancar (como root, en su propia tabla: no toca las reglas de ufw):
   - por el túnel solo sale el usuario `aceclient`: ningún otro programa de la máquina puede usar la VPN ni pedirle a su pasarela que abra un puerto;
-  - y `aceclient` solo sale por el túnel (más el loopback y la LAN, para los reproductores y el DNS): aunque alguien lo controlara, no podría usar tu conexión de casa ni revelar tu IP;
+  - y `aceclient` solo sale por el túnel (más el loopback y la LAN, para los reproductores); también resuelve los nombres por el túnel, con el DNS de Proton (`contrib/resolv.conf`, montado sobre su `/etc/resolv.conf`): aunque alguien lo controlara, no podría usar tu conexión de casa ni revelar tu IP;
   - desde el túnel solo se puede llegar al puerto de peers de aceclient (`vpn.listen_port`, fíjalo en `config.toml`); cualquier otra cosa que escuche en la máquina (ssh, etc.) no es alcanzable por la VPN.
 - **ufw.** Con `default deny incoming`, ufw tira las conexiones que llegan por el túnel. Abre solo el puerto de peers: `sudo ufw allow in on <interfaz> proto tcp to 10.2.0.2 port 8621`, donde `<interfaz>` es el nombre del `.conf` de `/etc/wireguard/` sin la extensión (aquí, `proton`) y `8621` es `vpn.listen_port`. Proton reenvía a ese puerto local aunque cambie el puerto público.
 - **Sin acceso a tu red.** Con `IPAddressDeny`, el servicio bloquea, solo para ese proceso y en los dos sentidos, todo el tráfico con redes privadas salvo el túnel y los equipos que reproducen (y el DNS si está en la LAN). También va sin privilegios y con el sistema de ficheros en solo lectura.
@@ -170,12 +176,12 @@ cd /opt/aceclient
 sudo env UV_PYTHON_INSTALL_DIR=/opt/aceclient/.python UV_PYTHON_PREFERENCE=only-managed "$(command -v uv)" sync --frozen --no-dev
 sudo install -d /etc/aceclient
 sudo install -m 640 -g aceclient /ruta/a/tu/config.toml /etc/aceclient/config.toml
-sudo install -m 644 contrib/aceclient.nft /etc/aceclient/aceclient.nft
+sudo install -m 644 contrib/aceclient.nft contrib/resolv.conf /etc/aceclient/
 sudo cp contrib/aceclient.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now aceclient
 ```
 
-Si el repo es privado, clona desde tu copia local en vez de GitHub (`sudo git clone ~/aceclient /opt/aceclient`) y para actualizar haz `git pull` primero en ella. Antes, ajusta en `aceclient.nft` la interfaz, el puerto y tu LAN, y en `aceclient.service` el `After=` del túnel y la lista `IPAddressAllow`. El Python va dentro de `/opt/aceclient/.python` (`UV_PYTHON_INSTALL_DIR`) porque el que uv instala normalmente vive en el home de quien lo ejecuta, y el servicio no ve ningún home. `sudo nft list table inet aceclient` muestra las reglas, con contadores de lo que han bloqueado. Hace falta el comando `nft` (`sudo apt install nftables`); no actives `nftables.service`, porque su `/etc/nftables.conf` empieza borrando todas las reglas, también las de ufw.
+Si el repo es privado, clona desde tu copia local en vez de GitHub (`sudo git clone ~/aceclient /opt/aceclient`) y para actualizar haz `git pull` primero en ella. Antes, ajusta en `aceclient.nft` la interfaz, el puerto, tu LAN y la marca (la de `FwMark`, en hexadecimal), en `/etc/wireguard/` añade `FwMark` y la regla `to 10.2.0.1` (sección anterior), y en `aceclient.service` el `After=` del túnel y la lista `IPAddressAllow`. El Python va dentro de `/opt/aceclient/.python` (`UV_PYTHON_INSTALL_DIR`) porque el que uv instala normalmente vive en el home de quien lo ejecuta, y el servicio no ve ningún home. `sudo nft list table inet aceclient` muestra las reglas, con contadores de lo que han bloqueado. Hace falta el comando `nft` (`sudo apt install nftables`); no actives `nftables.service`, porque su `/etc/nftables.conf` empieza borrando todas las reglas, también las de ufw.
 
 Para actualizar:
 

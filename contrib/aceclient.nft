@@ -7,7 +7,8 @@
 #   "proton"        the WireGuard interface (name of the .conf in /etc/wireguard)
 #   "aceclient"     the user the service runs as
 #   8621            vpn.listen_port in config.toml
-#   192.168.1.0/24  your LAN (the machines that play from aceclient, your DNS)
+#   192.168.1.0/24  your LAN (the machines that play from aceclient)
+#   0xca6c          FwMark in the WireGuard .conf (51820): see the README
 
 # start from scratch every time it is loaded
 table inet aceclient
@@ -16,6 +17,11 @@ delete table inet aceclient
 table inet aceclient {
 	chain output {
 		type filter hook output priority filter; policy accept;
+		# the tunnel's own encrypted packets, out to the VPN server: WireGuard
+		# sends them still carrying the uid of whoever put the data in the tunnel
+		# (aceclient), so they would fall under the last rule. Only root can
+		# mark packets, so this lets nothing else out
+		meta mark 0xca6c accept
 		# the tunnel is aceclient's only: nothing else on this machine goes out
 		# through it, or asks its gateway to forward a port
 		oifname "proton" meta skuid != "aceclient" counter drop
