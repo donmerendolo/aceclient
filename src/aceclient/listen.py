@@ -22,7 +22,7 @@ NATPMP_PORT = 5351
 swarms = {}  # infohash -> Swarm, for routing incoming connections
 
 
-def natpmp(gateway, source, request, reply_len):
+def natpmp(gateway, source, request, reply_len, what):
     """One NAT-PMP request/response (RFC 6886), retried on loss."""
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
         s.bind((source, 0))  # through the tunnel: the gateway is only reachable there
@@ -38,22 +38,26 @@ def natpmp(gateway, source, request, reply_len):
                 continue
             (result,) = struct.unpack(">H", reply[2:4])
             if result:
-                raise ConnectionError(f"NAT-PMP error {result} from {gateway}")
+                raise ConnectionError(f"NAT-PMP error {result} from {gateway} ({what})")
             return reply
-    raise TimeoutError(f"no NAT-PMP answer from {gateway}")
+    raise TimeoutError(f"no NAT-PMP answer from {gateway} ({what})")
 
 
 def forward(gateway, source, internal, public=0):
     """Ask the gateway to forward a public TCP port (`public` if it can, else any)
     to `internal` on our side; returns (public IP, public port, internal port)."""
-    reply = natpmp(gateway, source, struct.pack(">BB", 0, 0), 12)
+    reply = natpmp(
+        gateway, source, struct.pack(">BB", 0, 0), 12, "asking for the public address"
+    )
     public_ip = socket.inet_ntoa(reply[8:12])
     # ProtonVPN's guide asks for internal port 1, but its gateway does forward to the
     # internal port asked for: with 1, peers arrive at port 1, where nobody listens
     request = struct.pack(
         ">BBHHHI", 0, 2, 0, internal, public, cfg.vpn.mapping_lifetime
     )
-    reply = natpmp(gateway, source, request, 16)
+    reply = natpmp(
+        gateway, source, request, 16, f"asking to forward a port to {internal}"
+    )
     internal, public = struct.unpack(">HH", reply[8:12])
     return public_ip, public, internal
 
