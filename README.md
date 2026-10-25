@@ -175,7 +175,7 @@ sudo cp contrib/aceclient.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now aceclient
 ```
 
-Antes, ajusta en `aceclient.nft` la interfaz, el puerto y tu LAN, y en `aceclient.service` el `After=` del túnel y la lista `IPAddressAllow`. El Python va dentro de `/opt/aceclient/.python` (`UV_PYTHON_INSTALL_DIR`) porque el que uv instala normalmente vive en el home de quien lo ejecuta, y el servicio no ve ningún home. `sudo nft list table inet aceclient` muestra las reglas, con contadores de lo que han bloqueado. Hace falta el comando `nft` (`sudo apt install nftables`); no actives `nftables.service`, porque su `/etc/nftables.conf` empieza borrando todas las reglas, también las de ufw.
+Si el repo es privado, clona desde tu copia local en vez de GitHub (`sudo git clone ~/aceclient /opt/aceclient`) y para actualizar haz `git pull` primero en ella. Antes, ajusta en `aceclient.nft` la interfaz, el puerto y tu LAN, y en `aceclient.service` el `After=` del túnel y la lista `IPAddressAllow`. El Python va dentro de `/opt/aceclient/.python` (`UV_PYTHON_INSTALL_DIR`) porque el que uv instala normalmente vive en el home de quien lo ejecuta, y el servicio no ve ningún home. `sudo nft list table inet aceclient` muestra las reglas, con contadores de lo que han bloqueado. Hace falta el comando `nft` (`sudo apt install nftables`); no actives `nftables.service`, porque su `/etc/nftables.conf` empieza borrando todas las reglas, también las de ufw.
 
 Para actualizar:
 
