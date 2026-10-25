@@ -78,6 +78,10 @@ class Peers:
     rate_window: float = 5.0  # seconds a peer's delivery speed is measured over
     backlog: float = 4.0  # seconds of a peer's speed kept requested from it
     min_pieces: int = 1  # pieces any peer may have requested (new ones included)
+    # chunk requests any peer may have out at once; past it, as many as it
+    # delivers in `backlog` seconds (up to max_inflight). What is still to come
+    # from a peer also delays its HAVE and MYINFO, which travel behind it
+    min_inflight: int = 2
     # the piece due next not in after this many seconds: asked of a second peer
     # too, and whichever is later gets the rest of its requests cancelled
     urgent_after: float = 2.0

@@ -255,7 +255,7 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 Como el motor oficial (los nombres de sus métodos en `live.so`, y el descargador de torrents de Ace, que sí se puede leer, siguen este esquema):
 
 - cada pieza se pide a un solo peer: al que, por lo rápido que ha entregado en los últimos 5 s (`peers.rate_window`), la tendría antes;
-- cada peer tiene pedidas tantas piezas como entrega en 4 s (`peers.backlog`), y al menos una (`peers.min_pieces`): un peer nuevo, del que no se sabe nada, se toma por tan rápido como el del medio, para que pueda demostrar lo que hace;
+- cada peer tiene pedidas tantas piezas, y tantos trozos de 16 KB a la vez, como entrega en 4 s (`peers.backlog`), y al menos una pieza y dos trozos (`peers.min_pieces`, `peers.min_inflight`). Lo que un peer tiene pendiente de mandarnos también retrasa sus avisos de piezas nuevas (HAVE, MYINFO), que van detrás por la misma conexión; con un peer lento y muchas peticiones, el directo parecería parado aunque no lo esté: un peer nuevo, del que no se sabe nada, se toma por tan rápido como el del medio, para que pueda demostrar lo que hace;
 - si la pieza que toca reproducir lleva más de 2 s sin llegar (`peers.urgent_after`), se pide también lo que falte de ella a otro peer, y al que llegue después se le cancela;
 - a un peer que tarda (se le acaba el tiempo, `peers.request_timeout`, o se le adelanta otro) le sube un contador; si llega a 10 seguidas (`peers.kick_slow`) y hay otros peers con piezas, se le cuelga. Nunca al emisor.
 

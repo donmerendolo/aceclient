@@ -70,6 +70,7 @@ class Peer:
         self.said_lagging = False  # logged that it lags
         self.deliveries = collections.deque()  # (time, bytes) of chunks it sent us
         self.slow = 0  # pieces in a row it was too slow with (timed out, beaten)
+        self.inflight_cap = cfg.peers.max_inflight  # chunk requests out, set by speed
 
     @property
     def newest_known(self):
@@ -94,9 +95,12 @@ class Peer:
         window = cfg.peers.rate_window
         while self.deliveries and now - self.deliveries[0][0] > window:
             self.deliveries.popleft()
-        if not self.deliveries and not self.got_bytes:
-            return None
-        return sum(n for _, n in self.deliveries) / window
+        if not self.deliveries:
+            return 0.0 if self.got_bytes else None
+        # over the time it has actually been delivering, if less: a peer that just
+        # started isn't taken for slow (it would get only the minimum, and stay so)
+        span = min(window, max(1.0, now - self.deliveries[0][0]))
+        return sum(n for _, n in self.deliveries) / span
 
     def kick(self):
         """Hang up on purpose, to reconnect at once (not a failure of the peer)."""
@@ -308,7 +312,8 @@ class Peer:
         self.pump()
 
     def pump(self):
-        while self.queue and len(self.inflight) < cfg.peers.max_inflight:
+        cap = min(self.inflight_cap, cfg.peers.max_inflight)
+        while self.queue and len(self.inflight) < cap:
             req = self.queue.popleft()
             if req[0] in self.pending:
                 self.inflight.add(req)

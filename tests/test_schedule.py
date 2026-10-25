@@ -11,6 +11,10 @@ class FakePeer:
         self.addr, self._rate, self.choked = (name, 1), rate, choked
         self.have, self.pending, self.asked = set(have), {}, []
         self.slow, self.is_emitter, self.writer, self.closed = 0, False, self, False
+        self.inflight_cap = None
+
+    def pump(self):
+        pass
 
     def rate(self, now):
         return self._rate
@@ -31,7 +35,9 @@ def swarm(peers, next_piece=100):
         chunks={},
         done={},
         next=next_piece,
-        t=SimpleNamespace(piece_len=PIECE, n_chunks=32, content_id="ab" * 20),
+        t=SimpleNamespace(
+            piece_len=PIECE, chunk_len=1 << 14, n_chunks=32, content_id="ab" * 20
+        ),
         connected={p.addr: p for p in peers},
     )
     s.too_slow = lambda p: Swarm.too_slow(s, p)
@@ -81,3 +87,15 @@ def test_the_source_s_own_clock_tells_a_pause_from_late_news():
     assert stall(1.1).startswith("late news")  # made on time, a piece a second
     assert stall(8.5).startswith("emitter")  # the source itself paused
     assert stall(None).startswith("emitter")  # no timestamps: as before
+
+
+def test_slow_peers_get_few_chunk_requests_at_once():
+    fast, slow, new = (
+        FakePeer("f", 1 << 20),
+        FakePeer("s", 1 << 13),
+        FakePeer("n", None),
+    )
+    s = swarm([fast, slow, new])
+    Swarm.request_missing(s, [fast, slow, new], 129, now=1.0)
+    assert fast.inflight_cap == 2 + 256  # 4 s of 1 MiB/s in 16 KiB chunks
+    assert slow.inflight_cap == 2 + 2 and new.inflight_cap == 2

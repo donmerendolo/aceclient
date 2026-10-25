@@ -816,6 +816,15 @@ class Swarm:
         def can_give(p, i):
             return not p.choked and i in p.have
 
+        # chunk requests out per peer: `backlog` seconds of its speed, as the
+        # official engine (2 + 4 s worth); unmeasured ones start at the minimum
+        for p in peers:
+            r = rates[p] or 0.0
+            p.inflight_cap = cfg.peers.min_inflight + math.ceil(
+                r * cfg.peers.backlog / self.t.chunk_len
+            )
+            p.pump()
+
         # the piece due next, late on its peer: ask a second one too (priority,
         # past the limits); whichever delivers later is cancelled
         i = self.next
