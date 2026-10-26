@@ -25,8 +25,12 @@ class Pace:
         if idx in self.made:
             return False
         self.made[idx] = ts
-        if len(self.made) > 4 * cfg.stream.output_backlog:
-            del self.made[min(self.made)]
+        # kept for a pace_window, and as long as a stall may go on (its cause
+        # looks at the stamps of the pieces around it)
+        keep = max(cfg.stream.pace_window, cfg.stream.dead_after)
+        newest = self.made[max(self.made)]
+        while newest - self.made[oldest := min(self.made)] > keep:
+            del self.made[oldest]
         # all along, not once: time over pieces made in the last pace_window of the
         # source's clock. A burst (a source catching up, or pieces fetched at once
         # with nearly equal stamps) and the pause before it average out, and only

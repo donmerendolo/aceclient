@@ -5,6 +5,7 @@ import asyncio
 import collections
 import hashlib
 import logging
+import math
 import socket
 import time
 
@@ -182,7 +183,7 @@ class Swarm:
             "q": 1,  # no getter reads it; the official client sends 1
             "lsp": newest,  # the source's newest piece we know of
             "download_window_end": (
-                min(self.pieces.next + cfg.peers.window - 1, newest)
+                min(self.pieces.next + self.pieces.window() - 1, newest)
                 if self.pieces.next is not None
                 else last
             ),
@@ -312,7 +313,8 @@ class Swarm:
         tops = sorted(
             max(p.have) for p in [p for p in peers if not self.lagging(p)] or peers
         )
-        newest = max(t for t in tops if t <= tops[len(tops) // 2] + cfg.peers.outlier)
+        outlier = math.ceil(cfg.peers.edge_outlier / self.pace.secs())
+        newest = max(t for t in tops if t <= tops[len(tops) // 2] + outlier)
         secs = self.pace.secs()  # measured pace, else the declared one
         behind = int(cfg.stream.start_behind / secs)
         if self.pieces.next is None:

@@ -360,7 +360,7 @@ VARIANTS = {
     "no urgent": {"peers.urgent_min": 1e9},
     "urgent x1.5": {"peers.urgent_factor": 1.5},
     "urgent x4": {"peers.urgent_factor": 4.0},
-    "backlog 2": {"peers.backlog": 2.0},
+    "backlog 4 (old)": {"peers.backlog": 4.0},
     "backlog 8": {"peers.backlog": 8.0},
     "never kick": {"peers.kick_slow": 0},
 }
@@ -400,7 +400,7 @@ def main():
     keys = list(results[0])
     for sc in scs:
         print(f"\n== {sc.name}")
-        print(f"   {'':<12}" + "".join(f"{k:>16}" for k in keys))
+        print(f"   {'':<16}" + "".join(f"{k:>16}" for k in keys))
         for v in a.variants:
             rs = by[sc.name, v]
             cells = []
@@ -409,7 +409,7 @@ def main():
                 m = statistics.fmean(xs)
                 se = statistics.stdev(xs) / math.sqrt(len(xs)) if len(xs) > 1 else 0
                 cells.append(f"{m:>9.1f} ±{se:<5.1f}")
-            print(f"   {v:<12}" + "".join(f"{c:>16}" for c in cells))
+            print(f"   {v:<16}" + "".join(f"{c:>16}" for c in cells))
 
 
 if __name__ == "__main__":

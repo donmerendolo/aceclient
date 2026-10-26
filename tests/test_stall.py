@@ -121,7 +121,7 @@ def test_myinfo_and_handshake_come_from_the_same_stats():
     assert list(mi) == list("abcdefghijklmnopqrst")
     assert mi["g"] == 120  # our position, not where we started
     assert mi["r"] == 130  # the newest piece we know of
-    assert mi["s"] == min(120 + 16 - 1, 130)  # furthest piece we ask for
+    assert mi["s"] == min(120 + s.pieces.window() - 1, 130)  # furthest we ask for
     assert mi["c"] == mi["d"] == mi["e"] == 0  # we don't upload
     hs = bdecode(s.handshake("192.0.2.1"))
     assert hs[b"mi"][b"position"] == 120 and hs[b"lsp"] == 130

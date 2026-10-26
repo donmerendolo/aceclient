@@ -56,7 +56,15 @@ class Pieces:
             peer.have.discard(idx)
         return True
 
+    def window(self):
+        """Pieces ahead of the playhead we request: the cushion viewers start with
+        (all asked for at once when a channel opens), plus what peers are asked
+        to have in hand; as many pieces as that takes at the measured pace."""
+        secs = cfg.stream.start_behind + cfg.peers.backlog
+        return max(1, math.ceil(secs / self.secs()))
+
     def request_missing(self, peers, newest, now):
+        window = self.window()
         for d in (self.chunks, self.done):
             for i in [i for i in d if i < self.next]:
                 del d[i]
@@ -67,7 +75,7 @@ class Pieces:
                 elif now - t0 > cfg.peers.request_timeout:
                     p.forget(i, cancel=True)
                     self.too_slow(p)
-            for i in [i for i in p.have if i < self.next - 64]:
+            for i in [i for i in p.have if i < self.next - window]:
                 p.have.discard(i)
         # as the official engine: each peer gets pieces in proportion to how fast
         # it has been delivering, and each piece goes to the peer that should have
@@ -135,7 +143,7 @@ class Pieces:
                     )
                     best.request(i, missing, first=True)
         busy = {i for p in peers for i in p.pending}
-        for i in range(self.next, min(self.next + cfg.peers.window, newest + 1)):
+        for i in range(self.next, min(self.next + window, newest + 1)):
             if i in self.done or i in busy:
                 continue
             cands = [p for p in peers if can_give(p, i) and len(p.pending) < limit(p)]

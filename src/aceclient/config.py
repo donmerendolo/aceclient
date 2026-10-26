@@ -33,9 +33,9 @@ class Stream:
     dead_after: float = 60.0  # no video for this long once playing: channel is dead
     stall_skip: float = 6.0  # skip a piece nobody has after this long
     stall_resync: float = 15.0  # no progress at all for this long: jump to the edge
-    # pieces a viewer may have waiting before it's dropped; one that reads nothing
-    # for dead_after seconds is dropped too
-    output_backlog: int = 256
+    # seconds of video a viewer may have waiting before it's dropped; one that
+    # reads nothing for dead_after seconds is dropped too
+    viewer_backlog: float = 120.0
     # leave out stretches the emitter re-sends (the player pauses instead of
     # showing them again); false: pass them on, only log them
     skip_repeats: bool = True
@@ -80,11 +80,13 @@ class Peers:
     retry_after: float = 30.0  # wait before retrying a peer that failed
     max_inflight: int = 50  # chunk requests outstanding per peer; the engine uses 50
     request_timeout: float = 10.0  # give a requested piece to someone else after this
-    window: int = 16  # pieces ahead of the playhead we request
     # how pieces are shared out, as the official engine does: each peer gets
     # pieces in proportion to how fast it has been delivering lately
     rate_window: float = 5.0  # seconds a peer's delivery speed is measured over
-    backlog: float = 4.0  # seconds of a peer's speed kept requested from it
+    # seconds of a peer's speed kept requested from it. Enough to cover the time
+    # a request takes to come back (well under a second); more only leaves pieces
+    # stuck on a peer that slows down, and its HAVEs behind them
+    backlog: float = 2.0
     min_pieces: int = 1  # pieces any peer may have requested (new ones included)
     # chunk requests any peer may have out at once; past it, as many as it
     # delivers in `backlog` seconds (up to max_inflight). What is still to come
@@ -108,7 +110,9 @@ class Peers:
     # to tell where the live edge is
     lagging: float = 60.0
     lagging_back: float = 45.0  # and counted again once back under this many
-    outlier: int = 64  # ignore HAVE claims this many pieces beyond most peers'
+    edge_outlier: float = (
+        30.0  # ignore HAVE claims this many seconds beyond most peers'
+    )
     # peers whose newest pieces are farther apart than this number pieces
     # differently (a channel can have several sources)
     numbering_gap: int = 1000
@@ -152,8 +156,9 @@ class Vpn:
     # local port incoming peers are forwarded to; 0: any free one. A fixed one
     # lets the firewall open just that port on the tunnel (see the README)
     listen_port: int = 0
-    mapping_lifetime: int = 60  # seconds a forwarded port is asked for
-    mapping_renew: float = 45.0  # renew it this often
+    # seconds a forwarded port is asked for; it is renewed at half of what the
+    # gateway grants (RFC 6886)
+    mapping_lifetime: int = 60
     mapping_retry: float = 15.0  # after a failed request
 
 
@@ -256,8 +261,18 @@ def coerce(value, tp, name):
     raise ValueError(f"{name}: expected {getattr(tp, '__name__', tp)}, got {value!r}")
 
 
+# settings that are gone: in a config file, they are ignored with a warning
+REMOVED = {
+    "stream.output_backlog": "now stream.viewer_backlog, in seconds",
+    "peers.window": "now as many pieces as start_behind + backlog seconds take",
+    "peers.outlier": "now peers.edge_outlier, in seconds",
+    "vpn.mapping_renew": "renewed at half the lifetime the gateway grants",
+}
+
+
 def parse(data):
-    """Settings from a dict shaped like the TOML file; unknown keys are errors."""
+    """Settings from a dict shaped like the TOML file; unknown keys are errors,
+    removed ones (REMOVED) are ignored with a warning."""
     new = Settings()
     for section, values in data.items():
         sec = getattr(new, section, None)
@@ -265,6 +280,9 @@ def parse(data):
             raise ValueError(f"unknown section [{section}]")
         types = {f.name: f.type for f in dataclasses.fields(sec)}
         for key, value in values.items():
+            if (gone := REMOVED.get(f"{section}.{key}")) is not None:
+                log.warning("config: %s.%s is no longer used (%s)", section, key, gone)
+                continue
             if key not in types:
                 raise ValueError(f"unknown key {section}.{key}")
             setattr(sec, key, coerce(value, types[key], f"{section}.{key}"))

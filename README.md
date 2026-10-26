@@ -282,8 +282,9 @@ Sin listado agrupa los canales por la clave con la que firma su emisor. Cada str
 
 Como el motor oficial (los nombres de sus métodos en `live.so`, y el descargador de torrents de Ace, que sí se puede leer, siguen este esquema):
 
+- se piden las piezas de los próximos `stream.start_behind` + `peers.backlog` segundos (cuántas piezas son sale del ritmo medido del emisor), así que al abrir el canal se pide todo el colchón de una vez;
 - cada pieza se pide a un solo peer: al que, por lo rápido que ha entregado en los últimos 5 s (`peers.rate_window`), la tendría antes;
-- cada peer tiene pedidas tantas piezas, y tantos trozos de 16 KB a la vez, como entrega en 4 s (`peers.backlog`), y al menos una pieza y dos trozos (`peers.min_pieces`, `peers.min_inflight`). Lo que un peer tiene pendiente de mandarnos también retrasa sus avisos de piezas nuevas (HAVE, MYINFO), que van detrás por la misma conexión; con un peer lento y muchas peticiones, el directo parecería parado aunque no lo esté: un peer nuevo, del que no se sabe nada, se toma por tan rápido como el del medio, para que pueda demostrar lo que hace;
+- cada peer tiene pedidas tantas piezas, y tantos trozos de 16 KB a la vez, como entrega en 2 s (`peers.backlog`; basta con cubrir lo que tarda en volver una petición, y más solo deja piezas atascadas en un peer que se vuelve lento), y al menos una pieza y dos trozos (`peers.min_pieces`, `peers.min_inflight`). Lo que un peer tiene pendiente de mandarnos también retrasa sus avisos de piezas nuevas (HAVE, MYINFO), que van detrás por la misma conexión; con un peer lento y muchas peticiones, el directo parecería parado aunque no lo esté: un peer nuevo, del que no se sabe nada, se toma por tan rápido como el del medio, para que pueda demostrar lo que hace;
 - la pieza que toca reproducir se pide también a otro peer (lo que falte de ella, el primero en su cola), y al que llegue después se le cancela, cuando lleva más de medio segundo (`peers.urgent_min`) y lo que le queda tardaría el doble (`peers.urgent_factor`) en su peer que en el mejor de los otros, o cuando ya tarda el doble de lo que ese peer suele tardar: es relativo, así que a un peer lento no se le espera solo por ser lento, y a uno rápido no se le quita la pieza por una décima;
 - a un peer que tarda (se le acaba el tiempo, `peers.request_timeout`, o se le adelanta otro) le sube un contador; si llega a 10 seguidas (`peers.kick_slow`) y hay otros peers con piezas, se le cuelga. Nunca al emisor.
 
@@ -296,7 +297,7 @@ Un peer rápido que deja de entregar ve bajar su velocidad medida y recibe menos
 
 ```bash
 uv run python contrib/simulate.py --runs 12 --minutes 10
-uv run python contrib/simulate.py --only pauses --variants default "backlog 2"
+uv run python contrib/simulate.py --only pauses --variants default "backlog 4 (old)"
 ```
 
 Con las pausas del emisor no hay ajuste del reparto que ayude: solo el colchón. Con pausas de media $d$ segundos y un colchón de $B$, cada pausa para la imagen con probabilidad $e^{-B/d}$, y después de un parón el colchón crece hasta lo que duró la pausa. La simulación coincide con ese modelo.

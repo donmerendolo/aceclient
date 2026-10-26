@@ -1,3 +1,4 @@
+import math
 from types import SimpleNamespace
 
 from aceclient.config import cfg
@@ -47,7 +48,7 @@ def test_fast_peers_get_more_pieces_and_the_next_one():
     s = pieces([fast, slow])
     s.request_missing([slow, fast], 129, now=10.0)
     assert fast.asked[0][0] == 100  # the piece due first goes to the fast one
-    assert len(fast.pending) == 8  # 4 s of 1 MB/s in 512 KiB pieces
+    assert len(fast.pending) == 4  # 2 s of 1 MB/s in 512 KiB pieces
     assert len(slow.pending) == 1
 
 
@@ -95,8 +96,8 @@ def test_slow_peers_get_few_chunk_requests_at_once():
     )
     s = pieces([fast, slow, new])
     s.request_missing([fast, slow, new], 129, now=1.0)
-    assert fast.inflight_cap == 2 + 256  # 4 s of 1 MiB/s in 16 KiB chunks
-    assert slow.inflight_cap == 2 + 2 and new.inflight_cap == 2
+    assert fast.inflight_cap == 2 + 128  # 2 s of 1 MiB/s in 16 KiB chunks
+    assert slow.inflight_cap == 2 + 1 and new.inflight_cap == 2  # 2 s of 8 KiB/s
 
 
 def test_a_slow_peer_is_not_waited_on_just_because_it_is_slow():
@@ -199,3 +200,32 @@ def test_a_piece_late_on_two_peers_is_asked_of_a_third():
     a.pending[100], b.pending[100] = 0.0, 1.0  # both asked, neither delivers
     s.request_missing([a, b, c], 129, now=10.0)
     assert c.asked[0][0] == 100
+
+
+def test_the_window_covers_the_cushion_at_the_measured_pace():
+    s = pieces([])
+    want = cfg.stream.start_behind + cfg.peers.backlog
+    s.secs = lambda: 0.4  # short pieces: more of them
+    assert s.window() == math.ceil(want / 0.4)
+    s.secs = lambda: 2.0
+    assert s.window() == math.ceil(want / 2.0)
+
+
+def test_the_forwarded_port_is_renewed_at_half_the_lifetime_granted(monkeypatch):
+    import struct
+
+    from aceclient import listen
+
+    def natpmp(gateway, source, request, reply_len, what):
+        if request[1] == 0:  # public address
+            return struct.pack(">BBHI", 0, 128, 0, 0) + bytes([198, 51, 100, 7])
+        # the gateway grants 30 s, less than asked for
+        return struct.pack(">BBHIHHI", 0, 130, 0, 0, 8621, 40000, 30)
+
+    monkeypatch.setattr(listen, "natpmp", natpmp)
+    assert listen.forward("10.2.0.1", "10.2.0.2", 8621) == (
+        "198.51.100.7",
+        40000,
+        8621,
+        30,
+    )

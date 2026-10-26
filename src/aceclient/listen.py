@@ -45,7 +45,8 @@ def natpmp(gateway, source, request, reply_len, what):
 
 def forward(gateway, source, internal, public=0):
     """Ask the gateway to forward a public TCP port (`public` if it can, else any)
-    to `internal` on our side; returns (public IP, public port, internal port)."""
+    to `internal` on our side; returns (public IP, public port, internal port,
+    seconds the gateway grants it for)."""
     reply = natpmp(
         gateway, source, struct.pack(">BB", 0, 0), 12, "asking for the public address"
     )
@@ -58,8 +59,8 @@ def forward(gateway, source, internal, public=0):
     reply = natpmp(
         gateway, source, request, 16, f"asking to forward a port to {internal}"
     )
-    internal, public = struct.unpack(">HH", reply[8:12])
-    return public_ip, public, internal
+    internal, public, lifetime = struct.unpack(">HHI", reply[8:16])
+    return public_ip, public, internal, lifetime
 
 
 class Listener:
@@ -85,7 +86,7 @@ class Listener:
                     moved = fixed and self.local_port != fixed
                     if not self.server or self.address != cfg.vpn.source or moved:
                         await self.start(cfg.vpn.source)
-                    public_ip, port, internal = await asyncio.to_thread(
+                    public_ip, port, internal, lifetime = await asyncio.to_thread(
                         forward,
                         cfg.vpn.gateway,
                         cfg.vpn.source,
@@ -107,7 +108,9 @@ class Listener:
                             self.local_port,
                         )
                     self.public_ip, self.port = public_ip, port
-                    renew_at = time.monotonic() + cfg.vpn.mapping_renew
+                    # at half the lifetime granted, as RFC 6886 says (it may be
+                    # less than we asked for)
+                    renew_at = time.monotonic() + max(1, lifetime) / 2
                 except (OSError, ConnectionError) as e:
                     log.warning("port forwarding via %s failed: %r", cfg.vpn.gateway, e)
                     await self.stop()

@@ -3,6 +3,7 @@
 import asyncio
 import collections
 import logging
+import math
 import time
 
 from .config import cfg
@@ -23,6 +24,7 @@ class Output:
 
     def __init__(self, name=""):
         self.name = name  # for the log
+        self.secs = lambda: 1.0  # seconds per piece: the channel sets the measured one
         self.queues = {}  # viewer's queue -> when it last took something from it
         self.recent = collections.deque()  # (when, data) sent in the last seconds
         s = cfg.stream
@@ -84,12 +86,16 @@ class Output:
             # a viewer may fall behind for a while (players pause reading when they
             # reset on a timestamp jump, as emitters bursts arrive): only one that
             # stopped reading, or would need too much memory, is cut loose
-            if q.qsize() >= cfg.stream.output_backlog:
+            if q.qsize() >= self.backlog():
                 self.drop(q, f"too slow: {q.qsize()} pieces waiting")
             elif q.qsize() and now - read_at > cfg.stream.dead_after:
                 self.drop(q, f"stopped reading {now - read_at:.0f}s ago")
             else:
                 q.put_nowait(data)
+
+    def backlog(self):
+        """Pieces a viewer may have waiting: stream.viewer_backlog seconds of them."""
+        return max(2, math.ceil(cfg.stream.viewer_backlog / self.secs()))
 
     def repeating_for(self, now):
         """Seconds the stream has gone out with only frames already sent."""
@@ -135,7 +141,7 @@ class Output:
 
     async def consume(self, send):
         q = asyncio.Queue()
-        for _, data in list(self.recent)[-(cfg.stream.output_backlog - 1) :]:
+        for _, data in list(self.recent)[-(self.backlog() - 1) :]:
             q.put_nowait(data)
         self.queues[q] = time.monotonic()
 
@@ -175,6 +181,7 @@ class Channel:
         )
         log.warning("%s: %s", t.content_id[:8], describe(index, t.infohash))
         swarm = Swarm(t, parse_peers(cfg.peers.extra), self.out)
+        self.out.secs = swarm.pace.secs
         self.task = asyncio.create_task(swarm.run())
         self.task.add_done_callback(self.ended)
 
