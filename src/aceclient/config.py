@@ -169,6 +169,13 @@ class Playlists:
     # systemd's StateDirectory=) if there is one, else they live in memory only
     cache_file: str = ""
     outage_backoff: float = 60.0  # resolver servers failing: pause resolving this long
+    refresh_every: float = (
+        600.0  # seconds between passes over the lists in the background
+    )
+    # fetch the transport file of every listed id, not only of the channels opened
+    keep_transports: bool = True
+    transport_every: float = 2.0  # seconds between those requests (doubled per failure)
+    transport_max_wait: float = 900.0  # the longest the doubling goes
 
 
 @dataclass
@@ -270,6 +277,8 @@ def validate(s):
         raise ValueError(f"log.level must be one of {', '.join(LEVELS)}")
     if s.vpn.port_forwarding and not s.vpn.source:
         raise ValueError("vpn.port_forwarding needs vpn.source (the tunnel address)")
+    if s.playlists.transport_every <= 0 or s.playlists.refresh_every <= 0:
+        raise ValueError("playlists.transport_every and refresh_every must be > 0")
     if bad := [p for p in s.peers.extra if not re.fullmatch(r".+:\d+", p)]:
         raise ValueError(f"peers must be HOST:PORT, got {bad}")
     return s

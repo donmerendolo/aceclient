@@ -1,7 +1,10 @@
+import asyncio
+import time
+
 import pytest
 
 from aceclient import playlist
-from aceclient.transport import UnknownContentId
+from aceclient.transport import ResolveFailed, UnknownContentId, retry_after
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 LIVE_A, LIVE_C = "1" * 40, "3" * 40
@@ -112,3 +115,74 @@ def test_same_id_resolved_once_across_lists(monkeypatch):
         t.join()
     assert calls == [A]
     assert results == [{A: None}] * 5
+
+
+def run_transports(monkeypatch, fake, listed):
+    """Run keep_transports over listed ids with a fake transport_for, which returns
+    True once the test has seen enough."""
+    from aceclient.config import cfg
+
+    monkeypatch.setattr(cfg.playlists, "transport_every", 0.001)
+    monkeypatch.setattr(playlist, "_listed", set(listed))
+    monkeypatch.setattr(playlist, "_unknown_at", {})
+    fetched = set()
+    monkeypatch.setattr(playlist, "have_transport", fetched.__contains__)
+
+    async def run():
+        done = asyncio.Event()
+
+        def call(cid):
+            try:
+                fake(cid, fetched)
+            finally:
+                if fake.enough(fetched):
+                    done.set()
+
+        monkeypatch.setattr(playlist, "transport_for", call)
+        task = asyncio.create_task(playlist.keep_transports())
+        await done.wait()
+        task.cancel()
+
+    asyncio.run(asyncio.wait_for(run(), 2))
+
+
+def test_fetches_every_listed_transport(monkeypatch):
+    asked = []
+
+    def fake(cid, fetched):
+        asked.append(cid)
+        if cid == B:
+            raise UnknownContentId(cid)
+        fetched.add(cid)
+
+    fake.enough = lambda fetched: len(asked) == 3
+    run_transports(monkeypatch, fake, [A, B, C])
+    assert asked == [A, B, C]  # in order, once each
+    assert playlist.missing_transports() == []  # B is unknown: not asked again yet
+
+
+def test_transports_back_off_as_asked(monkeypatch):
+    def fake(cid, fetched):
+        raise ResolveFailed("busy", retry_after=30.0)
+
+    fake.enough = lambda fetched: True
+    run_transports(monkeypatch, fake, [A])
+    # the server asked for 30s: neither the lists nor this ask before that
+    assert playlist._resolver_down_until - time.monotonic() > 25
+    assert playlist.infohash_of(B) is None
+
+
+def test_retry_after():
+    import email.message
+    import urllib.error
+
+    def err(code, value):
+        h = email.message.Message()
+        if value is not None:
+            h["Retry-After"] = value
+        return urllib.error.HTTPError("http://x", code, "", h, None)
+
+    assert retry_after(err(429, "12")) == 12.0
+    assert retry_after(err(503, "Wed, 21 Oct 2015 07:28:00 GMT")) is None
+    assert retry_after(err(404, "12")) is None
+    assert retry_after(ValueError()) is None

@@ -18,7 +18,13 @@ import time
 from .config import cfg
 from .index import live_index
 from .net import http_get
-from .transport import Transport, UnknownContentId, transport_for
+from .transport import (
+    ResolveFailed,
+    Transport,
+    UnknownContentId,
+    have_transport,
+    transport_for,
+)
 
 log = logging.getLogger("ace")
 
@@ -33,6 +39,8 @@ _pool, _pool_size = None, 0
 _inflight = {}  # content id -> Future of its resolution
 _lock = threading.RLock()  # RLock: a finished future's callback runs right away
 _resolver_down_until = 0.0
+_listed = set()  # content ids in the configured lists, as last read
+_unknown_at = {}  # content id -> when no server knew it, for keep_transports
 
 
 def cache_file():
@@ -104,13 +112,15 @@ def infohash_of(cid):
     except (UnknownContentId, ValueError):  # unknown id, or not a live stream
         infohash = None
     except Exception as e:  # noqa: BLE001 - servers unreachable: ask again later
+        # a server asking for a longer pause gets it
+        pause = max(cfg.playlists.outage_backoff, getattr(e, "retry_after", 0) or 0)
         log.info(
             "content id %s: %r; resolving paused for %.0fs",
             cid,
             e,
-            cfg.playlists.outage_backoff,
+            pause,
         )
-        _resolver_down_until = time.monotonic() + cfg.playlists.outage_backoff
+        _resolver_down_until = time.monotonic() + pause
         return None
     _infohashes[cid] = (infohash, time.monotonic())
     return infohash
@@ -195,16 +205,76 @@ def live_only(text, name):
     return "\n".join([*out, *trailer]) + "\n"
 
 
-async def keep_warm(every=600.0):
+async def keep_warm():
     """Filter every configured playlist now and then, so the content ids in them
     are already resolved when Dispatcharr asks (the first pass can take a while)."""
     while True:
-        for name in list(cfg.playlists.sources) if cfg.playlists.filter else []:
+        for name in list(cfg.playlists.sources):
             try:
                 await asyncio.to_thread(playlist, name)
             except Exception as e:  # noqa: BLE001 - retried on the next pass
                 log.warning("playlist %s: %r", name, e)
-        await asyncio.sleep(every)
+        await asyncio.sleep(cfg.playlists.refresh_every)
+
+
+def missing_transports():
+    """Listed ids whose transport file we don't have and that are worth asking for."""
+    now = time.monotonic()
+    return sorted(
+        cid
+        for cid in _listed
+        if not have_transport(cid)
+        and now - _unknown_at.get(cid, -1e18) >= cfg.playlists.unknown_retry
+    )
+
+
+async def keep_transports():
+    """Fetch the transport file of every id in the lists, not only of the channels
+    opened, one at a time: `transport_every` seconds apart, twice as long after each
+    failure (up to `transport_max_wait`), or what a server asks for with
+    Retry-After. A pause it sets also holds the lists' own resolving, and the other
+    way round: both ask the same servers."""
+    global _resolver_down_until
+    failures, said = 0, None
+    while True:
+        await asyncio.sleep(cfg.playlists.transport_every)
+        if not cfg.playlists.keep_transports:
+            continue
+        if (wait := _resolver_down_until - time.monotonic()) > 0:
+            await asyncio.sleep(wait)
+            continue
+        todo = missing_transports()
+        if len(todo) != said and todo:
+            log.info("transport files: %d listed ids still to fetch", len(todo))
+        said = len(todo)
+        if not todo:
+            continue
+        cid = todo[0]
+        try:
+            await asyncio.to_thread(transport_for, cid)
+        except UnknownContentId:
+            _unknown_at[cid] = time.monotonic()
+        except ValueError:  # resolved, but not a live stream: nothing to keep
+            _unknown_at[cid] = time.monotonic()
+        except Exception as e:  # noqa: BLE001 - servers failing: back off
+            failures += 1
+            asked = (
+                getattr(e, "retry_after", None)
+                if isinstance(e, ResolveFailed)
+                else None
+            )
+            pause = (
+                asked
+                if asked is not None
+                else min(
+                    cfg.playlists.transport_max_wait,
+                    cfg.playlists.transport_every * 2**failures,
+                )
+            )
+            log.info("transport file of %s: %r; next try in %.0fs", cid, e, pause)
+            _resolver_down_until = max(_resolver_down_until, time.monotonic() + pause)
+            continue
+        failures = 0
 
 
 def playlist(name):
@@ -218,4 +288,5 @@ def playlist(name):
     else:
         with open(source, encoding="utf-8", errors="replace") as f:
             text = f.read()
+    _listed.update(m.group(1).lower() for m in CONTENT_ID.finditer(text))
     return live_only(text, name) if cfg.playlists.filter else text

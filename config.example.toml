@@ -195,6 +195,15 @@ unknown_retry = 21600.0
 cache_file = ""
 # resolver servers failing: stop resolving ids for this long
 outage_backoff = 60.0
+# seconds between background passes over the lists
+refresh_every = 600.0
+# fetch the transport file of every id in the lists (not only of the channels
+# opened), one at a time, kept in $STATE_DIRECTORY/transports
+keep_transports = true
+# seconds between those requests; doubled after each failure, up to
+# transport_max_wait, unless a server asks for a wait with Retry-After
+transport_every = 2.0
+transport_max_wait = 900.0
 
 # name = "URL or file of an M3U with Ace channels"; each one is served
 # at /ace/playlist/<name>.m3u with only the channels that are live

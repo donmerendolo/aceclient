@@ -4,8 +4,10 @@ import base64
 import contextlib
 import hashlib
 import logging
+import os
 import random
 import re
+import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
 
@@ -110,6 +112,25 @@ class UnknownContentId(RuntimeError):
     """The servers answered, and none of them knows this id."""
 
 
+class ResolveFailed(RuntimeError):
+    """No server gave a usable answer. retry_after: the longest wait a server asked
+    for (429/503 with Retry-After, in seconds), or None if none did."""
+
+    def __init__(self, msg, retry_after=None):
+        super().__init__(msg)
+        self.retry_after = retry_after
+
+
+def retry_after(e):
+    """Seconds a server asked us to wait before asking again, or None."""
+    if not isinstance(e, urllib.error.HTTPError) or e.code not in (429, 503):
+        return None
+    try:
+        return max(0.0, float(e.headers.get("Retry-After", "")))
+    except ValueError:  # absent, or an HTTP date: no usable number
+        return None
+
+
 def resolve_content_id(cid):
     r = str(random.getrandbits(63))
     q = {
@@ -124,6 +145,7 @@ def resolve_content_id(cid):
     ).hexdigest()
     unknown = 0  # servers that answered with nothing: they don't know the id
     failed = 0  # servers we got no usable answer from (down, timeout, bad reply)
+    wait = None  # the longest Retry-After any of them sent
     for host in RESOLVE_HOSTS:
         text = ""
         try:
@@ -156,6 +178,8 @@ def resolve_content_id(cid):
                 )
         except Exception as e:  # noqa: BLE001 - any failure: try the next host
             failed += 1
+            if (w := retry_after(e)) is not None:
+                wait = max(wait or 0.0, w)
             # unknown ids get an empty answer from every host: keep that out of the
             # default log, the final error says it once
             log.debug(
@@ -168,9 +192,12 @@ def resolve_content_id(cid):
         return raw
     if unknown >= 2 or (unknown and not failed):
         raise UnknownContentId(f"cannot resolve content id {cid} (no server knows it)")
-    raise RuntimeError(
+    raise ResolveFailed(
         f"cannot resolve content id {cid} ({failed} servers failed, "
-        f"{unknown} don't know it)"
+        f"{unknown} don't know it"
+        + (f", asked to wait {wait:.0f}s" if wait is not None else "")
+        + ")",
+        wait,
     )
 
 
@@ -200,6 +227,12 @@ def transport_for(cid):
                 log.warning("can't keep the transport file of %s: %r", cid, e)
     _transports[cid] = raw
     return raw
+
+
+def have_transport(cid):
+    """Whether the transport file of this id is already kept (no request needed)."""
+    path = state_path(f"transports/{cid}.acelive")
+    return cid in _transports or bool(path and os.path.exists(path))
 
 
 def content_id(src):
