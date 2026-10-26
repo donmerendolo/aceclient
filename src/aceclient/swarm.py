@@ -766,25 +766,21 @@ class Swarm:
         # if those come back further on; if they don't, it is the emitter, and
         # the others are better kept.
         if s.reconnected_edge is None and s.still >= cfg.stream.stall_resync:
-            up = [p for p in self.connected.values() if p.since is not None]
-            up.sort(key=lambda p: p.got_bytes, reverse=True)
+            up = self.reconnectable()
             probe = up[: max(1, cfg.stream.reconnect_probe)]
-            log.info(
-                "%s: live edge stuck for %.0fs on all %d peers: reconnecting to %d",
-                self.t.content_id[:8],
-                s.still,
-                len(up),
-                len(probe),
-            )
             s.reconnected_edge, s.reconnected_at = s.top_edge, now
             s.probed = {p.addr for p in probe}
-            self.reconnect(probe, now)
+            if probe:
+                log.info(
+                    "%s: live edge stuck for %.0fs on all %d peers: reconnecting to %d",
+                    self.t.content_id[:8],
+                    s.still,
+                    len(up),
+                    len(probe),
+                )
+                self.reconnect(probe, now)
         elif s.stale_jump and not s.all_reconnected:
-            rest = [
-                p
-                for p in self.connected.values()
-                if p.since is not None and p.addr not in s.probed
-            ]
+            rest = [p for p in self.reconnectable() if p.addr not in s.probed]
             s.all_reconnected = True
             if rest:
                 log.info(
@@ -795,6 +791,18 @@ class Swarm:
                     len(rest),
                 )
                 self.reconnect(rest, now)
+
+    def reconnectable(self):
+        """Connected peers we may hang up on to reconnect, those we get most from
+        first. Never the emitter: nobody has a piece before it does, so its HAVEs
+        are the real live edge even while it sends us nothing, and a busy source
+        may not take us back."""
+        up = [
+            p
+            for p in self.connected.values()
+            if p.since is not None and not p.is_emitter
+        ]
+        return sorted(up, key=lambda p: p.got_bytes, reverse=True)
 
     def reconnect(self, peers, now):
         for p in peers:

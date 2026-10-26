@@ -138,13 +138,15 @@ class Conn:
     def __init__(self, name, got):
         self.addr, self.got_bytes, self.since, self.kicked = (name, 1), got, 0.0, 0
         self.have, self.choked, self.pending = {1}, False, {}
+        self.is_emitter = False
 
     def kick(self):
         self.kicked += 1
 
 
 def test_a_stuck_edge_reconnects_a_few_first_and_the_rest_only_if_they_help():
-    peers = [Conn(f"p{i}", got) for i, got in enumerate([50, 900, 10, 700, 5])]
+    peers = [Conn(f"p{i}", got) for i, got in enumerate([50, 900, 10, 700, 5, 990])]
+    peers[-1].is_emitter = True  # the one we get most from, and never reconnected
     s = SimpleNamespace(
         emitted_any=True,
         emitted_at=0.0,
@@ -156,9 +158,21 @@ def test_a_stuck_edge_reconnects_a_few_first_and_the_rest_only_if_they_help():
         stall_threshold=lambda secs: 2.0,
     )
     s.reconnect = lambda ps, now: Swarm.reconnect(s, ps, now)
+    s.reconnectable = lambda: Swarm.reconnectable(s)
     s.stall.still = 20.0
     Swarm.watch_stall(s, peers, 12, 20.0, 1.0)
-    assert [p.kicked for p in peers] == [0, 1, 0, 1, 0]  # the two we get most from
+    assert [p.kicked for p in peers] == [0, 1, 0, 1, 0, 0]  # the two we get most from
     s.stall.stale_jump = 30  # they came back with the edge further on
     Swarm.watch_stall(s, peers, 42, 22.0, 1.0)
-    assert [p.kicked for p in peers] == [1, 1, 1, 1, 1]
+    assert [p.kicked for p in peers] == [1, 1, 1, 1, 1, 0]
+
+
+def test_the_emitter_is_never_hung_up_on_for_being_slow():
+    emitter, fast, slow = (FakePeer(n, 0) for n in ("emitter", "fast", "slow"))
+    emitter.is_emitter = True
+    for p, got in ((emitter, 900), (fast, 500), (slow, 10)):
+        p.since, p.got_bytes = 0.0, got
+    s = swarm([emitter, fast, slow])
+    emitter.slow = cfg.peers.kick_slow
+    s.too_slow(emitter)
+    assert not emitter.closed
