@@ -18,10 +18,13 @@ Without a listing, channels are grouped by the key their emitter signs with
 
 import collections
 import hashlib
+import itertools
 import json
 import os
 import re
+import shutil
 import sys
+import textwrap
 
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
@@ -109,20 +112,47 @@ def main():
         print()
 
 
+def table(rows, fixed, rule="─"):
+    """Rows of cells as a table no wider than the terminal: the columns of width
+    None share what's left, and cells wrap onto as many lines as they need."""
+    width = shutil.get_terminal_size((100, 24)).columns
+    gap = 2
+    free = width - sum(w or 0 for w in fixed) - gap * (len(fixed) - 1)
+    flex = sum(w is None for w in fixed)
+    widths = [w or max(12, free // flex) for w in fixed]
+    out = []
+    for row in rows:
+        cells = [
+            [ln for part in str(c).split("\n") for ln in textwrap.wrap(part, w) or [""]]
+            for c, w in zip(row, widths, strict=True)
+        ]
+        for line in itertools.zip_longest(*cells, fillvalue=""):
+            out.append(
+                (" " * gap)
+                .join(f"{c:<{w}}" for c, w in zip(line, widths, strict=True))
+                .rstrip()
+            )
+        out.append(rule * min(width, sum(widths) + gap * (len(widths) - 1)))
+    return "\n".join(out)
+
+
 def by_list(listed, known, emitters):
     origins = collections.defaultdict(collections.Counter)  # list -> {tag: n}
-    current = None
+    rows = collections.defaultdict(list)  # list -> table rows
     for lst, cid, shown in listed:
-        if lst != current:
-            current = lst
-            print(f"== {lst}")
         t = known.get(cid)
-        own = t.name.strip() if t else "(not resolved by aceclient yet)"
-        tag = tag_of(own) if t else "?"
-        origins[lst][tag] += 1
-        seen = ", ".join(sorted(emitters.get(cid[:8], ()))) or "-"
-        print(f"   {cid[:8]}  {shown[:34]:<34}  {tag[:22]:<22}  {own[:50]:<50}  {seen}")
-    print("\n== where each list's channels come from (publisher's tag)")
+        own = t.name.strip() if t else "(not resolved yet)"
+        origins[lst][tag_of(own) if t else "?"] += 1
+        seen = "\n".join(sorted(emitters.get(cid[:8], ()))) or "-"
+        rows[lst].append((cid[:8], shown, own, seen))
+    head = ("id", "name in the list", "publisher's name", "emitter seen")
+    fixed = (8, None, None, 21)  # an "ip:port" fits 21
+    for lst, body in rows.items():
+        print(f"\n== {lst}: {len(body)} channels")
+        print(table([head], fixed, "═"))
+        print(table(body, fixed))
+    print("\n== where each list's channels come from")
+    print("   (publisher's tag, guessed from the name it gave the channel)")
     for lst, tags in origins.items():
         print(f"   {lst}: " + ", ".join(f"{t} {n}" for t, n in tags.most_common()))
 
