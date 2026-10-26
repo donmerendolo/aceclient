@@ -191,7 +191,7 @@ Para actualizar, como tu usuario y sin `sudo` (uv está en tu `PATH`, no en el d
 /opt/aceclient/contrib/update.sh
 ```
 
-Si `/opt/aceclient` se clonó de una copia local, el script hace `git pull` primero en esa copia. Después hace `git pull` en `/opt/aceclient`, sincroniza el entorno con uv y reinicia el servicio. Si han cambiado `aceclient.nft`, `aceclient.service` o `resolv.conf`, avisa en vez de sobrescribirlos, porque tus copias instaladas están adaptadas a mano. Equivale a:
+Si `/opt/aceclient` se clonó de una copia local, el script hace `git pull` primero en esa copia. Después hace `git pull` en `/opt/aceclient`, sincroniza el entorno con uv y reinicia el servicio. Si han cambiado `aceclient.nft`, `aceclient.service` o `resolv.conf`, avisa en vez de sobrescribirlos, porque tus copias instaladas están adaptadas a mano. Si tu config tiene ajustes que la versión nueva ya no usa, los lista y te da el comando para quitarlos con sus comentarios (`contrib/prune_config.py`); aceclient los ignora con un aviso mientras sigan ahí. Equivale a:
 
 ```bash
 cd /opt/aceclient && sudo git pull

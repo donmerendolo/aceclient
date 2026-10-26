@@ -1,7 +1,8 @@
 #!/bin/sh
 # Update the installed service: pull, sync its venv, restart.
 #   contrib/update.sh            (as your user, not with sudo: uv lives in your PATH)
-# DIR: where it is installed (default /opt/aceclient).
+# DIR: where it is installed (default /opt/aceclient); CONFIG: its config file
+# (default /etc/aceclient/config.toml).
 set -eu
 DIR=${DIR:-/opt/aceclient}
 UV=$(command -v uv) || { echo "uv is not in your PATH" >&2; exit 1; }
@@ -22,6 +23,14 @@ sudo env UV_PYTHON_INSTALL_DIR="$DIR/.python" UV_PYTHON_PREFERENCE=only-managed 
 	"$UV" sync --frozen --no-dev
 sudo systemctl restart aceclient
 echo "aceclient: $(here log --oneline -1)"
+
+# settings the new version no longer uses: say which, and how to take them out
+CONFIG=${CONFIG:-/etc/aceclient/config.toml}
+prune="$DIR/.venv/bin/python $DIR/contrib/prune_config.py"
+if [ -f "$CONFIG" ] && ! sudo $prune --check "$CONFIG"; then
+	echo "to take them out of $CONFIG (with their comments):"
+	echo "  sudo $prune $CONFIG"
+fi
 
 # the installed copies of these were adapted by hand (interface, LAN, port...):
 # never overwritten, only pointed out
