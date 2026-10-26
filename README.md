@@ -254,6 +254,15 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 
 El bitrate que declara el canal suele no ser el real. aceclient mide el ritmo con la hora a la que el emisor hizo cada pieza (va en cada mensaje PIECE): tiempo entre piezas hechas en el último minuto de su reloj (`stream.pace_window`), y lo sigue midiendo todo el rato. Así una ráfaga (un emisor recuperando lo que se le atascó) y la pausa de antes se compensan, en vez de que la primera medida se quede para siempre. De ese ritmo salen cuántas piezas son `start_behind`, los umbrales de parón y los segundos de `peers.lagging`.
 
+## De qué emisor sale cada canal
+
+Cada fichero de transporte lleva la clave pública con la que el emisor firma sus piezas: canales con la misma clave salen del mismo emisor (u operador), se llamen como se llamen. `contrib/sources.py` agrupa así los canales que aceclient conoce (los de `/var/lib/aceclient/transports`) y añade las direcciones de emisor que aparecen en el log:
+
+```bash
+sudo journalctl -u aceclient --no-pager -o cat \
+  | sudo -u aceclient /opt/aceclient/.venv/bin/python /opt/aceclient/contrib/sources.py
+```
+
 ## Reparto de piezas
 
 Como el motor oficial (los nombres de sus métodos en `live.so`, y el descargador de torrents de Ace, que sí se puede leer, siguen este esquema):
