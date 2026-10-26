@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sys
 import textwrap
 
@@ -158,4 +159,5 @@ def by_list(listed, known, emitters):
 
 
 if __name__ == "__main__":
+    signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # `| less`, quit: no traceback
     main()
