@@ -2,7 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from aceclient.swarm import Stall
+from aceclient.stall import Stall, Stalls
 
 
 def peer(have, choked=False, pending=()):
@@ -99,13 +99,13 @@ def test_peers_saying_there_are_newer_pieces_means_stale_connections():
 
 
 def test_bursty_emitters_raise_the_stall_threshold():
-    from aceclient.swarm import Swarm
-
-    s = SimpleNamespace(edge_gaps=[0.1, 2.8] * 15)  # pieces come in bursts every 2.8 s
-    threshold = Swarm.stall_threshold(s, 0.7)
+    s = Stalls(None, None, None, {}, None, 0.0)
+    s.edge_gaps.extend([0.1, 2.8] * 15)  # pieces come in bursts every 2.8 s
+    threshold = s.threshold(0.7)
     assert 4 < threshold <= 8
-    s.edge_gaps = [0.7] * 29 + [40.0]  # one long freeze doesn't inflate it
-    assert Swarm.stall_threshold(s, 0.7) == pytest.approx(2.1)
+    s.edge_gaps.clear()
+    s.edge_gaps.extend([0.7] * 29 + [40.0])  # one long freeze doesn't inflate it
+    assert s.threshold(0.7) == pytest.approx(2.1)
 
 
 def test_myinfo_and_handshake_come_from_the_same_stats():

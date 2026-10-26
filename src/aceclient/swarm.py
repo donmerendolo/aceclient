@@ -3,7 +3,6 @@
 import asyncio
 import collections
 import concurrent.futures
-import dataclasses
 import hashlib
 import json
 import logging
@@ -22,6 +21,7 @@ from .listen import listener, swarms
 from .pace import Pace
 from .peer import HAVE, LOST, Duplicate, Peer
 from .schedule import Pieces
+from .stall import Stalls
 from .trackers import announce
 from .transport import ENGINE_CODE
 
@@ -98,115 +98,6 @@ class ChannelDead(Exception):
     pass
 
 
-@dataclasses.dataclass
-class Stall:
-    """The output stopped: what we saw meanwhile, to say whose fault it was."""
-
-    since: float  # when the last piece went out
-    piece: int  # the piece we were waiting for
-    edge: int  # live edge then
-    received: int  # bytes received then
-    peers: int = 0  # most peers with pieces seen meanwhile
-    top_edge: int = 0  # furthest live edge seen meanwhile
-    edge_moved_at: float = 0.0  # when the live edge last moved forward
-    still: float = 0.0  # longest time the live edge stood still meanwhile
-    offered: bool = False  # some unchoked peer had the piece at some point
-    asked: bool = False  # and we requested it
-    reconnected_edge: int | None = None  # live edge when we reconnected to peers
-    reconnected_at: float = 0.0
-    stale_jump: int = 0  # how far ahead the fresh connections put the edge at once
-    emitter: bool = False  # the emitter itself was one of the peers
-    told: int = 0  # newest piece peers said exists in their MYINFO stats
-    told_edge: int = 0  # live edge from their HAVEs when they said so
-    probed: set = dataclasses.field(default_factory=set)  # reconnected to first
-    all_reconnected: bool = False  # the rest too, after the first came back ahead
-
-    def __post_init__(self):
-        self.top_edge, self.edge_moved_at = self.edge, self.since
-
-    def update(self, peers, newest, piece, now):
-        self.peers = max(self.peers, len(peers))
-        self.emitter |= any(getattr(p, "is_emitter", False) for p in peers)
-        told = [n for p in peers if (n := getattr(p, "newest_known", None))]
-        if told and max(told) - newest > self.told - self.told_edge:
-            self.told, self.told_edge = max(told), newest
-        if newest > self.top_edge:
-            self.top_edge, self.edge_moved_at = newest, now
-        self.still = max(self.still, now - self.edge_moved_at)
-        # fresh connections tell us right away (their first message lists their
-        # pieces) what the stale ones didn't; a stopped emitter that resumes only
-        # moves the edge later, and gradually or in a burst of its own
-        if (
-            self.reconnected_edge is not None
-            and not self.stale_jump
-            and now - self.reconnected_at <= cfg.stream.reconnect_window
-            and newest > self.reconnected_edge + 2
-        ):
-            self.stale_jump = newest - self.reconnected_edge
-        self.offered |= any(not p.choked and piece in p.have for p in peers)
-        self.asked |= any(piece in p.pending for p in peers)
-
-    def cause(self, received, secs, needed, piece_secs, made_gap=None):
-        """Why the output stopped, in a few words. made_gap: the longest gap, by
-        the source's clock, between making the pieces around the stall."""
-        moved = self.top_edge - self.edge
-        rate = (received - self.received) / secs / 1e3
-        if not self.peers:
-            return "no peers: every peer with pieces was gone"
-        # MYINFO keeps coming every second: peers that say there are newer pieces
-        # than they have told us about (HAVE) are lagging or stale, not the emitter
-        if self.told - self.told_edge > 2:
-            return (
-                f"stale peer connections: the live edge stood still for "
-                f"{self.still:.1f}s here, while the peers' own stats said piece "
-                f"{self.told} existed, {self.told - self.told_edge} pieces further on"
-            )
-        if self.stale_jump:
-            return (
-                f"stale peer connections: the live edge stood still for "
-                f"{self.still:.1f}s on the peers we had, and reconnecting found it "
-                f"{self.stale_jump} pieces further on"
-            )
-        # the source making nothing: the live edge stands still. (It still looks
-        # like a piece "offered" past the edge: sources announce the piece they are
-        # filling. And when it resumes it may catch up in a burst, so what counts
-        # is how long the edge stood still, not how far it got in the end.)
-        if self.still >= max(secs / 2, 3 * piece_secs):
-            if made_gap is not None and made_gap < self.still / 2:
-                return (
-                    f"late news: the live edge stood still for {self.still:.1f}s "
-                    f"here, but the source made those pieces on time (its own "
-                    f"clock shows no gap over {made_gap:.1f}s): they reached us "
-                    f"late, through slow or stale connections ({self.peers} peers)"
-                )
-            if self.emitter:
-                return (
-                    f"emitter: the live edge stood still for {self.still:.1f}s, "
-                    f"and the emitter itself was one of our {self.peers} peers "
-                    f"(a new piece is due every {piece_secs:.1f}s)"
-                )
-            if self.peers == 1:  # we only see the edge through peers
-                return (
-                    f"emitter, or our only peer: the live edge stood still for "
-                    f"{self.still:.1f}s (a new piece is due every {piece_secs:.1f}s)"
-                )
-            return (
-                f"emitter: the live edge stood still for {self.still:.1f}s on all "
-                f"{self.peers} peers (a new piece is due every {piece_secs:.1f}s)"
-            )
-        if not self.offered:
-            return (
-                f"peers: the live edge moved {moved} pieces but no unchoked peer "
-                f"had piece {self.piece} ({self.peers} peers)"
-            )
-        return (
-            f"download: piece {self.piece} was offered"
-            f"{' and asked for' if self.asked else ''} but came late; "
-            f"got {rate:.0f} KB/s meanwhile, the stream needs {needed:.0f} KB/s "
-            f"({self.peers} peers)"
-        )
-
-
 _good_peers = None  # infohash hex -> ["host:port", ...], loaded on first use
 
 
@@ -267,21 +158,22 @@ class Swarm:
             {},
             {},
         )  # failed: addr -> time
+        self.opened_at = time.monotonic()
         self.pieces = Pieces(transport, self.connected, self.pace.secs, self.keep)
+        self.stalls = Stalls(
+            transport,
+            self.pace,
+            self.pieces,
+            self.connected,
+            self.reconnect,
+            self.opened_at,
+        )
         self.stall_since, self.progress_at = None, 0.0
-        self.emitted_at = self.opened_at = (
-            time.monotonic()
-        )  # last video written / start
-        self.emitted_any = False
-        self.stall = None  # Stall while the output is stopped
-        self.stalls = []  # durations of the stalls since the last status line
-        self.edge_at_emit, self.received_at_emit = None, 0
         self.rounds = 0  # completed tracker rounds
         self.trackers_ok = 0  # trackers that answered in the last round
         self.answered = set()  # peers that ever completed a handshake (real ones)
         self.newest = None  # live edge seen by the last schedule()
         self.edge_moved_at = self.edge_resumed_at = 0.0  # it moved / after standing
-        self.edge_gaps = collections.deque(maxlen=60)  # seconds between edge moves
         self.written = 0  # bytes of video written out
         self.stats_at, self.stats_from = self.opened_at, (None, 0)  # (edge, written)
 
@@ -399,7 +291,7 @@ class Swarm:
     def restart_further_back(self):
         """The start was placed with the declared bitrate; with the real pace known,
         and before any video went out, move it back to a real start_behind."""
-        if self.emitted_any or self.pieces.next is None or self.newest is None:
+        if self.stalls.emitted_any or self.pieces.next is None or self.newest is None:
             return
         want = int(cfg.stream.start_behind / self.pace.piece_secs)
         peers = [p for p in self.connected.values() if p.have and not p.choked]
@@ -639,27 +531,24 @@ class Swarm:
         # real pace is known, in case the start has to move further back
         if self.newest is None or newest > self.newest:
             if self.newest is not None:
-                self.edge_gaps.append(now - self.edge_moved_at)
+                self.stalls.edge_gaps.append(now - self.edge_moved_at)
                 if now - self.edge_moved_at > 3 * secs:
                     self.edge_resumed_at = now  # it had stood still: see resync
             self.edge_moved_at = now
         self.newest = newest
         pacing = (
-            not self.emitted_any
+            not self.stalls.emitted_any
             and self.pace.piece_secs is None
             and now - self.opened_at < cfg.stream.pace_wait
         )
         while self.pieces.next in self.pieces.done and not pacing:
-            if self.stall:
-                self.end_stall(now)
+            self.stalls.emitted(now, newest)
             data = self.pieces.done.pop(self.pieces.next)
             self.out(data)
             self.written += len(data)
             self.pieces.next += 1
             self.stall_since, self.progress_at = None, now
-            self.emitted_at, self.emitted_any = now, True
-            self.edge_at_emit, self.received_at_emit = newest, self.pieces.received
-        self.watch_stall(peers, newest, now, secs)
+        self.stalls.watch(peers, newest, now, secs)
         if newest > self.pieces.next:
             # skip a piece nobody can give us
             # only unchoked peers can actually send us a piece
@@ -702,110 +591,10 @@ class Swarm:
                 self.pieces.next, self.progress_at = target, now
         self.pieces.request_missing(peers, newest, now)
 
-    def watch_stall(self, peers, newest, now, secs):
-        if not self.emitted_any:
-            return
-        if self.stall is None and now - self.emitted_at > self.stall_threshold(secs):
-            self.stall = Stall(
-                self.emitted_at,
-                self.pieces.next,
-                self.edge_at_emit,
-                self.received_at_emit,
-            )
-        s = self.stall
-        if not s:
-            return
-        s.update([p for p in peers if p.have], newest, self.pieces.next, now)
-        # the edge stuck on every peer can be the emitter, or connections that went
-        # stale: peers that stop telling us about new pieces, while a fresh
-        # connection to the same peer gets them. Reconnect once to find out.
-        # Not all at once: a few first (those we get most from), and the rest only
-        # if those come back further on; if they don't, it is the emitter, and
-        # the others are better kept.
-        if s.reconnected_edge is None and s.still >= cfg.stream.stall_resync:
-            up = self.reconnectable()
-            probe = up[: max(1, cfg.stream.reconnect_probe)]
-            s.reconnected_edge, s.reconnected_at = s.top_edge, now
-            s.probed = {p.addr for p in probe}
-            if probe:
-                log.info(
-                    "%s: live edge stuck for %.0fs on all %d peers: reconnecting to %d",
-                    self.t.content_id[:8],
-                    s.still,
-                    len(up),
-                    len(probe),
-                )
-                self.reconnect(probe, now)
-        elif s.stale_jump and not s.all_reconnected:
-            rest = [p for p in self.reconnectable() if p.addr not in s.probed]
-            s.all_reconnected = True
-            if rest:
-                log.info(
-                    "%s: reconnecting found the edge %d pieces further on: "
-                    "reconnecting to the other %d peers too",
-                    self.t.content_id[:8],
-                    s.stale_jump,
-                    len(rest),
-                )
-                self.reconnect(rest, now)
-
-    def reconnectable(self):
-        """Connected peers we may hang up on to reconnect, those we get most from
-        first. Never the emitter: nobody has a piece before it does, so its HAVEs
-        are the real live edge even while it sends us nothing, and a busy source
-        may not take us back."""
-        up = [
-            p
-            for p in self.connected.values()
-            if p.since is not None and not p.is_emitter
-        ]
-        return sorted(up, key=lambda p: p.got_bytes, reverse=True)
-
     def reconnect(self, peers, now):
         for p in peers:
             p.kick()
             self.rejoin[p.addr] = now + cfg.stream.dead_after
-
-    def stall_threshold(self, secs):
-        """How long the output may pause before it counts as a stall: some
-        emitters deliver in bursts every few seconds, which viewers' buffers
-        absorb; only pauses well beyond the channel's usual gaps are reported."""
-        usual = 0.0
-        if len(self.edge_gaps) >= 20:  # enough that one long freeze doesn't count
-            usual = sorted(self.edge_gaps)[int(len(self.edge_gaps) * 0.9)]
-        # but a pause longer than the cushion viewers start with always counts
-        return min(
-            max(cfg.stream.stall_min, 3 * secs, 1.5 * usual),
-            max(cfg.stream.stall_min, cfg.stream.start_behind),
-        )
-
-    def stall_cause(self, now):
-        s, secs = self.stall, self.pace.secs()
-        return s.cause(
-            self.pieces.received,
-            now - s.since,
-            self.t.content_len / secs / 1e3,
-            secs,
-            self.pace.gap(s.edge, max(s.piece, s.top_edge)),
-        )
-
-    def end_stall(self, now):
-        took = now - self.stall.since
-        why, piece, self.stall = self.stall_cause(now), self.stall.piece, None
-        self.stalls.append(took)
-        jumped = (
-            f", went on at piece {self.pieces.next}"
-            if self.pieces.next != piece
-            else ""
-        )
-        log.warning(
-            "%s: video stopped %.1fs at piece %d%s. Cause: %s",
-            self.t.content_id[:8],
-            took,
-            piece,
-            jumped,
-            why,
-        )
 
     def accept(self, reader, writer, hs):
         """Take an incoming connection; False if we don't want it."""
@@ -912,12 +701,12 @@ class Swarm:
             await self.loop()
         except asyncio.CancelledError:  # closed (no viewers): say how it was going
             now = time.monotonic()
-            if self.stall:
+            if self.stalls.current:
                 log.warning(
                     "%s: closed while the video was stopped (%.0fs). Cause: %s",
                     self.t.content_id[:8],
-                    now - self.stall.since,
-                    self.stall_cause(now),
+                    now - self.stalls.current.since,
+                    self.stalls.cause(now),
                 )
             self.log_peers(now)
             raise
@@ -963,8 +752,8 @@ class Swarm:
                 self.log_peers(now, logging.DEBUG)
                 self.remember_peers()
             if dead := self.dead(now):
-                if self.stall:
-                    dead += f". Cause: {self.stall_cause(now)}"
+                if self.stalls.current:
+                    dead += f". Cause: {self.stalls.cause(now)}"
                 self.log_peers(now)
                 raise ChannelDead(dead)
             await asyncio.sleep(1)
@@ -982,9 +771,9 @@ class Swarm:
             behind = (self.newest + 1 - self.pieces.next) * self.t.content_len / rate
             live = f", live {rate / 1e3:.0f} KB/s, {behind:.0f}s behind the live edge"
         stalls = ""
-        if self.stalls:
-            stalls = f", {len(self.stalls)} stalls ({sum(self.stalls):.0f}s)"
-            self.stalls = []
+        if took := self.stalls.took:
+            stalls = f", {len(took)} stalls ({sum(took):.0f}s)"
+            self.stalls.took = []
         up = self.rate(self.up_rates)
         up = f", up {up / 1e3:.0f} KB/s to {self.uploading()}" if up else ""
         log.info(
@@ -1054,11 +843,11 @@ class Swarm:
             f"{len(self.known)} known"
         )
         deadline = cfg.stream.start_deadline
-        if not self.emitted_any and now - self.opened_at > deadline:
+        if not self.stalls.emitted_any and now - self.opened_at > deadline:
             # peers but no video (choked, or nothing to give): fail fast so the
             # viewer gets a 503 and can try another stream
             return f"no video within {deadline:.0f}s of opening ({state})"
-        if now - self.emitted_at > cfg.stream.dead_after:
+        if now - self.stalls.emitted_at > cfg.stream.dead_after:
             return f"no video for {cfg.stream.dead_after:.0f}s ({state})"
         if (stale := getattr(self.out, "repeating_for", None)) and (
             secs := stale(now)

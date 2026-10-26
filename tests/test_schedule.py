@@ -3,7 +3,8 @@ from types import SimpleNamespace
 from aceclient.config import cfg
 from aceclient.pace import Pace
 from aceclient.schedule import Pieces
-from aceclient.swarm import Stall, Swarm
+from aceclient.stall import Stall, Stalls
+from aceclient.swarm import Swarm
 
 PIECE = 1 << 19  # 512 KiB, 32 chunks
 
@@ -141,23 +142,23 @@ class Conn:
 def test_a_stuck_edge_reconnects_a_few_first_and_the_rest_only_if_they_help():
     peers = [Conn(f"p{i}", got) for i, got in enumerate([50, 900, 10, 700, 5, 990])]
     peers[-1].is_emitter = True  # the one we get most from, and never reconnected
-    s = SimpleNamespace(
-        emitted_any=True,
-        emitted_at=0.0,
-        stall=Stall(since=0.0, piece=13, edge=12, received=0),
-        pieces=SimpleNamespace(next=13),
-        connected={p.addr: p for p in peers},
-        rejoin={},
-        t=SimpleNamespace(content_id="ab" * 20),
-        stall_threshold=lambda secs: 2.0,
+    t = SimpleNamespace(content_id="ab" * 20)
+    rejoin = {}
+    s = Stalls(
+        t,
+        None,
+        SimpleNamespace(next=13),
+        {p.addr: p for p in peers},
+        lambda ps, now: Swarm.reconnect(SimpleNamespace(rejoin=rejoin), ps, now),
+        0.0,
     )
-    s.reconnect = lambda ps, now: Swarm.reconnect(s, ps, now)
-    s.reconnectable = lambda: Swarm.reconnectable(s)
-    s.stall.still = 20.0
-    Swarm.watch_stall(s, peers, 12, 20.0, 1.0)
+    s.emitted_any = True
+    s.current = Stall(since=0.0, piece=13, edge=12, received=0)
+    s.current.still = 20.0
+    s.watch(peers, 12, 20.0, 1.0)
     assert [p.kicked for p in peers] == [0, 1, 0, 1, 0, 0]  # the two we get most from
-    s.stall.stale_jump = 30  # they came back with the edge further on
-    Swarm.watch_stall(s, peers, 42, 22.0, 1.0)
+    s.current.stale_jump = 30  # they came back with the edge further on
+    s.watch(peers, 42, 22.0, 1.0)
     assert [p.kicked for p in peers] == [1, 1, 1, 1, 1, 0]
 
 
