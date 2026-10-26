@@ -256,12 +256,14 @@ El bitrate que declara el canal suele no ser el real. aceclient mide el ritmo co
 
 ## De qué emisor sale cada canal
 
-Cada fichero de transporte lleva la clave pública con la que el emisor firma sus piezas: canales con la misma clave salen del mismo emisor (u operador), se llamen como se llamen. `contrib/sources.py` agrupa así los canales que aceclient conoce (los de `/var/lib/aceclient/transports`) y añade las direcciones de emisor que aparecen en el log:
+El nombre que un canal tiene en su fichero de transporte es el que le puso quien lo emite al arrancar el stream, y suele llevar su marca (`elcano.top`, `shickat.online`, `--> NEW ERA`…); el de una lista M3U es el que eligió quien hizo la lista. `contrib/sources.py` compara los dos para los canales que aceclient ya ha resuelto (los de `/var/lib/aceclient/transports`), lista por lista, y cuenta de qué emisor salen los canales de cada una. Lee de la entrada un listado de las listas (líneas `<content id>  <nombre>` bajo cabeceras `<lista>: …`) y, si va también, el log, del que saca la dirección del emisor de cada canal:
 
 ```bash
-sudo journalctl -u aceclient --no-pager -o cat \
+{ acemaster list -a; sudo journalctl -u aceclient --no-pager -o cat; } \
   | sudo -u aceclient /opt/aceclient/.venv/bin/python /opt/aceclient/contrib/sources.py
 ```
+
+Sin listado agrupa los canales por la clave con la que firma su emisor. Cada stream tiene la suya, así que dos canales con la misma clave son el mismo stream publicado otra vez con otro content id.
 
 ## Reparto de piezas
 

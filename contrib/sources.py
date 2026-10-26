@@ -1,12 +1,19 @@
-"""Which channels come from which source: groups the channels aceclient knows of
-(transport files in its state directory) by the key their emitter signs pieces
-with, and adds the emitter addresses seen in the log, if given on stdin.
+"""Which channels come from which source.
 
-    sudo journalctl -u aceclient --no-pager -o cat \\
+The name a channel has in its transport file is the one its publisher gave it
+when it started the stream (it usually carries their tag: "elcano.top",
+"shickat.online", "--> NEW ERA"...); the name in an M3U is whatever the list's
+author chose. Given a listing of the lists on stdin (lines "<content id>  <name>",
+under "<list>: ..." headers, as `acemaster list -a` prints), this prints, per
+list, both names and the publisher's tag, and how many channels of each list
+come from each publisher. Emitter addresses seen in aceclient's log, if the log
+is on stdin too, are added.
+
+    { acemaster list -a; sudo journalctl -u aceclient --no-pager -o cat; } \\
       | sudo -u aceclient /opt/aceclient/.venv/bin/python /opt/aceclient/contrib/sources.py
 
-Channels signed with the same key come from the same emitter (or operator),
-whatever they are called; a channel without a key can't be told apart that way.
+Without a listing, channels are grouped by the key their emitter signs with
+(the same key: the same stream, published again under another content id).
 """
 
 import collections
@@ -23,6 +30,21 @@ from aceclient.transport import Transport
 STATE = sys.argv[1] if len(sys.argv) > 1 else "/var/lib/aceclient"
 # "<content id, 8 chars>: peer <ip>:<port> (the emitter, ..." in a channel's peer list
 EMITTER = re.compile(r"\b([0-9a-f]{8}): peer ([0-9a-fA-F.:]+):(\d+) \(the emitter")
+LIST = re.compile(r"^(\S+): \d+ ")  # a list's header
+ENTRY = re.compile(r"^\s+([0-9a-f]{40})\s+(.*?)\s*$")  # a channel in it
+DOMAIN = re.compile(r"\b([a-z0-9-]+\.[a-z]{2,})\b", re.IGNORECASE)
+# domains every publisher mentions: not a tag
+COMMON = {"x.com", "t.me", "ipfs.io", "github.com", "youtube.com", "telegram.me"}
+
+
+def tag_of(name):
+    """The publisher's tag in a channel's own name, if it has one."""
+    if "-->" in name:
+        return name.split("-->", 1)[1].strip()
+    for d in DOMAIN.findall(name.lower()):
+        if d not in COMMON:
+            return d
+    return "-"
 
 
 def key_of(t):
@@ -34,10 +56,16 @@ def key_of(t):
 
 def main():
     emitters = collections.defaultdict(set)  # content id prefix -> {"ip:port"}
+    listed = []  # (list, content id, name in the list)
+    current = "?"
     if not sys.stdin.isatty():
         for line in sys.stdin:
             if m := EMITTER.search(line):
                 emitters[m[1]].add(f"{m[2]}:{m[3]}")
+            elif m := LIST.match(line):
+                current = m[1]
+            elif m := ENTRY.match(line):
+                listed.append((current, m[1], m[2]))
     try:
         with open(os.path.join(STATE, "peers.json"), encoding="utf-8") as f:
             good = json.load(f)  # infohash hex -> ["ip:port", ...]
@@ -45,6 +73,7 @@ def main():
         good = {}
 
     groups = collections.defaultdict(list)
+    known = {}  # content id -> Transport
     folder = os.path.join(STATE, "transports")
     for name in sorted(os.listdir(folder)):
         try:
@@ -54,6 +83,9 @@ def main():
             print(f"skipping {name}: {e}", file=sys.stderr)
             continue
         groups[key_of(t)].append(t)
+        known[t.content_id] = t
+    if listed:
+        return by_list(listed, known, emitters)
 
     for key, chans in sorted(groups.items(), key=lambda kv: -len(kv[1])):
         seen = sorted({a for t in chans for a in emitters.get(t.content_id[:8], ())})
@@ -72,6 +104,24 @@ def main():
                 f"  peers kept {len(peers)}"
             )
         print()
+
+
+def by_list(listed, known, emitters):
+    origins = collections.defaultdict(collections.Counter)  # list -> {tag: n}
+    current = None
+    for lst, cid, shown in listed:
+        if lst != current:
+            current = lst
+            print(f"== {lst}")
+        t = known.get(cid)
+        own = t.name.strip() if t else "(not resolved by aceclient yet)"
+        tag = tag_of(own) if t else "?"
+        origins[lst][tag] += 1
+        seen = ", ".join(sorted(emitters.get(cid[:8], ()))) or "-"
+        print(f"   {cid[:8]}  {shown[:34]:<34}  {tag[:22]:<22}  {own[:50]:<50}  {seen}")
+    print("\n== where each list's channels come from (publisher's tag)")
+    for lst, tags in origins.items():
+        print(f"   {lst}: " + ", ".join(f"{t} {n}" for t, n in tags.most_common()))
 
 
 if __name__ == "__main__":
