@@ -383,13 +383,20 @@ Código en `src/aceclient/`:
 | `config.py` | ajustes por defecto, `-c config.toml` y su recarga en caliente |
 | `server.py` | servidor HTTP compatible con el engine |
 | `channel.py` | un canal abierto y el reparto del stream a sus clientes |
-| `swarm.py` | descarga de un stream: peers, trackers, orden de piezas, cuándo darlo por muerto |
+| `swarm.py` | descarga de un stream: coordina las piezas siguientes, qué numeración seguir, saltos y resincronización, lo que contamos de nosotros a los peers (MYINFO), líneas de estado y cuándo darlo por muerto |
+| `schedule.py` | qué pieza pedir a qué peer, perseguir las que llegan tarde, montar piezas con sus trozos |
+| `stall.py` | parones: detectarlos, decir de quién es la culpa, reconectar para distinguir conexiones dormidas de un emisor parado |
+| `pace.py` | el ritmo real del emisor, por la hora a la que hizo cada pieza |
+| `upload.py` | subida: piezas guardadas para dar, quién recibe (choker) y límite de velocidad |
+| `connections.py` | peers: trackers, conectar, aceptar entrantes, reintentos y los buenos de otras veces |
 | `peer.py` | conexión con un peer (wire protocol) |
 | `trackers.py` | anuncios HTTP y UDP (BEP 15) |
 | `listen.py` | port forwarding por NAT-PMP y peers entrantes |
 | `transport.py` | ficheros `.acelive` y resolución de content ids |
 | `index.py` | índice de canales vivos de Ace |
 | `playlist.py` | listas M3U filtradas a los canales vivos |
+| `resolver.py` | resolución de los content ids de las listas, compartida entre todas: caché, pausas y transportes en segundo plano |
+| `ts.py` | MPEG-TS: primer fotograma clave, repeticiones del emisor y saltos de tiempo |
 | `net.py` | dirección de salida (`vpn.source`) y HTTP/UDP para trackers, resolución e índice |
 | `bencode.py` | bencode |
 
