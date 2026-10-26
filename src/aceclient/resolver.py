@@ -1,0 +1,200 @@
+"""Resolving the content ids in the lists: into infohashes (to tell which channels
+are live) and into transport files (kept, for contrib/sources.py and for opening
+the channel at once).
+
+One resolver for all lists: the same id in several lists, or lists filtered at the
+same time, cost one request, never more than `playlists.workers` at once; and when
+the servers fail or ask us to wait, everything pauses together."""
+
+import asyncio
+import concurrent.futures
+import contextlib
+import json
+import logging
+import os
+import threading
+import time
+
+from .config import cfg
+from .transport import (
+    ResolveFailed,
+    Transport,
+    UnknownContentId,
+    have_transport,
+    transport_for,
+)
+
+log = logging.getLogger("ace")
+
+
+def cache_file():
+    if cfg.playlists.cache_file:
+        return cfg.playlists.cache_file
+    state = os.environ.get("STATE_DIRECTORY", "").split(":")[0]
+    return os.path.join(state, "infohashes.json") if state else None
+
+
+class Resolver:
+    def __init__(self):
+        self.infohashes = {}  # content id -> (infohash hex or None if unknown; when)
+        self.loaded_from = None  # cache file already read into infohashes
+        self.saved = 0  # resolved ids in the cache file
+        self.pool, self.pool_size = None, 0
+        self.inflight = {}  # content id -> Future of its resolution
+        self.lock = threading.RLock()  # RLock: a finished future's callback runs now
+        self.down_until = 0.0  # servers failing, or asking to wait: until then
+        self.listed = set()  # content ids in the configured lists, as last read
+        self.unknown_at = {}  # content id -> when no server knew it (transports)
+
+    def load_cache(self):
+        """Resolved ids from the cache file (once per file); the file is a hint."""
+        path = cache_file()
+        if not path or path == self.loaded_from:
+            return
+        self.loaded_from = path
+        try:
+            with open(path, encoding="utf-8") as f:
+                saved = json.load(f)
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError) as e:
+            log.warning("ignoring the id cache %s: %r", path, e)
+            return
+        for cid, infohash in saved.items():
+            self.infohashes.setdefault(cid, (infohash, time.monotonic()))
+        self.saved = len(saved)
+        log.info("loaded %d resolved ids from %s", len(saved), path)
+
+    def save_cache(self):
+        """Write the resolved ids (unknown ones are retried after a restart anyway)."""
+        path = cache_file()
+        resolved = {cid: ih for cid, (ih, _) in self.infohashes.items() if ih}
+        if not path or len(resolved) == self.saved:
+            return
+        tmp = f"{path}.{threading.get_ident()}.tmp"  # lists may be filtered at once
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(resolved, f)
+            os.replace(tmp, path)  # never leave a half-written cache behind
+            self.saved = len(resolved)
+        except OSError as e:
+            log.warning("can't write the id cache %s: %r", path, e)
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
+
+    def cached(self, cid):
+        """(True, infohash or None) if the cache answers for this id, else
+        (False, None)."""
+        known = self.infohashes.get(cid)
+        if known and (
+            known[0] or time.monotonic() - known[1] < cfg.playlists.unknown_retry
+        ):
+            return True, known[0]
+        return False, None
+
+    def pause(self, secs):
+        """Ask the servers nothing for secs (or longer, if already paused longer)."""
+        self.down_until = max(self.down_until, time.monotonic() + secs)
+
+    def infohash_of(self, cid):
+        hit, infohash = self.cached(cid)
+        if hit:
+            return infohash
+        if time.monotonic() < self.down_until:
+            return None  # an outage: every id would just wait out the timeouts
+        try:
+            infohash = Transport(transport_for(cid)).infohash.hex()
+        except (UnknownContentId, ValueError):  # unknown id, or not a live stream
+            infohash = None
+        except Exception as e:  # noqa: BLE001 - servers unreachable: ask again later
+            # a server asking for a longer pause gets it
+            pause = max(cfg.playlists.outage_backoff, getattr(e, "retry_after", 0) or 0)
+            log.info("content id %s: %r; resolving paused for %.0fs", cid, e, pause)
+            self.down_until = time.monotonic() + pause
+            return None
+        self.infohashes[cid] = (infohash, time.monotonic())
+        return infohash
+
+    def forget(self, cid):
+        with self.lock:
+            self.inflight.pop(cid, None)
+
+    def resolve_all(self, cids):
+        """{content id: infohash or None}, sharing work with lists filtered
+        meanwhile."""
+        out, waiting = {}, {}
+        with self.lock:
+            if self.pool_size != cfg.playlists.workers:
+                if self.pool:
+                    self.pool.shutdown(wait=False)
+                self.pool = concurrent.futures.ThreadPoolExecutor(
+                    cfg.playlists.workers, "resolve"
+                )
+                self.pool_size = cfg.playlists.workers
+            for cid in cids:
+                hit, out[cid] = self.cached(cid)
+                if hit:
+                    continue
+                fut = self.inflight.get(cid)
+                if fut is None:
+                    fut = self.inflight[cid] = self.pool.submit(self.infohash_of, cid)
+                    fut.add_done_callback(lambda _, c=cid: self.forget(c))
+                waiting[cid] = fut
+        for cid, fut in waiting.items():
+            out[cid] = fut.result()
+        return out
+
+    def missing_transports(self):
+        """Listed ids whose transport file we don't have and that are worth asking
+        for."""
+        now = time.monotonic()
+        return sorted(
+            cid
+            for cid in self.listed
+            if not have_transport(cid)
+            and now - self.unknown_at.get(cid, -1e18) >= cfg.playlists.unknown_retry
+        )
+
+    async def keep_transports(self):
+        """Fetch the transport file of every id in the lists, not only of the
+        channels opened, one at a time: `transport_every` seconds apart, twice as
+        long after each failure (up to `transport_max_wait`), or what a server asks
+        for with Retry-After. The pause holds the lists' own resolving too, and the
+        other way round: both ask the same servers."""
+        failures, said = 0, None
+        while True:
+            await asyncio.sleep(cfg.playlists.transport_every)
+            if not cfg.playlists.keep_transports:
+                continue
+            if (wait := self.down_until - time.monotonic()) > 0:
+                await asyncio.sleep(wait)
+                continue
+            todo = self.missing_transports()
+            if len(todo) != said and todo:
+                log.info("transport files: %d listed ids still to fetch", len(todo))
+            said = len(todo)
+            if not todo:
+                continue
+            cid = todo[0]
+            try:
+                await asyncio.to_thread(transport_for, cid)
+            except (UnknownContentId, ValueError):  # unknown, or not a live stream
+                self.unknown_at[cid] = time.monotonic()
+            except Exception as e:  # noqa: BLE001 - servers failing: back off
+                failures += 1
+                asked = e.retry_after if isinstance(e, ResolveFailed) else None
+                pause = (
+                    asked
+                    if asked is not None
+                    else min(
+                        cfg.playlists.transport_max_wait,
+                        cfg.playlists.transport_every * 2**failures,
+                    )
+                )
+                log.info("transport file of %s: %r; next try in %.0fs", cid, e, pause)
+                self.pause(pause)
+                continue
+            failures = 0
+
+
+resolver = Resolver()

@@ -4,6 +4,7 @@ import time
 import pytest
 
 from aceclient import playlist
+from aceclient import resolver as res
 from aceclient.transport import ResolveFailed, UnknownContentId, retry_after
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
@@ -24,16 +25,17 @@ http://host:6878/ace/getstream?infohash={"9" * 40}
 
 
 @pytest.fixture(autouse=True)
-def fresh_cache(monkeypatch):
-    monkeypatch.setattr(playlist, "_infohashes", {})
-    monkeypatch.setattr(playlist, "load_cache", lambda: None)
-    monkeypatch.setattr(playlist, "save_cache", lambda: None)
-    monkeypatch.setattr(playlist, "_resolver_down_until", 0.0)
+def fresh_resolver(monkeypatch):
+    r = res.Resolver()
+    r.load_cache = r.save_cache = lambda: None
+    monkeypatch.setattr(playlist, "resolver", r)
+    monkeypatch.setattr(res, "resolver", r)
+    return r
 
 
 def test_keeps_live_and_non_ace(monkeypatch):
     monkeypatch.setattr(playlist, "live_index", lambda: {LIVE_A: {}, LIVE_C: {}})
-    monkeypatch.setattr(playlist, "infohash_of", {A: LIVE_A, B: "2" * 40}.get)
+    monkeypatch.setattr(playlist.resolver, "infohash_of", {A: LIVE_A, B: "2" * 40}.get)
     assert playlist.live_only(M3U, "t") == (
         '#EXTM3U x-tvg-url="guide"\n'
         '#EXTINF:-1 tvg-id="a",Channel A\n'
@@ -54,18 +56,18 @@ def test_outage_is_not_cached(monkeypatch):
     def down(cid):
         raise RuntimeError("cannot resolve (9 servers failed)")
 
-    monkeypatch.setattr(playlist, "transport_for", down)
-    assert playlist.infohash_of(A) is None
-    assert playlist._infohashes == {}
+    monkeypatch.setattr(res, "transport_for", down)
+    assert playlist.resolver.infohash_of(A) is None
+    assert playlist.resolver.infohashes == {}
 
 
 def test_unknown_id_is_cached(monkeypatch):
     def unknown(cid):
         raise UnknownContentId(cid)
 
-    monkeypatch.setattr(playlist, "transport_for", unknown)
-    assert playlist.infohash_of(A) is None
-    assert playlist._infohashes[A][0] is None
+    monkeypatch.setattr(res, "transport_for", unknown)
+    assert playlist.resolver.infohash_of(A) is None
+    assert playlist.resolver.infohashes[A][0] is None
 
 
 def test_filter_off_serves_the_list_unchanged(monkeypatch, tmp_path):
@@ -86,9 +88,9 @@ def test_outage_pauses_resolving(monkeypatch):
         calls.append(cid)
         raise RuntimeError("cannot resolve (9 servers failed)")
 
-    monkeypatch.setattr(playlist, "transport_for", down)
-    assert playlist.resolve_all([A, B, C]) == {A: None, B: None, C: None}
-    playlist.infohash_of("d" * 40)
+    monkeypatch.setattr(res, "transport_for", down)
+    assert playlist.resolver.resolve_all([A, B, C]) == {A: None, B: None, C: None}
+    playlist.resolver.infohash_of("d" * 40)
     assert "d" * 40 not in calls  # paused after the failure
 
 
@@ -102,10 +104,12 @@ def test_same_id_resolved_once_across_lists(monkeypatch):
         gate.wait(2)
         raise UnknownContentId(cid)
 
-    monkeypatch.setattr(playlist, "transport_for", slow)
+    monkeypatch.setattr(res, "transport_for", slow)
     results = []
     threads = [
-        threading.Thread(target=lambda: results.append(playlist.resolve_all([A])))
+        threading.Thread(
+            target=lambda: results.append(playlist.resolver.resolve_all([A]))
+        )
         for _ in range(5)
     ]
     for t in threads:
@@ -123,10 +127,9 @@ def run_transports(monkeypatch, fake, listed):
     from aceclient.config import cfg
 
     monkeypatch.setattr(cfg.playlists, "transport_every", 0.001)
-    monkeypatch.setattr(playlist, "_listed", set(listed))
-    monkeypatch.setattr(playlist, "_unknown_at", {})
+    playlist.resolver.listed = set(listed)
     fetched = set()
-    monkeypatch.setattr(playlist, "have_transport", fetched.__contains__)
+    monkeypatch.setattr(res, "have_transport", fetched.__contains__)
 
     async def run():
         done = asyncio.Event()
@@ -138,8 +141,8 @@ def run_transports(monkeypatch, fake, listed):
                 if fake.enough(fetched):
                     done.set()
 
-        monkeypatch.setattr(playlist, "transport_for", call)
-        task = asyncio.create_task(playlist.keep_transports())
+        monkeypatch.setattr(res, "transport_for", call)
+        task = asyncio.create_task(playlist.resolver.keep_transports())
         await done.wait()
         task.cancel()
 
@@ -158,7 +161,9 @@ def test_fetches_every_listed_transport(monkeypatch):
     fake.enough = lambda fetched: len(asked) == 3
     run_transports(monkeypatch, fake, [A, B, C])
     assert asked == [A, B, C]  # in order, once each
-    assert playlist.missing_transports() == []  # B is unknown: not asked again yet
+    assert (
+        playlist.resolver.missing_transports() == []
+    )  # B is unknown: not asked again yet
 
 
 def test_transports_back_off_as_asked(monkeypatch):
@@ -168,8 +173,8 @@ def test_transports_back_off_as_asked(monkeypatch):
     fake.enough = lambda fetched: True
     run_transports(monkeypatch, fake, [A])
     # the server asked for 30s: neither the lists nor this ask before that
-    assert playlist._resolver_down_until - time.monotonic() > 25
-    assert playlist.infohash_of(B) is None
+    assert playlist.resolver.down_until - time.monotonic() > 25
+    assert playlist.resolver.infohash_of(B) is None
 
 
 def test_retry_after():
