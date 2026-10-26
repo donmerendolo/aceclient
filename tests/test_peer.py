@@ -81,8 +81,8 @@ def test_requests_are_served_only_when_unchoked_and_valid():
     from aceclient.peer import REQUEST
 
     p = peer()
-    p.swarm.chunk = lambda idx, chunk: (
-        (1.0, b"data") if (idx, chunk) == (7, 0) else None
+    p.swarm.upload = SimpleNamespace(
+        chunk=lambda idx, chunk: (1.0, b"data") if (idx, chunk) == (7, 0) else None
     )
     req = lambda idx, chunk: bytes([REQUEST]) + struct.pack(">QH", idx, chunk)
     p.on_message(req(7, 0))

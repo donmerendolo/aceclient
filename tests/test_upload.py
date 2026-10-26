@@ -4,13 +4,19 @@ from types import SimpleNamespace
 from aceclient.config import cfg
 from aceclient.peer import HAVE, LOST
 from aceclient.swarm import Swarm
+from aceclient.upload import Uploads
+
+T = SimpleNamespace(
+    infohash=bytes(20), content_len=60000, bitrate=60000, chunk_len=4, n_chunks=3
+)
 
 
 def swarm():
-    t = SimpleNamespace(
-        infohash=bytes(20), content_len=60000, bitrate=60000, chunk_len=4, n_chunks=3
-    )
-    return Swarm(t, [], lambda data: None)
+    return Swarm(T, [], lambda data: None)
+
+
+def uploads(*peers):
+    return Uploads(T, {p.addr: p for p in peers})
 
 
 def peer(sent, got=0, wants=False, rate=None, name=None):
@@ -26,8 +32,8 @@ def peer(sent, got=0, wants=False, rate=None, name=None):
 
 def test_keep_announces_and_evicts(monkeypatch):
     monkeypatch.setattr(cfg.upload, "pieces", 2)
-    s, sent = swarm(), []
-    s.connected = {"a": peer(sent)}
+    sent = []
+    s = uploads(peer(sent))
     for i in (10, 11, 12):
         s.keep(i, b"x" * 12, 1.0 + i)
     assert sorted(s.store) == [11, 12]
@@ -36,7 +42,7 @@ def test_keep_announces_and_evicts(monkeypatch):
 
 
 def test_bitfield_and_chunks():
-    s = swarm()
+    s = uploads()
     s.store = {100: (5.0, b"abcdefghijkl"), 103: (6.0, b"mnopqrstuvwx")}
     first, count = struct.unpack(">QI", s.bitfield()[:12])
     assert (first, count) == (100, 4)
@@ -46,19 +52,19 @@ def test_bitfield_and_chunks():
 
 
 def test_slots_go_to_those_feeding_us_now_plus_one_in_turn(monkeypatch):
-    from aceclient import swarm as sw
+    from aceclient import upload as up
 
     clock = [100.0]
-    monkeypatch.setattr(sw.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(sw.random, "randint", lambda a, b: b)  # newcomers last
+    monkeypatch.setattr(up.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(up.random, "randint", lambda a, b: b)  # newcomers last
     monkeypatch.setattr(cfg.upload, "slots", 2)
-    s, sent = swarm(), []
+    sent = []
     # a sent us the most in total, long ago; b and c are sending us now
     a = peer(sent, got=10**9, wants=True, rate=0.0, name="a")
     b = peer(sent, wants=True, rate=30_000.0, name="b")
     c = peer(sent, wants=True, rate=20_000.0, name="c")
     idle = peer(sent, wants=False, rate=99_000.0, name="idle")
-    s.connected = {p.addr: p for p in (a, b, c, idle)}
+    s = uploads(a, b, c, idle)
     s.rechoke()
     # b: the best feeder now; a: the turn (optimistic) slot; idle doesn't ask
     assert [p.am_choking for p in (a, b, c, idle)] == [False, False, True, True]
@@ -86,7 +92,7 @@ def test_good_peers_remembered_and_tried_first(monkeypatch, tmp_path):
     good = SimpleNamespace(incoming=False, got_bytes=500, addr=("192.0.2.7", 8621))
     poor = SimpleNamespace(incoming=False, got_bytes=0, addr=("192.0.2.8", 8621))
     them = SimpleNamespace(incoming=True, got_bytes=900, addr=("192.0.2.9", 40000))
-    s.connected = {1: good, 2: poor, 3: them}
+    s.connected.update({1: good, 2: poor, 3: them})
     s.remember_peers()
     monkeypatch.setattr(sw, "_good_peers", None)  # as after a restart
     assert ("192.0.2.7", 8621) in swarm().known

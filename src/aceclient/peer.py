@@ -168,7 +168,7 @@ class Peer:
                 "connected to %s:%d%s", *self.addr, " (incoming)" if incoming else ""
             )
             self.since = time.monotonic()
-            if bitfield := sw.bitfield():
+            if bitfield := sw.upload.bitfield():
                 self.send(BITFIELD, bitfield)
             keepalive = asyncio.create_task(self.keepalive())
             myinfo = asyncio.create_task(self.myinfo())
@@ -204,13 +204,13 @@ class Peer:
             await self.upload_ready.wait()
             while self.uploads and not self.am_choking:
                 idx, chunk = self.uploads.popleft()
-                if (found := self.swarm.chunk(idx, chunk)) is None:
+                if (found := self.swarm.upload.chunk(idx, chunk)) is None:
                     continue  # no longer kept
                 ts, data = found
-                await self.swarm.throttle(len(data))
+                await self.swarm.upload.throttle(len(data))
                 self.send(PIECE, struct.pack(">QdH", idx, ts, chunk) + data)
                 self.uploaded += len(data)
-                self.swarm.uploaded += len(data)
+                self.swarm.upload.uploaded += len(data)
                 await self.writer.drain()
             self.upload_ready.clear()
 
@@ -282,13 +282,13 @@ class Peer:
             self.choked = False
         elif k in (INTERESTED, NOT_INTERESTED):
             self.wants = k == INTERESTED
-            self.swarm.rechoke()
+            self.swarm.upload.rechoke()
         elif k == REQUEST and len(m) >= 11:
             idx, chunk = struct.unpack(">QH", m[1:11])
             if (
                 not self.am_choking
                 and len(self.uploads) < cfg.upload.max_requests
-                and self.swarm.chunk(idx, chunk) is not None
+                and self.swarm.upload.chunk(idx, chunk) is not None
             ):
                 self.uploads.append((idx, chunk))
                 self.upload_ready.set()
