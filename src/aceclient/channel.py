@@ -34,7 +34,7 @@ class Output:
             s.reorder_tolerance,
             s.timestamp_gap,
             s.av_apart,
-            s.repeat_max_skip,
+            s.repeat_max_skip or s.start_behind,
         )
 
     def __call__(self, data):

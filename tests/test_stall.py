@@ -139,5 +139,11 @@ def test_a_peer_far_behind_the_newest_piece_does_not_set_the_live_edge():
     p.on_message(bytes([EXTEND, 0]) + bencode({b"lsp": 10000, b"p": 1}))
     p.have.update(range(150, 214))  # a viewer watching hours behind
     assert lagging(p)
-    p.have.update(range(9890, 9900))  # 100 pieces, 50 s: a viewer a bit behind
+    p.have.update(range(9890, 9900))  # 50 s behind: under 60, but not under 45
+    assert lagging(p)  # so it stays out (no flipping around one threshold)
+    p.have.update(range(9900, 9950))  # 25 s behind: back in
     assert not lagging(p)
+    q = Peer(None, ("1.2.3.5", 1))
+    q.on_message(bytes([EXTEND, 0]) + bencode({b"lsp": 10000, b"p": 1}))
+    q.have.update(range(9890, 9900))  # 50 s behind, never lagging before: in
+    assert not lagging(q)

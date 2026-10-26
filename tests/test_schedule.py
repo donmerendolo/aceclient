@@ -19,7 +19,7 @@ class FakePeer:
     def rate(self, now):
         return self._rate
 
-    def request(self, idx, chunks=None):
+    def request(self, idx, chunks=None, first=False):
         self.pending[idx] = 0.0
         self.asked.append((idx, chunks))
 
@@ -41,6 +41,8 @@ def swarm(peers, next_piece=100):
         connected={p.addr: p for p in peers},
     )
     s.too_slow = lambda p: Swarm.too_slow(s, p)
+    s.urgent_after = lambda p, i: Swarm.urgent_after(s, p, i)
+    s.secs = lambda: 1.0
     return s
 
 
@@ -99,3 +101,64 @@ def test_slow_peers_get_few_chunk_requests_at_once():
     Swarm.request_missing(s, [fast, slow, new], 129, now=1.0)
     assert fast.inflight_cap == 2 + 256  # 4 s of 1 MiB/s in 16 KiB chunks
     assert slow.inflight_cap == 2 + 2 and new.inflight_cap == 2
+
+
+def test_a_slow_peer_is_not_waited_on_just_because_it_is_slow():
+    holder, other = FakePeer("holder", 20_000), FakePeer("other", 900_000)
+    s = swarm([holder, other])
+    holder.pending[100] = 0.0  # 1 s ago: on time for it, but 45x faster elsewhere
+    Swarm.request_missing(s, [holder, other], 129, now=1.0)
+    assert (100, list(range(32))) in other.asked
+
+
+def test_a_fast_holder_is_left_alone():
+    holder, other = FakePeer("holder", 900_000), FakePeer("other", 800_000)
+    s = swarm([holder, other])
+    holder.pending[100] = 0.0
+    Swarm.request_missing(s, [holder, other], 129, now=0.4)
+    assert not [a for a in other.asked if a[0] == 100]
+
+
+def test_the_pace_is_measured_all_along_and_bursts_wash_out():
+    calls = []
+    s = SimpleNamespace(made={}, piece_secs=None)
+    s.restart_further_back = lambda: calls.append(s.piece_secs)
+    feed = lambda i, ts: Swarm.piece_time(s, i, ts)
+    for i in range(20, 40):  # we join as the source catches up: a burst
+        feed(i, 39 + (i - 20) / 50)
+    for i in range(40, 45):
+        feed(i, i)
+    assert s.piece_secs < 0.5 and len(calls) == 1  # first measure: off
+    for i in range(45, 110):  # a minute later the burst is out of the window
+        feed(i, i)
+    assert abs(s.piece_secs - 1.0) < 0.01 and len(calls) == 1
+
+
+class Conn:
+    def __init__(self, name, got):
+        self.addr, self.got_bytes, self.since, self.kicked = (name, 1), got, 0.0, 0
+        self.have, self.choked, self.pending = {1}, False, {}
+
+    def kick(self):
+        self.kicked += 1
+
+
+def test_a_stuck_edge_reconnects_a_few_first_and_the_rest_only_if_they_help():
+    peers = [Conn(f"p{i}", got) for i, got in enumerate([50, 900, 10, 700, 5])]
+    s = SimpleNamespace(
+        emitted_any=True,
+        emitted_at=0.0,
+        stall=Stall(since=0.0, piece=13, edge=12, received=0),
+        next=13,
+        connected={p.addr: p for p in peers},
+        rejoin={},
+        t=SimpleNamespace(content_id="ab" * 20),
+        stall_threshold=lambda secs: 2.0,
+    )
+    s.reconnect = lambda ps, now: Swarm.reconnect(s, ps, now)
+    s.stall.still = 20.0
+    Swarm.watch_stall(s, peers, 12, 20.0, 1.0)
+    assert [p.kicked for p in peers] == [0, 1, 0, 1, 0]  # the two we get most from
+    s.stall.stale_jump = 30  # they came back with the edge further on
+    Swarm.watch_stall(s, peers, 42, 22.0, 1.0)
+    assert [p.kicked for p in peers] == [1, 1, 1, 1, 1]

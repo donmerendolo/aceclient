@@ -34,8 +34,9 @@ skip_repeats = true
 # seconds of stream sent that are remembered, to recognise a repeat
 repeat_memory = 300.0
 # repeats longer than this (seconds) pass through: leaving them out would
-# leave the player without video for that long
-repeat_max_skip = 20.0
+# leave the player without video for that long. 0: as long as the cushion
+# viewers start with (start_behind)
+repeat_max_skip = 0.0
 # bytes of a frame's start that must match too; 0: the same timestamps
 # are enough (emitters often re-encode what they re-send)
 repeat_match_bytes = 0
@@ -54,11 +55,17 @@ max_start_bytes = 16777216
 pace_span = 2.0
 # seconds the first video may wait for that measurement
 pace_wait = 3.0
+# the pace keeps being measured, over this many seconds of the source's own
+# clock (time over pieces made: a burst and the pause before it average out)
+pace_window = 60.0
 # output gaps shorter than this (or 3 pieces) are jitter, not stalls
 stall_min = 2.0
 # seconds after reconnecting in which a jump of the live edge means the
 # old connections were stale
 reconnect_window = 5.0
+# live edge stuck on every peer: reconnect to this many first (those we get
+# most from); only if they come back further on are the rest reconnected
+reconnect_probe = 2
 
 [peers]
 # ["host:port", ...] tried on every channel
@@ -91,9 +98,12 @@ min_pieces = 1
 # delivers in `backlog` seconds (up to max_inflight). What is still to come
 # from a peer also delays its news (HAVE, MYINFO), which travels behind it
 min_inflight = 2
-# the piece due next not in after this many seconds is asked of a second
-# peer too; whichever is later gets its requests for it cancelled
-urgent_after = 2.0
+# the piece due next, after urgent_min seconds, is asked of a second peer
+# too (first in its queue) when what is left of it would take urgent_factor
+# times longer on its peer than on the best other one, or it is taking that
+# many times longer than its peer usually does; the later one is cancelled
+urgent_factor = 2.0
+urgent_min = 0.5
 # a peer too slow this many times in a row (timed out, or beaten to a
 # piece) is hung up on, if other peers have pieces; 0: never
 kick_slow = 10
@@ -109,6 +119,8 @@ remember_channels = 500
 # exists; further, it is watching in time shift: still downloaded from,
 # but not used to tell where the live edge is
 lagging = 60.0
+# and it counts again once back under this many seconds (so it doesn't flip)
+lagging_back = 45.0
 # ignore HAVE claims this many pieces beyond what most peers report
 outlier = 64
 # peers whose newest pieces are farther apart than this number pieces

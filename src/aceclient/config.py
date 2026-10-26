@@ -40,8 +40,9 @@ class Stream:
     # showing them again); false: pass them on, only log them
     skip_repeats: bool = True
     repeat_memory: float = 300.0  # seconds of stream sent remembered, for repeats
-    # longer repeats pass through: leaving them out would starve the player
-    repeat_max_skip: float = 20.0
+    # longer repeats pass through: leaving them out would starve the player.
+    # 0: as long as the cushion viewers start with (start_behind)
+    repeat_max_skip: float = 0.0
     # bytes of a frame's start that must match too; 0: the same timestamps are
     # enough (emitters often re-encode what they re-send)
     repeat_match_bytes: int = 0
@@ -54,10 +55,17 @@ class Stream:
     keyframe_wait: float = 2.0  # seconds after the first data to wait for a keyframe
     max_start_bytes: int = 1 << 24  # data a viewer may wait on before its first byte
     pace_span: float = 2.0  # seconds of stream timestamps needed to measure the pace
+    # the pace is measured all along, over this many seconds of the source's own
+    # clock: total time over pieces made, so a burst (a source catching up) and
+    # the pause before it average out instead of setting it for good
+    pace_window: float = 60.0
     pace_wait: float = 3.0  # seconds the first video may wait for that measurement
     stall_min: float = 2.0  # output gaps shorter than this (or 3 pieces) are jitter
     # seconds after reconnecting in which a jump of the edge means stale connections
     reconnect_window: float = 5.0
+    # live edge stuck on every peer: reconnect to this many first (the ones we
+    # get most from); only if they come back further on are the rest reconnected
+    reconnect_probe: int = 2
 
 
 @dataclass
@@ -82,9 +90,12 @@ class Peers:
     # delivers in `backlog` seconds (up to max_inflight). What is still to come
     # from a peer also delays its HAVE and MYINFO, which travel behind it
     min_inflight: int = 2
-    # the piece due next not in after this many seconds: asked of a second peer
-    # too, and whichever is later gets the rest of its requests cancelled
-    urgent_after: float = 2.0
+    # the piece due next, after urgent_min seconds, is asked of a second peer too
+    # (first in its queue) when what is left of it would take urgent_factor times
+    # longer on its peer than on the best other one, or it is taking that many
+    # times longer than its peer usually does; the later one is cancelled
+    urgent_factor: float = 2.0
+    urgent_min: float = 0.5
     # a peer this many times too slow (timed out, or lost to another) in a row is
     # hung up on, if others have pieces; 0: never
     kick_slow: int = 10
@@ -96,6 +107,7 @@ class Peers:
     # further, it is watching in time shift: still downloaded from, but not used
     # to tell where the live edge is
     lagging: float = 60.0
+    lagging_back: float = 45.0  # and counted again once back under this many
     outlier: int = 64  # ignore HAVE claims this many pieces beyond most peers'
     # peers whose newest pieces are farther apart than this number pieces
     # differently (a channel can have several sources)

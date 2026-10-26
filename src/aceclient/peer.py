@@ -68,6 +68,7 @@ class Peer:
         self.upload_ready = asyncio.Event()
         self.uploaded = 0  # bytes of chunks sent to it
         self.said_lagging = False  # logged that it lags
+        self.lagging = False  # taken to be watching in time shift (see Swarm)
         self.deliveries = collections.deque()  # (time, bytes) of chunks it sent us
         self.slow = 0  # pieces in a row it was too slow with (timed out, beaten)
         self.inflight_cap = cfg.peers.max_inflight  # chunk requests out, set by speed
@@ -302,13 +303,16 @@ class Peer:
             return False
         return k in (HAVE, LOST, BITFIELD, CHOKE, UNCHOKE)
 
-    def request(self, idx, chunks=None):
+    def request(self, idx, chunks=None, first=False):
         """Assign a piece to this peer (or only some of its chunks: the ones still
         missing, when it is asked as a second peer); they go out as the pipeline
-        drains."""
+        drains, or before anything else queued with first (priority)."""
         self.pending[idx] = time.monotonic()
         wanted = range(self.swarm.t.n_chunks) if chunks is None else chunks
-        self.queue.extend((idx, c) for c in wanted)
+        if first:
+            self.queue.extendleft((idx, c) for c in reversed(list(wanted)))
+        else:
+            self.queue.extend((idx, c) for c in wanted)
         self.pump()
 
     def pump(self):

@@ -118,6 +118,8 @@ class Stall:
     emitter: bool = False  # the emitter itself was one of the peers
     told: int = 0  # newest piece peers said exists in their MYINFO stats
     told_edge: int = 0  # live edge from their HAVEs when they said so
+    probed: set = dataclasses.field(default_factory=set)  # reconnected to first
+    all_reconnected: bool = False  # the rest too, after the first came back ahead
 
     def __post_init__(self):
         self.top_edge, self.edge_moved_at = self.edge, self.since
@@ -249,8 +251,7 @@ class Swarm:
         self.rates = collections.deque(maxlen=6)  # (time, received) once a second
         self.top_rate = 0
         self.start_piece = None
-        self.created = {}  # piece -> when the source made it (PIECE timestamps)
-        self.made = {}  # the same for every recent piece: did the source pause?
+        self.made = {}  # recent pieces -> when the source made them (PIECE stamps)
         self.piece_secs = None  # real seconds per piece, once measured
         self.ignored = set()  # addresses that turned out to be us
         self.tasks = set()
@@ -394,19 +395,23 @@ class Swarm:
     def piece_time(self, idx, ts):
         """Note when the source created a piece (Unix time in every PIECE message):
         the declared bitrate can be way off, these give the real pace."""
-        if idx not in self.made:
-            self.made[idx] = ts
-            if len(self.made) > 4 * cfg.stream.output_backlog:
-                del self.made[min(self.made)]
-        if idx in self.created or len(self.created) > 64:
+        if idx in self.made:
             return
-        self.created[idx] = ts
-        if self.piece_secs is None and len(self.created) >= 2:
-            (i, a), (j, b) = min(self.created.items()), max(self.created.items())
-            # pieces fetched in a burst can carry nearly equal times (some sources
-            # stamp them so): only trust a span of a few seconds of the stream
-            if j > i and b - a >= cfg.stream.pace_span:
-                self.piece_secs = (b - a) / (j - i)
+        self.made[idx] = ts
+        if len(self.made) > 4 * cfg.stream.output_backlog:
+            del self.made[min(self.made)]
+        # all along, not once: time over pieces made in the last pace_window of the
+        # source's clock. A burst (a source catching up, or pieces fetched at once
+        # with nearly equal stamps) and the pause before it average out, and only
+        # a span of a few seconds of the stream is trusted
+        last = max(self.made)
+        t1 = self.made[last]
+        recent = [i for i, t in self.made.items() if t1 - t <= cfg.stream.pace_window]
+        first = min(recent)
+        if last > first and t1 - self.made[first] >= cfg.stream.pace_span:
+            measured = self.piece_secs is None
+            self.piece_secs = (t1 - self.made[first]) / (last - first)
+            if measured:
                 self.restart_further_back()
 
     def restart_further_back(self):
@@ -562,8 +567,14 @@ class Swarm:
         one that happened to answer first would otherwise set where we start
         (minutes or hours back), and the edge would then seem to stall."""
         lag = p.lag
-        if lag is None or lag * self.secs() <= cfg.peers.lagging:
+        behind = lag * self.secs() if lag is not None else 0.0
+        # two thresholds, so a peer hovering around one doesn't flip in and out
+        if p.lagging:
+            p.lagging = behind > cfg.peers.lagging_back
+            return p.lagging
+        if behind <= cfg.peers.lagging:
             return False
+        p.lagging = True
         if not p.said_lagging:
             p.said_lagging = True
             log.info(
@@ -716,18 +727,44 @@ class Swarm:
         # the edge stuck on every peer can be the emitter, or connections that went
         # stale: peers that stop telling us about new pieces, while a fresh
         # connection to the same peer gets them. Reconnect once to find out.
+        # Not all at once: a few first (those we get most from), and the rest only
+        # if those come back further on; if they don't, it is the emitter, and
+        # the others are better kept.
         if s.reconnected_edge is None and s.still >= cfg.stream.stall_resync:
-            kick = [p for p in self.connected.values() if p.since is not None]
+            up = [p for p in self.connected.values() if p.since is not None]
+            up.sort(key=lambda p: p.got_bytes, reverse=True)
+            probe = up[: max(1, cfg.stream.reconnect_probe)]
             log.info(
-                "%s: live edge stuck for %.0fs on all %d peers: reconnecting to them",
+                "%s: live edge stuck for %.0fs on all %d peers: reconnecting to %d",
                 self.t.content_id[:8],
                 s.still,
-                len(kick),
+                len(up),
+                len(probe),
             )
             s.reconnected_edge, s.reconnected_at = s.top_edge, now
-            for p in kick:
-                p.kick()
-                self.rejoin[p.addr] = now + cfg.stream.dead_after
+            s.probed = {p.addr for p in probe}
+            self.reconnect(probe, now)
+        elif s.stale_jump and not s.all_reconnected:
+            rest = [
+                p
+                for p in self.connected.values()
+                if p.since is not None and p.addr not in s.probed
+            ]
+            s.all_reconnected = True
+            if rest:
+                log.info(
+                    "%s: reconnecting found the edge %d pieces further on: "
+                    "reconnecting to the other %d peers too",
+                    self.t.content_id[:8],
+                    s.stale_jump,
+                    len(rest),
+                )
+                self.reconnect(rest, now)
+
+    def reconnect(self, peers, now):
+        for p in peers:
+            p.kick()
+            self.rejoin[p.addr] = now + cfg.stream.dead_after
 
     def stall_threshold(self, secs):
         """How long the output may pause before it counts as a stall: some
@@ -829,24 +866,31 @@ class Swarm:
         # past the limits); whichever delivers later is cancelled
         i = self.next
         holders = [p for p in peers if i in p.pending]
-        if (
-            i not in self.done
-            and len(holders) == 1
-            and now - holders[0].pending[i] > cfg.peers.urgent_after
-        ):
+        if i not in self.done and len(holders) == 1:
+            holder = holders[0]
             got = self.chunks.get(i, {})
             missing = [c for c in range(self.t.n_chunks) if c not in got]
-            others = [p for p in peers if p is not holders[0] and can_give(p, i)]
+            others = [p for p in peers if p is not holder and can_give(p, i)]
             if missing and others:
                 best = min(others, key=eta)
-                log.debug(
-                    "%s: piece %d late on %s:%d, asking %s:%d too",
-                    self.t.content_id[:8],
-                    i,
-                    *holders[0].addr,
-                    *best.addr,
-                )
-                best.request(i, missing)
+                left = len(missing) * self.t.chunk_len
+                # what it still takes there, against what it would take elsewhere,
+                # or against what that peer itself usually takes
+                there = left / rates[holder] if rates[holder] else math.inf
+                elsewhere = left / speed(best)
+                waited = now - holder.pending[i]
+                usual = self.urgent_after(holder, i)
+                if waited > cfg.peers.urgent_min and (
+                    there > cfg.peers.urgent_factor * elsewhere or waited > usual
+                ):
+                    log.debug(
+                        "%s: piece %d late on %s:%d, asking %s:%d too",
+                        self.t.content_id[:8],
+                        i,
+                        *holder.addr,
+                        *best.addr,
+                    )
+                    best.request(i, missing, first=True)
         busy = {i for p in peers for i in p.pending}
         for i in range(self.next, min(self.next + cfg.peers.window, newest + 1)):
             if i in self.done or i in busy:
@@ -854,6 +898,18 @@ class Swarm:
             cands = [p for p in peers if can_give(p, i) and len(p.pending) < limit(p)]
             if cands:
                 min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
+
+    def urgent_after(self, p, i):
+        """How long piece i may take on peer p, by p's own standard, before it is
+        asked of another too: urgent_factor times what p takes for it (its speed,
+        and the pieces asked of it before). Unmeasured: a piece's duration."""
+        r = p.rate(time.monotonic())
+        if r:
+            ahead = sum(1 for j, t in p.pending.items() if t < p.pending[i]) + 1
+            usual = ahead * self.t.piece_len / r
+        else:
+            usual = self.secs()
+        return max(cfg.peers.urgent_min, cfg.peers.urgent_factor * usual)
 
     def too_slow(self, p):
         """A piece timed out on it, or another peer delivered it first."""
