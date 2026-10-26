@@ -84,16 +84,16 @@ def test_slots_go_to_those_feeding_us_now_plus_one_in_turn(monkeypatch):
 
 
 def test_good_peers_remembered_and_tried_first(monkeypatch, tmp_path):
-    from aceclient import swarm as sw
+    from aceclient import connections as sw
 
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
     monkeypatch.setattr(sw, "_good_peers", None)
-    s = swarm()
+    s = swarm().peers
     good = SimpleNamespace(incoming=False, got_bytes=500, addr=("192.0.2.7", 8621))
     poor = SimpleNamespace(incoming=False, got_bytes=0, addr=("192.0.2.8", 8621))
     them = SimpleNamespace(incoming=True, got_bytes=900, addr=("192.0.2.9", 40000))
     s.connected.update({1: good, 2: poor, 3: them})
-    s.remember_peers()
+    s.remember()
     monkeypatch.setattr(sw, "_good_peers", None)  # as after a restart
-    assert ("192.0.2.7", 8621) in swarm().known
-    assert ("192.0.2.9", 40000) not in swarm().known  # incoming: ephemeral port
+    assert ("192.0.2.7", 8621) in swarm().peers.known
+    assert ("192.0.2.9", 40000) not in swarm().peers.known  # incoming: ephemeral port

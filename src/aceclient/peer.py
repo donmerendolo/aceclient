@@ -142,7 +142,7 @@ class Peer:
                 + PROTOCOL
                 + bytes(8)
                 + sw.t.infohash
-                + sw.peer_id
+                + sw.peers.peer_id
             )
             self.send(EXTEND, b"\x00" + sw.handshake(self.addr[0]))
             self.send(INTERESTED)
@@ -157,7 +157,7 @@ class Peer:
             if hs[1 : 1 + len(PROTOCOL)] != PROTOCOL or hs[26:46] != sw.t.infohash:
                 raise ConnectionError("bad handshake")
             self.peer_id = hs[46:66]
-            if self.peer_id == sw.peer_id:
+            if self.peer_id == sw.peers.peer_id:
                 raise Duplicate("that's us")
             if any(
                 p is not self and p.peer_id == self.peer_id

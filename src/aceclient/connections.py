@@ -1,0 +1,242 @@
+"""Peers to connect to: from trackers, from earlier sessions, and incoming ones;
+dialling them, retrying the silent ones less and less, and remembering the good."""
+
+import asyncio
+import concurrent.futures
+import json
+import logging
+import random
+import string
+import time
+
+from .config import cfg, state_path, write_atomic
+from .listen import listener
+from .peer import Duplicate
+from .trackers import announce
+
+log = logging.getLogger("ace")
+
+_announce_pool = None
+
+
+def announce_pool():
+    """Announces block a thread for up to 10 s on a dead tracker: their own pool,
+    so a dozen dead ones can't hold up opening channels or serving playlists."""
+    global _announce_pool
+    if _announce_pool is None:
+        _announce_pool = concurrent.futures.ThreadPoolExecutor(
+            cfg.trackers.threads, "announce"
+        )
+    return _announce_pool
+
+
+_good_peers = None  # infohash hex -> ["host:port", ...], loaded on first use
+
+
+def good_peers():
+    """Peers that gave us data, per channel: on reopening it we connect to them at
+    once instead of waiting for the trackers and trying dead peers first."""
+    global _good_peers
+    if _good_peers is None:
+        _good_peers = {}
+        if path := state_path("peers.json"):
+            try:
+                with open(path, encoding="utf-8") as f:
+                    _good_peers = json.load(f)
+            except FileNotFoundError:
+                pass
+            except (OSError, ValueError) as e:
+                log.warning("ignoring %s: %r", path, e)
+    return _good_peers
+
+
+def addr_of(text):
+    host, _, port = text.rpartition(":")
+    return host, int(port)
+
+
+class Connections:
+    """new_peer(addr, incoming): a Peer for this swarm; gone(): one disconnected."""
+
+    def __init__(self, t, peers, new_peer, gone):
+        self.t, self.new_peer, self.gone = t, new_peer, gone
+        # port we announce when not listening: fixed per stream so trackers keep one
+        # entry for us instead of piling up a new one on every restart
+        self.fixed_port = 20000 + int.from_bytes(t.infohash[:2], "big") % 40000
+        self.peer_id = (
+            b"R30------"
+            + "".join(
+                random.choices(string.ascii_letters + string.digits, k=11)
+            ).encode()
+        )
+        self.ignored = set()  # addresses that turned out to be us
+        self.tasks = set()
+        self.fails = {}  # addr -> connection attempts in a row that got no answer
+        self.rejoin = {}  # addr -> until when to retry it often (we hung up on it)
+        remembered = good_peers().get(t.infohash.hex(), [])
+        self.known = set(peers) | {addr_of(a) for a in remembered if isinstance(a, str)}
+        self.connected = {}  # addr -> Peer, connecting or connected
+        self.failed = {}  # addr -> when it last failed
+        self.rounds = 0  # completed tracker rounds
+        self.trackers_ok = 0  # trackers that answered in the last round
+        self.answered = set()  # peers that ever completed a handshake (real ones)
+
+    def spawn(self, coro):
+        task = asyncio.create_task(coro)
+        self.tasks.add(task)
+        task.add_done_callback(self.tasks.discard)
+
+    def dial(self, now):
+        """Connect to known peers not connected, within the limits, leaving the
+        ones that failed lately alone for a while."""
+        idle = [
+            a
+            for a in self.known - set(self.connected)
+            if now - self.failed.get(a, -1e9) > self.retry_wait(a)
+        ]
+        established = self.established()
+        slots = min(
+            cfg.peers.max_peers - established,
+            cfg.peers.max_connecting - (len(self.connected) - established),
+        )
+        for addr in idle[: max(0, slots)]:
+            self.spawn(self.connect(addr))
+
+    def established(self):
+        return sum(p.since is not None for p in self.connected.values())
+
+    def close(self):
+        for t in self.tasks:
+            t.cancel()
+
+    @property
+    def port(self):
+        """Port we announce: the forwarded one while we accept incoming peers."""
+        return listener.port or self.fixed_port
+
+    def is_us(self, addr):
+        # trackers hand us back our own entry: our public IP with the port we announce
+        return (
+            addr in self.ignored or addr[1] == self.fixed_port or listener.is_us(addr)
+        )
+
+    def remember(self):
+        """Keep the peers we connected to that sent us data, the best first."""
+        best = sorted(
+            (p for p in self.connected.values() if not p.incoming and p.got_bytes),
+            key=lambda p: -p.got_bytes,
+        )
+        if not best:
+            return
+        key, peers = self.t.infohash.hex(), good_peers()
+        new = [f"{p.addr[0]}:{p.addr[1]}" for p in best]
+        old = [a for a in peers.pop(key, []) if a not in new]
+        peers[key] = (new + old)[: cfg.peers.remember]  # last written goes last
+        while len(peers) > cfg.peers.remember_channels:
+            del peers[next(iter(peers))]
+        if path := state_path("peers.json"):
+            try:
+                write_atomic(path, json.dumps(peers).encode())
+            except OSError as e:
+                log.warning("can't keep good peers in %s: %r", path, e)
+
+    def reconnect(self, peers, now):
+        for p in peers:
+            p.kick()
+            self.rejoin[p.addr] = now + cfg.stream.dead_after
+
+    def accept(self, reader, writer, hs):
+        """Take an incoming connection; False if we don't want it."""
+        addr = writer.get_extra_info("peername")[:2]
+        if addr in self.connected or self.established() >= cfg.peers.max_peers:
+            return False
+        self.spawn(self.connect(addr, (reader, writer, hs)))
+        return True
+
+    async def connect(self, addr, incoming=None):
+        peer = self.connected[addr] = self.new_peer(addr, incoming is not None)
+        try:
+            await peer.run(incoming)
+        except Duplicate as e:
+            log.debug("peer %s:%d: %s", *addr, e)
+            if e.args[0] == "that's us":
+                self.ignored.add(addr)
+                self.known.discard(addr)
+            self.failed[addr] = time.monotonic()
+        except Exception as e:  # noqa: BLE001 - a bad peer must never take the client down
+            if peer.kicked:
+                log.debug("peer %s:%d: reconnecting", *addr)
+                self.failed.pop(addr, None)
+                return  # no failure on record: the loop reconnects right away
+            if peer.since is None:
+                # never got to talk (timeout, refused, reset, no handshake): most
+                # peers a tracker lists are like this, so it's routine, not news
+                log.debug("peer %s:%d: %r", *addr, e)
+            else:  # it did talk: say what it sent before leaving
+                msgs = ", ".join(f"{k:#04x}x{n}" for k, n in sorted(peer.seen.items()))
+                log.info(
+                    "peer %s:%d: %r after %.0fs connected; choked=%s pieces=%d "
+                    "msgs=[%s]%s",
+                    *addr,
+                    e,
+                    time.monotonic() - peer.since,
+                    peer.choked,
+                    len(peer.have),
+                    msgs,
+                    f" close={peer.closed_with!r}" if peer.closed_with else "",
+                )
+            self.failed[addr] = time.monotonic()
+        finally:
+            del self.connected[addr]
+            self.gone()  # its slot, if it had one, goes to someone else
+            if peer.since is not None:
+                self.answered.add(addr)
+                self.fails.pop(addr, None)
+            elif incoming is None:
+                self.fails[addr] = self.fails.get(addr, 0) + 1
+
+    def retry_wait(self, addr):
+        """Peers that never answer are retried less and less often; peers we just
+        hung up on to reconnect are retried every few seconds for a while."""
+        if time.monotonic() < self.rejoin.get(addr, 0):
+            return cfg.peers.rejoin_every
+        n = self.fails.get(addr, 1)
+        return min(cfg.peers.retry_after * 2 ** (n - 1), cfg.peers.max_retry_wait)
+
+    async def announce(self, url):
+        """Peers from one tracker, or None if it failed."""
+        try:
+            peers = await asyncio.get_running_loop().run_in_executor(
+                announce_pool(), announce, url, self.t.infohash, self.peer_id, self.port
+            )
+        except Exception as e:  # noqa: BLE001 - a dead tracker is not fatal
+            log.debug("%s: %r", url, e)
+            return None
+        log.debug("%s: %d peers", url, len(peers))
+        peers = [a for a in peers if not self.is_us(a)]
+        self.known.update(peers)
+        return peers
+
+    async def trackers(self):
+        while True:
+            urls = dict.fromkeys(self.t.trackers + cfg.trackers.extra)
+            # all trackers at once: a dead one delays nobody
+            before = len(self.known)
+            got = await asyncio.gather(*(self.announce(u) for u in urls))
+            ok = [g for g in got if g is not None]
+            new = len(self.known) - before
+            news = new or self.rounds == 0 or len(ok) != self.trackers_ok
+            self.trackers_ok = len(ok)
+            log.log(
+                logging.INFO if news else logging.DEBUG,
+                "%s: trackers: %d of %d answered, %d peers listed (%d new)",
+                self.t.content_id[:8],
+                len(ok),
+                len(got),
+                len({a for g in ok for a in g}),
+                new,
+            )
+            self.rounds += 1
+            await asyncio.sleep(
+                cfg.trackers.interval if self.connected else cfg.trackers.retry_interval
+            )

@@ -1,10 +1,10 @@
 from types import SimpleNamespace
 
 from aceclient.config import cfg
+from aceclient.connections import Connections
 from aceclient.pace import Pace
 from aceclient.schedule import Pieces
 from aceclient.stall import Stall, Stalls
-from aceclient.swarm import Swarm
 
 PIECE = 1 << 19  # 512 KiB, 32 chunks
 
@@ -143,13 +143,13 @@ def test_a_stuck_edge_reconnects_a_few_first_and_the_rest_only_if_they_help():
     peers = [Conn(f"p{i}", got) for i, got in enumerate([50, 900, 10, 700, 5, 990])]
     peers[-1].is_emitter = True  # the one we get most from, and never reconnected
     t = SimpleNamespace(content_id="ab" * 20)
-    rejoin = {}
+    conns = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
     s = Stalls(
         t,
         None,
         SimpleNamespace(next=13),
         {p.addr: p for p in peers},
-        lambda ps, now: Swarm.reconnect(SimpleNamespace(rejoin=rejoin), ps, now),
+        conns.reconnect,
         0.0,
     )
     s.emitted_any = True

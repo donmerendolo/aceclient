@@ -154,7 +154,7 @@ class Listener:
             # peers keep trying channels we had open a while ago: routine, not news
             log.debug("incoming %s: for a channel we don't have open", addr)
             writer.close()
-        elif not swarm.accept(reader, writer, hs):
+        elif not swarm.peers.accept(reader, writer, hs):
             log.debug("incoming %s: refused (already connected or full)", addr)
             writer.close()
 

@@ -59,10 +59,10 @@ def test_source_catching_up_after_a_pause_is_still_the_emitter():
 
 def test_silent_peers_are_retried_less_and_less():
     from aceclient.config import cfg
-    from aceclient.swarm import Swarm
+    from aceclient.connections import Connections
 
-    s = SimpleNamespace(fails={}, rejoin={})
-    wait = lambda a: Swarm.retry_wait(s, a)
+    s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
+    wait = s.retry_wait
     first = wait("a")
     s.fails["a"] = 3
     assert wait("a") == 4 * first
