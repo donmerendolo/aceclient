@@ -289,6 +289,17 @@ Como el motor oficial (los nombres de sus métodos en `live.so`, y el descargado
 
 Un peer rápido que deja de entregar ve bajar su velocidad medida y recibe menos.
 
+
+## Simulación del reparto
+
+`contrib/simulate.py` prueba el planificador contra peers y emisores estocásticos: velocidades que alternan entre buena y congestionada (cadena de Markov de dos estados), latencia, choke y unchoke en tiempos exponenciales, peers que dicen tener piezas y no las mandan, y pausas del emisor tras las que manda de golpe lo retenido. Lo que decide es el código real de aceclient (`Peer` y `Swarm`) sobre un reloj simulado. Para cada escenario y cada variante de ajustes da el tiempo hasta empezar a reproducir, los parones por hora, los segundos parados, los bytes duplicados y los peers colgados:
+
+```bash
+uv run python contrib/simulate.py --runs 12 --minutes 10
+uv run python contrib/simulate.py --only pauses --variants default "backlog 2"
+```
+
+Con las pausas del emisor no hay ajuste del reparto que ayude: solo el colchón. Con pausas de media $d$ segundos y un colchón de $B$, cada pausa para la imagen con probabilidad $e^{-B/d}$, y después de un parón el colchón crece hasta lo que duró la pausa. La simulación coincide con ese modelo.
 ## Diagnóstico de parones
 
 Cuando el vídeo que sale de aceclient se para más de lo normal (2 s, o 3 piezas en canales de piezas lentas), al reanudarse queda una línea con la duración y la causa:

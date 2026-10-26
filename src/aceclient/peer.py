@@ -70,6 +70,7 @@ class Peer:
         self.said_lagging = False  # logged that it lags
         self.lagging = False  # taken to be watching in time shift (see Swarm)
         self.deliveries = collections.deque()  # (time, bytes) of chunks it sent us
+        self.last_rate = None  # its speed when last measured (see rate)
         self.slow = 0  # pieces in a row it was too slow with (timed out, beaten)
         self.inflight_cap = cfg.peers.max_inflight  # chunk requests out, set by speed
 
@@ -92,16 +93,24 @@ class Peer:
 
     def rate(self, now):
         """Bytes per second it delivered over the last peers.rate_window seconds,
-        or None if it hasn't delivered anything yet (unknown, not slow)."""
+        while it had something to deliver. None: unknown (it never delivered, and
+        hasn't been asked for long). An idle peer isn't slow: it keeps the speed it
+        last showed. One asked for a whole window that delivered nothing is 0."""
         window = cfg.peers.rate_window
         while self.deliveries and now - self.deliveries[0][0] > window:
             self.deliveries.popleft()
         if not self.deliveries:
-            return 0.0 if self.got_bytes else None
+            asked = min(self.pending.values(), default=None)
+            if asked is not None and now - asked > window:
+                return 0.0
+            return self.last_rate
         # over the time it has actually been delivering, if less: a peer that just
-        # started isn't taken for slow (it would get only the minimum, and stay so)
-        span = min(window, max(1.0, now - self.deliveries[0][0]))
-        return sum(n for _, n in self.deliveries) / span
+        # started isn't taken for slow (it would get only the minimum, and stay so);
+        # and only up to its last delivery if it has nothing to do now
+        end = now if self.pending else self.deliveries[-1][0]
+        span = min(window, max(1.0, end - self.deliveries[0][0]))
+        self.last_rate = sum(n for _, n in self.deliveries) / span
+        return self.last_rate
 
     def kick(self):
         """Hang up on purpose, to reconnect at once (not a failure of the peer)."""

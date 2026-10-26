@@ -176,3 +176,31 @@ def test_the_emitter_is_never_hung_up_on_for_being_slow():
     emitter.slow = cfg.peers.kick_slow
     s.too_slow(emitter)
     assert not emitter.closed
+
+
+def real_peer():
+    from aceclient.peer import Peer
+
+    return Peer(SimpleNamespace(t=SimpleNamespace(n_chunks=32)), ("x", 1))
+
+
+def test_an_idle_peer_keeps_its_speed_and_a_mute_one_is_slow():
+    p = real_peer()
+    for t in range(10):
+        p.deliveries.append((100.0 + t / 10, 100_000))
+    p.got_bytes = 1_000_000
+    fast = p.rate(101.0)
+    assert fast == 1_000_000  # 1 MB over the 1 s it took
+    assert p.rate(200.0) == fast  # nothing asked of it since: not slow
+    q = real_peer()
+    q.pending[7] = 200.0
+    assert q.rate(202.0) is None  # just asked: unknown yet
+    assert q.rate(200.0 + cfg.peers.rate_window + 1) == 0.0  # asked, and nothing
+
+
+def test_a_piece_late_on_two_peers_is_asked_of_a_third():
+    a, b, c = FakePeer("a", None), FakePeer("b", None), FakePeer("c", 500_000)
+    s = swarm([a, b, c])
+    a.pending[100], b.pending[100] = 0.0, 1.0  # both asked, neither delivers
+    Swarm.request_missing(s, [a, b, c], 129, now=10.0)
+    assert c.asked[0][0] == 100

@@ -905,15 +905,17 @@ class Swarm:
             )
             p.pump()
 
-        # the piece due next, late on its peer: ask a second one too (priority,
-        # past the limits); whichever delivers later is cancelled
+        # the piece due next, late on its peer: ask another one too (priority,
+        # past the limits); whichever delivers later is cancelled. If that one is
+        # late too, a third, and so on: one more each time the last one asked
+        # falls behind, so a peer that never delivers can't hold the stream up.
         i = self.next
         holders = [p for p in peers if i in p.pending]
-        if i not in self.done and len(holders) == 1:
-            holder = holders[0]
+        if i not in self.done and holders:
+            holder = max(holders, key=lambda p: p.pending[i])  # the last one asked
             got = self.chunks.get(i, {})
             missing = [c for c in range(self.t.n_chunks) if c not in got]
-            others = [p for p in peers if p is not holder and can_give(p, i)]
+            others = [p for p in peers if p not in holders and can_give(p, i)]
             if missing and others:
                 best = min(others, key=eta)
                 left = len(missing) * self.t.chunk_len
