@@ -14,15 +14,180 @@ from .transport import content_id
 
 log = logging.getLogger("ace")
 
+OK_VIDEO = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
 
-async def serve_http(fixed=None):
-    """With a fixed channel any path plays it; otherwise mimics the engine: /ace/getstream?id=<content_id>."""
-    channels = {}  # content_id -> task resolving to a Channel
-    reapers = set()  # keeps close_if_idle tasks alive until they run
 
-    async def close_if_idle(cid):
+class Request:
+    """One HTTP connection, and what to log about it when it ends."""
+
+    def __init__(self, reader, writer):
+        self.reader, self.writer = reader, writer
+        host, port = writer.get_extra_info("peername")[:2]
+        self.client = f"{host}:{port}"
+        self.t0 = time.monotonic()
+        self.sent = 0  # bytes of body sent
+        self.outcome = "error"
+        self.cid = None  # the channel it asked for, once known
+
+    async def send(self, data):
+        self.writer.write(data)
+        await self.writer.drain()
+
+    async def status(self, line, outcome):
+        """Answer with an empty body, e.g. status(b"404 Not Found", "why")."""
+        self.outcome = outcome
+        await self.send(b"HTTP/1.1 " + line + b"\r\nContent-Length: 0\r\n\r\n")
+
+    async def head(self):
+        """(method, split URL) of the request line."""
+        request = (await self.reader.readuntil(b"\r\n\r\n")).decode(errors="replace")
+        method, target = request.split()[:2]
+        log.info("%s %s %s", self.client, method, target)
+        return method, urllib.parse.urlsplit(target)
+
+
+class Server:
+    """With a fixed channel any path plays it; otherwise it mimics the engine:
+    /ace/getstream?id=<content_id>, and /ace/playlist/<name>.m3u."""
+
+    def __init__(self, fixed=None):
+        self.fixed = fixed
+        self.channels = {}  # content_id -> task resolving to a Channel
+        self.reapers = set()  # keeps close_if_idle tasks alive until they run
+
+    async def handle(self, reader, writer):
+        r = Request(reader, writer)
+        try:
+            method, url = await r.head()
+            if url.path.startswith("/ace/playlist/"):
+                return await self.playlist(r, method, url)
+            chan = self.fixed or await self.channel_for(r, url)
+            if chan:
+                await self.stream(r, method, chan)
+        except (
+            ConnectionError,
+            OSError,
+            ValueError,
+            asyncio.IncompleteReadError,
+            asyncio.LimitOverrunError,
+        ) as e:
+            r.outcome = f"{r.outcome} ({e!r})"
+        finally:
+            writer.close()
+            log.info(
+                "%s: done after %.1fs, %d bytes sent: %s",
+                r.client,
+                time.monotonic() - r.t0,
+                r.sent,
+                r.outcome,
+            )
+            if r.cid:
+                task = asyncio.create_task(self.close_if_idle(r.cid))
+                self.reapers.add(task)
+                task.add_done_callback(self.reapers.discard)
+
+    async def playlist(self, r, method, url):
+        name = url.path.removeprefix("/ace/playlist/").removesuffix(".m3u")
+        try:
+            body = await asyncio.to_thread(playlist, name)
+        except Exception as e:  # noqa: BLE001 - reported to the HTTP client
+            return await r.status(b"502 Bad Gateway", f"502, playlist {name}: {e!r}")
+        if body is None:
+            return await r.status(
+                b"404 Not Found", f"404, no playlist {name!r} in the config"
+            )
+        data = body.encode()
+        r.sent, r.outcome = len(data), f"playlist {name}"
+        await r.send(
+            b"HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl; charset=utf-8\r\n"
+            b"Content-Length: %d\r\nConnection: close\r\n\r\n"
+            % len(data)
+            + (b"" if method == "HEAD" else data)
+        )
+
+    async def channel_for(self, r, url):
+        """The channel the URL asks for, opened if need be; None if it was
+        answered with an error instead."""
+        q = urllib.parse.parse_qs(url.query)
+        given = (q.get("id") or q.get("content_id") or [None])[0] or next(
+            iter(re.findall(r"[0-9a-fA-F]{40}", url.path)), None
+        )
+        if not given:
+            return await r.status(b"404 Not Found", "404, no content id in the URL")
+        # only content ids: anything else would be fetched or opened as a URL or a
+        # local file on behalf of whoever can reach this server
+        cid = r.cid = content_id(given)
+        if not cid:
+            return await r.status(
+                b"400 Bad Request", f"400, not a content id: {given[:60]!r}"
+            )
+        old = self.channels.get(cid)
+        if (
+            old is None
+            or (old.done() and old.exception())
+            or (old.done() and old.result().task.done())  # died: start over
+        ):
+            self.channels[cid] = asyncio.create_task(
+                Channel.open(cid, cfg.server.require_listed)
+            )
+        task = self.channels[cid]
+        try:
+            return await asyncio.shield(task)
+        except Exception as e:  # noqa: BLE001 - reported to the HTTP client
+            if self.channels.get(cid) is task:
+                del self.channels[cid]  # the next request tries again
+            log.warning("cannot open %s: %s", cid, e)
+            dead = isinstance(e, ChannelDead)
+            return await r.status(
+                b"503 Service Unavailable" if dead else b"502 Bad Gateway",
+                f"cannot open: {e}",
+            )
+
+    async def stream(self, r, method, chan):
+        if method == "HEAD":
+            r.outcome = "HEAD"
+            return await r.send(OK_VIDEO)
+        # the 200 goes out with the first video, so a channel that dies before
+        # producing any gets a 503 and players/Dispatcharr can fail over at once
+        answered = False
+
+        async def send_video(data):
+            nonlocal answered
+            if not answered:
+                answered = True
+                log.info("%s: 200 after %.1fs", r.client, time.monotonic() - r.t0)
+                await r.send(OK_VIDEO)
+            await r.send(data)
+            r.sent += len(data)
+
+        # stop as soon as the client hangs up, even if no data is flowing
+        # (a stalled channel never writes, so a dead socket would go unnoticed)
+        async def hung_up():
+            while await r.reader.read(1 << 16):
+                pass
+
+        tasks = [
+            asyncio.create_task(chan.out.consume(send_video)),
+            asyncio.create_task(hung_up()),
+        ]
+        try:
+            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for t in tasks:
+                t.cancel()
+        r.outcome = "client hung up" if tasks[1] in done else "stream ended"
+        if not answered:  # channel died before any video
+            if tasks[1] not in done:
+                r.outcome = "503, no video"
+            return await r.send(
+                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"
+            )
+        for t in done:
+            t.result()
+
+    async def close_if_idle(self, cid):
         await asyncio.sleep(cfg.server.idle_close)
-        task = channels.get(cid)
+        task = self.channels.get(cid)
         if (
             task
             and task.done()
@@ -31,160 +196,17 @@ async def serve_http(fixed=None):
         ):
             log.warning("closing idle channel %s", cid)
             task.result().task.cancel()
-            del channels[cid]
+            del self.channels[cid]
 
-    async def handle(reader, writer):
-        async def send(data):
-            writer.write(data)
-            await writer.drain()
 
-        cid = None
-        host_, port_ = writer.get_extra_info("peername")[:2]
-        client = f"{host_}:{port_}"
-        t0 = time.monotonic()
-        sent = 0
-        outcome = "error"
-        try:
-            request = (await reader.readuntil(b"\r\n\r\n")).decode(errors="replace")
-            method, target = request.split()[:2]
-            log.info("%s %s %s", client, method, target)
-            url = urllib.parse.urlsplit(target)
-            if url.path.startswith("/ace/playlist/"):
-                name = url.path.removeprefix("/ace/playlist/").removesuffix(".m3u")
-                try:
-                    body = await asyncio.to_thread(playlist, name)
-                except Exception as e:  # noqa: BLE001 - reported to the HTTP client
-                    outcome = f"502, playlist {name}: {e!r}"
-                    return await send(
-                        b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n"
-                    )
-                if body is None:
-                    outcome = f"404, no playlist {name!r} in the config"
-                    return await send(
-                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
-                    )
-                data = body.encode()
-                sent, outcome = len(data), f"playlist {name}"
-                return await send(
-                    b"HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl; charset=utf-8\r\n"
-                    b"Content-Length: %d\r\nConnection: close\r\n\r\n"
-                    % len(data)
-                    + (b"" if method == "HEAD" else data)
-                )
-            if fixed:
-                chan = fixed
-            else:
-                q = urllib.parse.parse_qs(url.query)
-                given = (q.get("id") or q.get("content_id") or [None])[0] or next(
-                    iter(re.findall(r"[0-9a-fA-F]{40}", url.path)), None
-                )
-                if not given:
-                    outcome = "404, no content id in the URL"
-                    return await send(
-                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n"
-                    )
-                # only content ids: anything else would be fetched or opened as a
-                # URL or a local file on behalf of whoever can reach this server
-                cid = content_id(given)
-                if not cid:
-                    outcome = f"400, not a content id: {given[:60]!r}"
-                    return await send(
-                        b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n"
-                    )
-                old = channels.get(cid)
-                if (
-                    old is None
-                    or (old.done() and old.exception())
-                    or (old.done() and old.result().task.done())  # died: start over
-                ):
-                    channels[cid] = asyncio.create_task(
-                        Channel.open(cid, cfg.server.require_listed)
-                    )
-                task = channels[cid]
-                try:
-                    chan = await asyncio.shield(task)
-                except Exception as e:  # noqa: BLE001 - reported to the HTTP client
-                    if channels.get(cid) is task:
-                        del channels[cid]  # the next request tries again
-                    log.warning("cannot open %s: %s", cid, e)
-                    outcome = f"cannot open: {e}"
-                    status = (
-                        b"503 Service Unavailable"
-                        if isinstance(e, ChannelDead)
-                        else b"502 Bad Gateway"
-                    )
-                    return await send(
-                        b"HTTP/1.1 " + status + b"\r\nContent-Length: 0\r\n\r\n"
-                    )
-            ok = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
-            if method == "HEAD":
-                outcome = "HEAD"
-                return await send(ok)
-            # the 200 goes out with the first video, so a channel that dies before
-            # producing any gets a 503 and players/Dispatcharr can fail over at once
-            answered = False
-
-            async def send_video(data):
-                nonlocal answered, sent
-                if not answered:
-                    answered = True
-                    log.info("%s: 200 after %.1fs", client, time.monotonic() - t0)
-                    await send(ok)
-                await send(data)
-                sent += len(data)
-
-            # stop as soon as the client hangs up, even if no data is flowing
-            # (a stalled channel never writes, so a dead socket would go unnoticed)
-            async def hung_up():
-                while await reader.read(1 << 16):
-                    pass
-
-            tasks = [
-                asyncio.create_task(chan.out.consume(send_video)),
-                asyncio.create_task(hung_up()),
-            ]
-            try:
-                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                for t in tasks:
-                    t.cancel()
-            outcome = "client hung up" if tasks[1] in done else "stream ended"
-            if not answered:  # channel died before any video
-                if tasks[1] not in done:
-                    outcome = "503, no video"
-                return await send(
-                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"
-                )
-            for t in done:
-                t.result()
-        except (
-            ConnectionError,
-            OSError,
-            ValueError,
-            asyncio.IncompleteReadError,
-            asyncio.LimitOverrunError,
-        ) as e:
-            outcome = f"{outcome} ({e!r})"
-        finally:
-            writer.close()
-            log.info(
-                "%s: done after %.1fs, %d bytes sent: %s",
-                client,
-                time.monotonic() - t0,
-                sent,
-                outcome,
-            )
-            if cid:
-                task = asyncio.create_task(close_if_idle(cid))
-                reapers.add(task)
-                task.add_done_callback(reapers.discard)
-
+async def serve_http(fixed=None):
+    server = Server(fixed)
     host, port = cfg.server.bind, cfg.server.port
-    server = await asyncio.start_server(handle, host, port)
+    listening = await asyncio.start_server(server.handle, host, port)
     log.warning(
         "serving on http://%s:%d/%s",
         host,
         port,
         "" if fixed else "ace/getstream?id=<content_id>",
     )
-    await server.serve_forever()
+    await listening.serve_forever()
