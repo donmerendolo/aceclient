@@ -82,6 +82,9 @@ def main():
         except (OSError, ValueError) as e:
             print(f"skipping {name}: {e}", file=sys.stderr)
             continue
+        # the content id lists use is the one aceclient asked for: the file's name
+        # (not a hash of the file's content)
+        t.content_id = name.removesuffix(".acelive")
         groups[key_of(t)].append(t)
         known[t.content_id] = t
     if listed:
