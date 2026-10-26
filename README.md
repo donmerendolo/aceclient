@@ -185,7 +185,13 @@ sudo systemctl daemon-reload && sudo systemctl enable --now aceclient
 
 Si el repo es privado, clona desde tu copia local en vez de GitHub (`sudo git clone ~/aceclient /opt/aceclient`) y para actualizar haz `git pull` primero en ella. Antes, ajusta en `aceclient.nft` la interfaz, el puerto, tu LAN y la marca (la de `FwMark`, en hexadecimal), en `/etc/wireguard/` añade `FwMark` y la regla `to 10.2.0.1` (sección anterior), y en `aceclient.service` el `After=` del túnel y la lista `IPAddressAllow`. El Python va dentro de `/opt/aceclient/.python` (`UV_PYTHON_INSTALL_DIR`) porque el que uv instala normalmente vive en el home de quien lo ejecuta, y el servicio no ve ningún home. `sudo nft list table inet aceclient` muestra las reglas, con contadores de lo que han bloqueado. Hace falta el comando `nft` (`sudo apt install nftables`); no actives `nftables.service`, porque su `/etc/nftables.conf` empieza borrando todas las reglas, también las de ufw.
 
-Para actualizar:
+Para actualizar, como tu usuario y sin `sudo` (uv está en tu `PATH`, no en el de root):
+
+```bash
+/opt/aceclient/contrib/update.sh
+```
+
+Si `/opt/aceclient` se clonó de una copia local, el script hace `git pull` primero en esa copia. Después hace `git pull` en `/opt/aceclient`, sincroniza el entorno con uv y reinicia el servicio. Si han cambiado `aceclient.nft`, `aceclient.service` o `resolv.conf`, avisa en vez de sobrescribirlos, porque tus copias instaladas están adaptadas a mano. Equivale a:
 
 ```bash
 cd /opt/aceclient && sudo git pull
@@ -258,6 +264,12 @@ El bitrate que declara el canal suele no ser el real. aceclient mide el ritmo co
 ## De qué emisor sale cada canal
 
 El nombre que un canal tiene en su fichero de transporte es el que le puso quien lo emite al arrancar el stream, y suele llevar su marca (`elcano.top`, `shickat.online`, `--> NEW ERA`…); el de una lista M3U es el que eligió quien hizo la lista. `contrib/sources.py` compara los dos para los canales que aceclient ya ha resuelto (los de `/var/lib/aceclient/transports`), lista por lista, y cuenta de qué emisor salen los canales de cada una. Lee de la entrada un listado de las listas (líneas `<content id>  <nombre>` bajo cabeceras `<lista>: …`) y, si va también, el log, del que saca la dirección del emisor de cada canal:
+
+```bash
+/opt/aceclient/contrib/sources.sh
+```
+
+que equivale a:
 
 ```bash
 { acemaster list -a; sudo journalctl -u aceclient --no-pager -o cat; } \
