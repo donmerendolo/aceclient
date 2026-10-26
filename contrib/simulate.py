@@ -1,7 +1,8 @@
 """Monte Carlo of the download scheduler against stochastic peers.
 
-What decides is aceclient's own code: Peer.request/pump/forget/rate and
-Swarm.request_missing/got_chunk/too_slow/urgent_after, run on a simulated clock.
+What decides is aceclient's own code: Peer (requests, pipelining, speed) and
+Pieces (which piece to ask of whom, chasing late ones, putting them together),
+run on a simulated clock.
 Around it, a model of everything else:
 
 - the emitter makes a piece every `piece_secs` (with jitter, and pauses after
@@ -37,7 +38,7 @@ from types import SimpleNamespace
 from aceclient import peer as peer_mod
 from aceclient.config import cfg
 from aceclient.peer import CANCEL, REQUEST, Peer
-from aceclient.swarm import Swarm
+from aceclient.schedule import Pieces
 
 CHUNK = 1 << 14
 N_CHUNKS = 12  # 192 KiB pieces
@@ -201,14 +202,9 @@ class Sim:
             content_id="ab" * 20,
             verify=lambda piece: True,
         )
-        s = SimpleNamespace(
-            chunks={}, done={}, next=0, t=self.t, connected={}, received=0
-        )
-        for name in ("too_slow", "urgent_after", "request_missing", "got_chunk"):
-            setattr(s, name, getattr(Swarm, name).__get__(s))
-        s.secs = lambda: PIECE_SECS
-        s.keep = lambda idx, piece, ts: None
-        self.s = s
+        self.s = Pieces(self.t, {}, lambda: PIECE_SECS, lambda idx, piece, ts: None)
+        self.s.next = 0
+        self.swarm = SimpleNamespace(t=self.t, pieces=self.s)  # what a Peer sees
         self.kinds = [k for k, n in sc.peers for _ in range(n)]
         self.links = {}  # addr -> (Peer, Remote)
         self.back_at = {}  # addr -> when it is reconnected after a hang-up
@@ -221,7 +217,7 @@ class Sim:
         kind = self.kinds[i]
         addr = (f"p{i}", 1)
         remote = Remote(kind, self.rng)
-        p = Peer(self.s, addr)
+        p = Peer(self.swarm, addr)
         p.writer = Writer(remote)
         p.since, p.choked = clock.now, False
         if kind.emitter:

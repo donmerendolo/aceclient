@@ -258,7 +258,7 @@ class Peer:
             idx, ts, chunk = struct.unpack(">QdH", m[1:19])
             self.swarm.piece_time(idx, ts)
             self.inflight.discard((idx, chunk))
-            done = self.swarm.got_chunk(self, idx, chunk, m[19:], ts)
+            done = self.swarm.pieces.got_chunk(self, idx, chunk, m[19:], ts)
             self.pump()
             return done
         if k == HAVE:

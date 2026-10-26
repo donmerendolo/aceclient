@@ -1,0 +1,173 @@
+"""Which piece to ask of which peer, and putting pieces together from chunks."""
+
+import logging
+import math
+import time
+
+from .config import cfg
+
+log = logging.getLogger("ace")
+
+
+class Pieces:
+    """The pieces between the playhead and the live edge: requested of peers in
+    proportion to their speed, chased on another peer when the next one is late,
+    and assembled from their chunks.
+
+    connected: the swarm's peers (shared, by address); secs: seconds per piece, as
+    best known; on_piece(idx, piece, ts): called with every verified piece."""
+
+    def __init__(self, t, connected, secs, on_piece):
+        self.t, self.connected, self.secs, self.on_piece = t, connected, secs, on_piece
+        self.chunks, self.done = {}, {}  # idx -> {chunk: data}, idx -> content
+        self.next = None  # next piece to write out
+        self.received = 0  # bytes of chunk data received
+
+    def got_chunk(self, peer, idx, chunk, data, ts=0.0):
+        """Store a requested chunk; returns True when it completed a piece."""
+        size = min(self.t.chunk_len, self.t.piece_len - chunk * self.t.chunk_len)
+        if (
+            idx not in peer.pending
+            or not 0 <= chunk < self.t.n_chunks
+            or len(data) != size
+        ):
+            return False
+        self.received += len(data)
+        peer.got_chunks += 1
+        peer.got_bytes += len(data)
+        peer.deliveries.append((time.monotonic(), len(data)))
+        parts = self.chunks.setdefault(idx, {})
+        parts[chunk] = data
+        if len(parts) < self.t.n_chunks:
+            return False
+        piece = b"".join(parts[c] for c in range(self.t.n_chunks))
+        del self.chunks[idx]
+        peer.forget(idx)
+        peer.slow = 0
+        for p in self.connected.values():
+            if idx in p.pending:  # it was asked as well, and the other won
+                p.forget(idx, cancel=True)
+                self.too_slow(p)
+        if self.t.verify(piece):
+            self.done[idx] = piece[: self.t.content_len]
+            self.on_piece(idx, piece, ts)
+        else:
+            log.warning("bad signature on piece %d from %s:%d", idx, *peer.addr)
+            peer.have.discard(idx)
+        return True
+
+    def request_missing(self, peers, newest, now):
+        for d in (self.chunks, self.done):
+            for i in [i for i in d if i < self.next]:
+                del d[i]
+        for p in peers:
+            for i, t0 in list(p.pending.items()):
+                if i < self.next:
+                    p.forget(i, cancel=True)
+                elif now - t0 > cfg.peers.request_timeout:
+                    p.forget(i, cancel=True)
+                    self.too_slow(p)
+            for i in [i for i in p.have if i < self.next - 64]:
+                p.have.discard(i)
+        # as the official engine: each peer gets pieces in proportion to how fast
+        # it has been delivering, and each piece goes to the peer that should have
+        # it soonest. Peers not measured yet are taken to be as fast as the
+        # middle one, so they get the chance to show what they do.
+        rates = {p: p.rate(now) for p in peers}
+        known = sorted(r for r in rates.values() if r)
+        guess = known[len(known) // 2] if known else 1.0
+        piece = self.t.piece_len
+
+        def speed(p):
+            r = rates[p]
+            return guess if r is None else max(r, 1.0)
+
+        def limit(p):
+            r = rates[p]
+            if r is None:
+                return cfg.peers.min_pieces
+            return max(cfg.peers.min_pieces, math.ceil(r * cfg.peers.backlog / piece))
+
+        def eta(p):  # seconds until it would have delivered one more piece
+            return (len(p.pending) + 1) * piece / speed(p)
+
+        def can_give(p, i):
+            return not p.choked and i in p.have
+
+        # chunk requests out per peer: `backlog` seconds of its speed, as the
+        # official engine (2 + 4 s worth); unmeasured ones start at the minimum
+        for p in peers:
+            r = rates[p] or 0.0
+            p.inflight_cap = cfg.peers.min_inflight + math.ceil(
+                r * cfg.peers.backlog / self.t.chunk_len
+            )
+            p.pump()
+
+        # the piece due next, late on its peer: ask another one too (priority,
+        # past the limits); whichever delivers later is cancelled. If that one is
+        # late too, a third, and so on: one more each time the last one asked
+        # falls behind, so a peer that never delivers can't hold the stream up.
+        i = self.next
+        holders = [p for p in peers if i in p.pending]
+        if i not in self.done and holders:
+            holder = max(holders, key=lambda p: p.pending[i])  # the last one asked
+            got = self.chunks.get(i, {})
+            missing = [c for c in range(self.t.n_chunks) if c not in got]
+            others = [p for p in peers if p not in holders and can_give(p, i)]
+            if missing and others:
+                best = min(others, key=eta)
+                left = len(missing) * self.t.chunk_len
+                # what it still takes there, against what it would take elsewhere,
+                # or against what that peer itself usually takes
+                there = left / rates[holder] if rates[holder] else math.inf
+                elsewhere = left / speed(best)
+                waited = now - holder.pending[i]
+                usual = self.urgent_after(holder, i)
+                if waited > cfg.peers.urgent_min and (
+                    there > cfg.peers.urgent_factor * elsewhere or waited > usual
+                ):
+                    log.debug(
+                        "%s: piece %d late on %s:%d, asking %s:%d too",
+                        self.t.content_id[:8],
+                        i,
+                        *holder.addr,
+                        *best.addr,
+                    )
+                    best.request(i, missing, first=True)
+        busy = {i for p in peers for i in p.pending}
+        for i in range(self.next, min(self.next + cfg.peers.window, newest + 1)):
+            if i in self.done or i in busy:
+                continue
+            cands = [p for p in peers if can_give(p, i) and len(p.pending) < limit(p)]
+            if cands:
+                min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
+
+    def urgent_after(self, p, i):
+        """How long piece i may take on peer p, by p's own standard, before it is
+        asked of another too: urgent_factor times what p takes for it (its speed,
+        and the pieces asked of it before). Unmeasured: a piece's duration."""
+        r = p.rate(time.monotonic())
+        if r:
+            ahead = sum(1 for j, t in p.pending.items() if t < p.pending[i]) + 1
+            usual = ahead * self.t.piece_len / r
+        else:
+            usual = self.secs()
+        return max(cfg.peers.urgent_min, cfg.peers.urgent_factor * usual)
+
+    def too_slow(self, p):
+        """A piece timed out on it, or another peer delivered it first."""
+        p.slow += 1
+        kick = cfg.peers.kick_slow
+        if not kick or p.slow < kick or p.is_emitter or not p.writer:
+            return
+        others = [
+            q for q in self.connected.values() if q is not p and q.have and not q.choked
+        ]
+        if others:
+            log.info(
+                "%s: hanging up on %s:%d, too slow %d times in a row",
+                self.t.content_id[:8],
+                *p.addr,
+                p.slow,
+            )
+            p.writer.close()

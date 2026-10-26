@@ -114,7 +114,7 @@ def test_myinfo_and_handshake_come_from_the_same_stats():
 
     t = SimpleNamespace(infohash=bytes(20), content_len=60000, bitrate=60000)
     s = Swarm(t, [], lambda data: None)
-    s.next, s.start_piece, s.newest = 120, 100, 130
+    s.pieces.next, s.start_piece, s.newest = 120, 100, 130
     stats = s.own_stats()
     assert set(stats) >= HANDSHAKE_STATS
     mi = {k.decode(): v for k, v in bdecode(s.myinfo()).items()}

@@ -8,7 +8,6 @@ import hashlib
 import itertools
 import json
 import logging
-import math
 import random
 import socket
 import string
@@ -22,6 +21,7 @@ from .bencode import bencode
 from .config import cfg, state_path, write_atomic
 from .listen import listener, swarms
 from .peer import HAVE, LOST, Duplicate, Peer
+from .schedule import Pieces
 from .trackers import announce
 from .transport import ENGINE_CODE
 
@@ -247,7 +247,6 @@ class Swarm:
         self.node_key = (
             ed25519.Ed25519PrivateKey.generate()
         )  # our node_id, signs EXTEND
-        self.received = 0  # bytes of chunk data received
         self.rates = collections.deque(maxlen=6)  # (time, received) once a second
         self.top_rate = 0
         self.start_piece = None
@@ -269,8 +268,7 @@ class Swarm:
             {},
             {},
         )  # failed: addr -> time
-        self.chunks, self.done = {}, {}  # idx -> {chunk: data}, idx -> content
-        self.next = None  # next piece to write out
+        self.pieces = Pieces(transport, self.connected, self.secs, self.keep)
         self.stall_since, self.progress_at = None, 0.0
         self.emitted_at = self.opened_at = (
             time.monotonic()
@@ -346,7 +344,7 @@ class Swarm:
         """What we tell peers about ourselves: in the handshake (EXTEND "mi", by
         name) and every second in MYINFO (by letter, see MYINFO_KEYS). Names are
         the official engine's own; what each one does is in the README."""
-        last = self.next - 1 if self.next is not None else -1
+        last = self.pieces.next - 1 if self.pieces.next is not None else -1
         first = self.start_piece if self.start_piece is not None else -1
         newest = self.newest if self.newest is not None else last
         return {
@@ -360,7 +358,7 @@ class Swarm:
             # of our position. Sending the start piece, as the official client
             # seems to, made every peer go quiet once we had played that many
             # pieces: the channel stalled for good
-            "position": self.next if self.next is not None else first,
+            "position": self.pieces.next if self.pieces.next is not None else first,
             "live_window_size": max(0, min(823, last - first + 1)) if first >= 0 else 0,
             "min_piece": min(self.store) if self.store else first,
             "max_piece": max(self.store) if self.store else last,
@@ -373,8 +371,8 @@ class Swarm:
             "q": 1,  # no getter reads it; the official client sends 1
             "lsp": newest,  # the source's newest piece we know of
             "download_window_end": (
-                min(self.next + cfg.peers.window - 1, newest)
-                if self.next is not None
+                min(self.pieces.next + cfg.peers.window - 1, newest)
+                if self.pieces.next is not None
                 else last
             ),
             "mam": -1,  # manifest access mode (HLS)
@@ -419,13 +417,13 @@ class Swarm:
     def restart_further_back(self):
         """The start was placed with the declared bitrate; with the real pace known,
         and before any video went out, move it back to a real start_behind."""
-        if self.emitted_any or self.next is None or self.newest is None:
+        if self.emitted_any or self.pieces.next is None or self.newest is None:
             return
         want = int(cfg.stream.start_behind / self.piece_secs)
         peers = [p for p in self.connected.values() if p.have and not p.choked]
-        oldest = min((min(p.have) for p in peers), default=self.next)
+        oldest = min((min(p.have) for p in peers), default=self.pieces.next)
         start = max(self.newest - want, oldest)
-        if start < self.next:
+        if start < self.pieces.next:
             log.info(
                 "real pace %.2f s/piece (declared %.2f): starting at piece %d, "
                 "%.0fs behind, instead of %d",
@@ -433,42 +431,9 @@ class Swarm:
                 self.t.content_len / self.t.bitrate,
                 start,
                 (self.newest - start) * self.piece_secs,
-                self.next,
+                self.pieces.next,
             )
-            self.next = self.start_piece = start
-
-    def got_chunk(self, peer, idx, chunk, data, ts=0.0):
-        """Store a requested chunk; returns True when it completed a piece."""
-        size = min(self.t.chunk_len, self.t.piece_len - chunk * self.t.chunk_len)
-        if (
-            idx not in peer.pending
-            or not 0 <= chunk < self.t.n_chunks
-            or len(data) != size
-        ):
-            return False
-        self.received += len(data)
-        peer.got_chunks += 1
-        peer.got_bytes += len(data)
-        peer.deliveries.append((time.monotonic(), len(data)))
-        parts = self.chunks.setdefault(idx, {})
-        parts[chunk] = data
-        if len(parts) < self.t.n_chunks:
-            return False
-        piece = b"".join(parts[c] for c in range(self.t.n_chunks))
-        del self.chunks[idx]
-        peer.forget(idx)
-        peer.slow = 0
-        for p in self.connected.values():
-            if idx in p.pending:  # it was asked as well, and the other won
-                p.forget(idx, cancel=True)
-                self.too_slow(p)
-        if self.t.verify(piece):
-            self.done[idx] = piece[: self.t.content_len]
-            self.keep(idx, piece, ts)
-        else:
-            log.warning("bad signature on piece %d from %s:%d", idx, *peer.addr)
-            peer.have.discard(idx)
-        return True
+            self.pieces.next = self.start_piece = start
 
     # --- uploading: the recent pieces we hold, as the peers we got them from had them
     # (content + signature, and the time the source made them)
@@ -635,8 +600,9 @@ class Swarm:
         return groups
 
     def ours(self, group):
-        return self.next is not None and any(
-            abs(max(p.have) - self.next) <= cfg.peers.numbering_gap for p in group
+        return self.pieces.next is not None and any(
+            abs(max(p.have) - self.pieces.next) <= cfg.peers.numbering_gap
+            for p in group
         )
 
     def pick_numbering(self, groups, now):
@@ -661,7 +627,7 @@ class Swarm:
         if not groups:
             return
         peers = self.pick_numbering(groups, now)
-        if self.next is not None and not self.ours(peers):
+        if self.pieces.next is not None and not self.ours(peers):
             log.warning(
                 "switching to the peers numbering pieces around %d (%d peers; ours stalled)",
                 max(max(p.have) for p in peers),
@@ -670,10 +636,10 @@ class Swarm:
             for p in self.connected.values():
                 for i in list(p.pending):
                     p.forget(i)
-            self.chunks.clear()
-            self.done.clear()
+            self.pieces.chunks.clear()
+            self.pieces.done.clear()
             self.drop_store()
-            self.next = None
+            self.pieces.next = None
         # live edge: highest claim that isn't wildly beyond what most peers report,
         # leaving out peers in time shift (they are still downloaded from)
         tops = sorted(
@@ -682,11 +648,11 @@ class Swarm:
         newest = max(t for t in tops if t <= tops[len(tops) // 2] + cfg.peers.outlier)
         secs = self.secs()  # measured pace, else the declared one
         behind = int(cfg.stream.start_behind / secs)
-        if self.next is None:
-            self.next = max(newest - behind, min(min(p.have) for p in peers))
-            self.start_piece = self.next
+        if self.pieces.next is None:
+            self.pieces.next = max(newest - behind, min(min(p.have) for p in peers))
+            self.start_piece = self.pieces.next
             self.progress_at = now
-            log.info("starting at piece %d (newest %d)", self.next, newest)
+            log.info("starting at piece %d (newest %d)", self.pieces.next, newest)
         # flush in-order pieces; the very first ones wait (3 s at most) until the
         # real pace is known, in case the start has to move further back
         if self.newest is None or newest > self.newest:
@@ -701,35 +667,41 @@ class Swarm:
             and self.piece_secs is None
             and now - self.opened_at < cfg.stream.pace_wait
         )
-        while self.next in self.done and not pacing:
+        while self.pieces.next in self.pieces.done and not pacing:
             if self.stall:
                 self.end_stall(now)
-            data = self.done.pop(self.next)
+            data = self.pieces.done.pop(self.pieces.next)
             self.out(data)
             self.written += len(data)
-            self.next += 1
+            self.pieces.next += 1
             self.stall_since, self.progress_at = None, now
             self.emitted_at, self.emitted_any = now, True
-            self.edge_at_emit, self.received_at_emit = newest, self.received
+            self.edge_at_emit, self.received_at_emit = newest, self.pieces.received
         self.watch_stall(peers, newest, now, secs)
-        if newest > self.next:
+        if newest > self.pieces.next:
             # skip a piece nobody can give us
             # only unchoked peers can actually send us a piece
             def available(i):
                 return any(not p.choked and i in p.have for p in peers)
 
-            if not available(self.next):
+            if not available(self.pieces.next):
                 self.stall_since = self.stall_since or now
                 later = [
                     i
-                    for i in range(self.next + 1, newest + 1)
-                    if i in self.done or available(i)
+                    for i in range(self.pieces.next + 1, newest + 1)
+                    if i in self.pieces.done or available(i)
                 ]
                 if later and now - self.stall_since > cfg.stream.stall_skip:
                     log.warning(
-                        "piece %d unavailable, skipping to %d", self.next, later[0]
+                        "piece %d unavailable, skipping to %d",
+                        self.pieces.next,
+                        later[0],
                     )
-                    self.next, self.stall_since, self.progress_at = later[0], None, now
+                    self.pieces.next, self.stall_since, self.progress_at = (
+                        later[0],
+                        None,
+                        now,
+                    )
             # peers claim to have it but nothing arrives: jump ahead to near the live edge
             else:
                 self.stall_since = None
@@ -737,28 +709,31 @@ class Swarm:
                 # stood still, what it sends when it resumes is worth waiting for
                 waited = now - max(self.progress_at, self.edge_resumed_at)
                 if waited <= cfg.stream.stall_resync:
-                    return self.request_missing(peers, newest, now)
-                target = max(self.next + 1, newest - behind)
+                    return self.pieces.request_missing(peers, newest, now)
+                target = max(self.pieces.next + 1, newest - behind)
                 log.warning(
                     "stalled %.0fs on piece %d, resyncing at %d",
                     waited,
-                    self.next,
+                    self.pieces.next,
                     target,
                 )
-                self.next, self.progress_at = target, now
-        self.request_missing(peers, newest, now)
+                self.pieces.next, self.progress_at = target, now
+        self.pieces.request_missing(peers, newest, now)
 
     def watch_stall(self, peers, newest, now, secs):
         if not self.emitted_any:
             return
         if self.stall is None and now - self.emitted_at > self.stall_threshold(secs):
             self.stall = Stall(
-                self.emitted_at, self.next, self.edge_at_emit, self.received_at_emit
+                self.emitted_at,
+                self.pieces.next,
+                self.edge_at_emit,
+                self.received_at_emit,
             )
         s = self.stall
         if not s:
             return
-        s.update([p for p in peers if p.have], newest, self.next, now)
+        s.update([p for p in peers if p.have], newest, self.pieces.next, now)
         # the edge stuck on every peer can be the emitter, or connections that went
         # stale: peers that stop telling us about new pieces, while a fresh
         # connection to the same peer gets them. Reconnect once to find out.
@@ -828,7 +803,7 @@ class Swarm:
     def stall_cause(self, now):
         s, secs = self.stall, self.secs()
         return s.cause(
-            self.received,
+            self.pieces.received,
             now - s.since,
             self.t.content_len / secs / 1e3,
             secs,
@@ -848,7 +823,11 @@ class Swarm:
         took = now - self.stall.since
         why, piece, self.stall = self.stall_cause(now), self.stall.piece, None
         self.stalls.append(took)
-        jumped = f", went on at piece {self.next}" if self.next != piece else ""
+        jumped = (
+            f", went on at piece {self.pieces.next}"
+            if self.pieces.next != piece
+            else ""
+        )
         log.warning(
             "%s: video stopped %.1fs at piece %d%s. Cause: %s",
             self.t.content_id[:8],
@@ -857,122 +836,6 @@ class Swarm:
             jumped,
             why,
         )
-
-    def request_missing(self, peers, newest, now):
-        for d in (self.chunks, self.done):
-            for i in [i for i in d if i < self.next]:
-                del d[i]
-        for p in peers:
-            for i, t0 in list(p.pending.items()):
-                if i < self.next:
-                    p.forget(i, cancel=True)
-                elif now - t0 > cfg.peers.request_timeout:
-                    p.forget(i, cancel=True)
-                    self.too_slow(p)
-            for i in [i for i in p.have if i < self.next - 64]:
-                p.have.discard(i)
-        # as the official engine: each peer gets pieces in proportion to how fast
-        # it has been delivering, and each piece goes to the peer that should have
-        # it soonest. Peers not measured yet are taken to be as fast as the
-        # middle one, so they get the chance to show what they do.
-        rates = {p: p.rate(now) for p in peers}
-        known = sorted(r for r in rates.values() if r)
-        guess = known[len(known) // 2] if known else 1.0
-        piece = self.t.piece_len
-
-        def speed(p):
-            r = rates[p]
-            return guess if r is None else max(r, 1.0)
-
-        def limit(p):
-            r = rates[p]
-            if r is None:
-                return cfg.peers.min_pieces
-            return max(cfg.peers.min_pieces, math.ceil(r * cfg.peers.backlog / piece))
-
-        def eta(p):  # seconds until it would have delivered one more piece
-            return (len(p.pending) + 1) * piece / speed(p)
-
-        def can_give(p, i):
-            return not p.choked and i in p.have
-
-        # chunk requests out per peer: `backlog` seconds of its speed, as the
-        # official engine (2 + 4 s worth); unmeasured ones start at the minimum
-        for p in peers:
-            r = rates[p] or 0.0
-            p.inflight_cap = cfg.peers.min_inflight + math.ceil(
-                r * cfg.peers.backlog / self.t.chunk_len
-            )
-            p.pump()
-
-        # the piece due next, late on its peer: ask another one too (priority,
-        # past the limits); whichever delivers later is cancelled. If that one is
-        # late too, a third, and so on: one more each time the last one asked
-        # falls behind, so a peer that never delivers can't hold the stream up.
-        i = self.next
-        holders = [p for p in peers if i in p.pending]
-        if i not in self.done and holders:
-            holder = max(holders, key=lambda p: p.pending[i])  # the last one asked
-            got = self.chunks.get(i, {})
-            missing = [c for c in range(self.t.n_chunks) if c not in got]
-            others = [p for p in peers if p not in holders and can_give(p, i)]
-            if missing and others:
-                best = min(others, key=eta)
-                left = len(missing) * self.t.chunk_len
-                # what it still takes there, against what it would take elsewhere,
-                # or against what that peer itself usually takes
-                there = left / rates[holder] if rates[holder] else math.inf
-                elsewhere = left / speed(best)
-                waited = now - holder.pending[i]
-                usual = self.urgent_after(holder, i)
-                if waited > cfg.peers.urgent_min and (
-                    there > cfg.peers.urgent_factor * elsewhere or waited > usual
-                ):
-                    log.debug(
-                        "%s: piece %d late on %s:%d, asking %s:%d too",
-                        self.t.content_id[:8],
-                        i,
-                        *holder.addr,
-                        *best.addr,
-                    )
-                    best.request(i, missing, first=True)
-        busy = {i for p in peers for i in p.pending}
-        for i in range(self.next, min(self.next + cfg.peers.window, newest + 1)):
-            if i in self.done or i in busy:
-                continue
-            cands = [p for p in peers if can_give(p, i) and len(p.pending) < limit(p)]
-            if cands:
-                min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
-
-    def urgent_after(self, p, i):
-        """How long piece i may take on peer p, by p's own standard, before it is
-        asked of another too: urgent_factor times what p takes for it (its speed,
-        and the pieces asked of it before). Unmeasured: a piece's duration."""
-        r = p.rate(time.monotonic())
-        if r:
-            ahead = sum(1 for j, t in p.pending.items() if t < p.pending[i]) + 1
-            usual = ahead * self.t.piece_len / r
-        else:
-            usual = self.secs()
-        return max(cfg.peers.urgent_min, cfg.peers.urgent_factor * usual)
-
-    def too_slow(self, p):
-        """A piece timed out on it, or another peer delivered it first."""
-        p.slow += 1
-        kick = cfg.peers.kick_slow
-        if not kick or p.slow < kick or p.is_emitter or not p.writer:
-            return
-        others = [
-            q for q in self.connected.values() if q is not p and q.have and not q.choked
-        ]
-        if others:
-            log.info(
-                "%s: hanging up on %s:%d, too slow %d times in a row",
-                self.t.content_id[:8],
-                *p.addr,
-                p.slow,
-            )
-            p.writer.close()
 
     def accept(self, reader, writer, hs):
         """Take an incoming connection; False if we don't want it."""
@@ -1118,7 +981,7 @@ class Swarm:
                 self.schedule()
             except Exception:
                 log.exception("scheduler error")
-            self.rates.append((now, self.received))
+            self.rates.append((now, self.pieces.received))
             self.top_rate = max(self.top_rate, self.rate())
             if self.store and not cfg.upload.enabled:  # turned off while running
                 self.drop_store()
@@ -1140,13 +1003,13 @@ class Swarm:
         """Log how far behind the live edge we are and whether we keep up with it."""
         (edge0, written0), secs = self.stats_from, now - self.stats_at
         self.stats_at, self.stats_from = now, (self.newest, self.written)
-        if self.newest is None or self.next is None:
+        if self.newest is None or self.pieces.next is None:
             return
         out = (self.written - written0) / secs / 1e3
         live = ""
         if edge0 is not None and self.newest > edge0:
             rate = (self.newest - edge0) * self.t.content_len / secs
-            behind = (self.newest + 1 - self.next) * self.t.content_len / rate
+            behind = (self.newest + 1 - self.pieces.next) * self.t.content_len / rate
             live = f", live {rate / 1e3:.0f} KB/s, {behind:.0f}s behind the live edge"
         stalls = ""
         if self.stalls:
