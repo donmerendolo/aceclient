@@ -1,6 +1,7 @@
 from types import SimpleNamespace
 
 from aceclient.config import cfg
+from aceclient.pace import Pace
 from aceclient.schedule import Pieces
 from aceclient.swarm import Stall, Swarm
 
@@ -115,9 +116,8 @@ def test_a_fast_holder_is_left_alone():
 
 def test_the_pace_is_measured_all_along_and_bursts_wash_out():
     calls = []
-    s = SimpleNamespace(made={}, piece_secs=None)
-    s.restart_further_back = lambda: calls.append(s.piece_secs)
-    feed = lambda i, ts: Swarm.piece_time(s, i, ts)
+    s = Pace(SimpleNamespace(content_len=1, bitrate=1))
+    feed = lambda i, ts: s.note(i, ts) and calls.append(s.piece_secs)
     for i in range(20, 40):  # we join as the source catches up: a burst
         feed(i, 39 + (i - 20) / 50)
     for i in range(40, 45):

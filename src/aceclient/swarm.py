@@ -5,7 +5,6 @@ import collections
 import concurrent.futures
 import dataclasses
 import hashlib
-import itertools
 import json
 import logging
 import random
@@ -20,6 +19,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from .bencode import bencode
 from .config import cfg, state_path, write_atomic
 from .listen import listener, swarms
+from .pace import Pace
 from .peer import HAVE, LOST, Duplicate, Peer
 from .schedule import Pieces
 from .trackers import announce
@@ -250,8 +250,7 @@ class Swarm:
         self.rates = collections.deque(maxlen=6)  # (time, received) once a second
         self.top_rate = 0
         self.start_piece = None
-        self.made = {}  # recent pieces -> when the source made them (PIECE stamps)
-        self.piece_secs = None  # real seconds per piece, once measured
+        self.pace = Pace(transport)
         self.ignored = set()  # addresses that turned out to be us
         self.tasks = set()
         self.fails = {}  # addr -> connection attempts in a row that got no answer
@@ -268,7 +267,7 @@ class Swarm:
             {},
             {},
         )  # failed: addr -> time
-        self.pieces = Pieces(transport, self.connected, self.secs, self.keep)
+        self.pieces = Pieces(transport, self.connected, self.pace.secs, self.keep)
         self.stall_since, self.progress_at = None, 0.0
         self.emitted_at = self.opened_at = (
             time.monotonic()
@@ -393,33 +392,16 @@ class Swarm:
         return min(known) + 1 if known else -1
 
     def piece_time(self, idx, ts):
-        """Note when the source created a piece (Unix time in every PIECE message):
-        the declared bitrate can be way off, these give the real pace."""
-        if idx in self.made:
-            return
-        self.made[idx] = ts
-        if len(self.made) > 4 * cfg.stream.output_backlog:
-            del self.made[min(self.made)]
-        # all along, not once: time over pieces made in the last pace_window of the
-        # source's clock. A burst (a source catching up, or pieces fetched at once
-        # with nearly equal stamps) and the pause before it average out, and only
-        # a span of a few seconds of the stream is trusted
-        last = max(self.made)
-        t1 = self.made[last]
-        recent = [i for i, t in self.made.items() if t1 - t <= cfg.stream.pace_window]
-        first = min(recent)
-        if last > first and t1 - self.made[first] >= cfg.stream.pace_span:
-            measured = self.piece_secs is None
-            self.piece_secs = (t1 - self.made[first]) / (last - first)
-            if measured:
-                self.restart_further_back()
+        """A PIECE message said when the source made this piece."""
+        if self.pace.note(idx, ts):
+            self.restart_further_back()
 
     def restart_further_back(self):
         """The start was placed with the declared bitrate; with the real pace known,
         and before any video went out, move it back to a real start_behind."""
         if self.emitted_any or self.pieces.next is None or self.newest is None:
             return
-        want = int(cfg.stream.start_behind / self.piece_secs)
+        want = int(cfg.stream.start_behind / self.pace.piece_secs)
         peers = [p for p in self.connected.values() if p.have and not p.choked]
         oldest = min((min(p.have) for p in peers), default=self.pieces.next)
         start = max(self.newest - want, oldest)
@@ -427,10 +409,10 @@ class Swarm:
             log.info(
                 "real pace %.2f s/piece (declared %.2f): starting at piece %d, "
                 "%.0fs behind, instead of %d",
-                self.piece_secs,
+                self.pace.piece_secs,
                 self.t.content_len / self.t.bitrate,
                 start,
-                (self.newest - start) * self.piece_secs,
+                (self.newest - start) * self.pace.piece_secs,
                 self.pieces.next,
             )
             self.pieces.next = self.start_piece = start
@@ -567,7 +549,7 @@ class Swarm:
         one that happened to answer first would otherwise set where we start
         (minutes or hours back), and the edge would then seem to stall."""
         lag = p.lag
-        behind = lag * self.secs() if lag is not None else 0.0
+        behind = lag * self.pace.secs() if lag is not None else 0.0
         # two thresholds, so a peer hovering around one doesn't flip in and out
         if p.lagging:
             p.lagging = behind > cfg.peers.lagging_back
@@ -582,7 +564,7 @@ class Swarm:
                 "to tell where the live edge is",
                 *p.addr,
                 lag,
-                lag * self.secs(),
+                lag * self.pace.secs(),
             )
         return True
 
@@ -646,7 +628,7 @@ class Swarm:
             max(p.have) for p in [p for p in peers if not self.lagging(p)] or peers
         )
         newest = max(t for t in tops if t <= tops[len(tops) // 2] + cfg.peers.outlier)
-        secs = self.secs()  # measured pace, else the declared one
+        secs = self.pace.secs()  # measured pace, else the declared one
         behind = int(cfg.stream.start_behind / secs)
         if self.pieces.next is None:
             self.pieces.next = max(newest - behind, min(min(p.have) for p in peers))
@@ -664,7 +646,7 @@ class Swarm:
         self.newest = newest
         pacing = (
             not self.emitted_any
-            and self.piece_secs is None
+            and self.pace.piece_secs is None
             and now - self.opened_at < cfg.stream.pace_wait
         )
         while self.pieces.next in self.pieces.done and not pacing:
@@ -797,27 +779,15 @@ class Swarm:
             max(cfg.stream.stall_min, cfg.stream.start_behind),
         )
 
-    def secs(self):
-        return self.piece_secs or self.t.content_len / self.t.bitrate
-
     def stall_cause(self, now):
-        s, secs = self.stall, self.secs()
+        s, secs = self.stall, self.pace.secs()
         return s.cause(
             self.pieces.received,
             now - s.since,
             self.t.content_len / secs / 1e3,
             secs,
-            self.made_gap(s.edge, max(s.piece, s.top_edge)),
+            self.pace.gap(s.edge, max(s.piece, s.top_edge)),
         )
-
-    def made_gap(self, first, last):
-        """Longest time, by the source's own clock, between making two pieces in
-        first..last (the ones we know of), or None: if the source paused, it
-        shows here; if not, the pieces were made on time and reached us late."""
-        times = [self.made[i] for i in range(first, last + 1) if i in self.made]
-        if len(times) < 2:
-            return None
-        return max(b - a for a, b in itertools.pairwise(times))
 
     def end_stall(self, now):
         took = now - self.stall.since

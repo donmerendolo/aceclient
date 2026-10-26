@@ -132,7 +132,7 @@ def test_a_peer_far_behind_the_newest_piece_does_not_set_the_live_edge():
     from aceclient.peer import EXTEND, Peer
     from aceclient.swarm import Swarm
 
-    swarm = SimpleNamespace(secs=lambda: 0.5)  # a piece every 0.5 s
+    swarm = SimpleNamespace(pace=SimpleNamespace(secs=lambda: 0.5))  # 0.5 s/piece
     lagging = lambda p: Swarm.lagging(swarm, p)
     p = Peer(None, ("1.2.3.4", 1))
     # its handshake says the source is at 10000 before its pieces arrive
