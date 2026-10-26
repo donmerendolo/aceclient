@@ -178,6 +178,14 @@ class Upload:
     slots: int = 4  # peers allowed to download from us at once
     max_rate: float = 0.0  # KB/s for all channels together; 0: no limit
     max_requests: int = 256  # chunk requests a peer may have queued with us
+    # who gets the slots, as the official engine: those sending us the most right
+    # now (peers.rate_window), all slots but one; that one, and any left free, in
+    # turn among the rest, moving on every optimistic_every seconds, so newcomers
+    # get to show whether they give back. Slots are reconsidered every
+    # rechoke_every seconds (a free one is filled at once), not every second
+    rechoke_every: float = 10.0
+    optimistic_every: float = 30.0
+    min_rate: float = 1.0  # KB/s a peer must send us to be preferred
 
 
 @dataclass

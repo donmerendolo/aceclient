@@ -258,6 +258,8 @@ class Swarm:
         self.fails = {}  # addr -> connection attempts in a row that got no answer
         self.store = {}  # piece -> (source time, piece with signature): to upload
         self.uploaded = 0  # bytes of chunks sent to peers
+        self.turns = []  # peer addresses, in the order slots go round
+        self.rechoked_at, self.turned_at = -1e9, time.monotonic()
         self.up_rates = collections.deque(maxlen=6)  # (time, uploaded) once a second
         self.top_up_rate = 0
         self.rejoin = {}  # addr -> until when to retry it often (we hung up on it)
@@ -530,23 +532,56 @@ class Swarm:
         return ts, piece[chunk * self.t.chunk_len : (chunk + 1) * self.t.chunk_len]
 
     def rechoke(self):
-        """Let up to upload.slots interested peers download from us, those that
-        send us the most first (they keep us fed; it's what BitTorrent does)."""
+        """Who may download from us (upload.slots of the interested peers), as the
+        official engine (BitTornado's choker) does: the ones sending us the most
+        right now, all slots but one; that one, and any left over, to the rest in
+        turn (optimistic unchoke), so a newcomer gets to show whether it gives
+        back. Reconsidered every upload.rechoke_every seconds; in between, only a
+        free slot is filled, so slots don't hop around and requests aren't lost."""
+        now = time.monotonic()
+        up = cfg.upload
         peers = [p for p in self.connected.values() if p.since is not None]
-        slots = cfg.upload.slots if cfg.upload.enabled else 0
+        slots = up.slots if up.enabled else 0
         for p in peers:
             if not p.am_choking and not p.wants:
                 p.choke(True)
+        # the turn order: newcomers at a random place, as BitTornado
+        known = set(self.turns)
+        for p in peers:
+            if p.addr not in known:
+                self.turns.insert(random.randint(0, len(self.turns)), p.addr)
+        here = {p.addr: p for p in peers}
+        self.turns = [a for a in self.turns if a in here]
         open_ = [p for p in peers if not p.am_choking]
-        for p in sorted(open_, key=lambda p: p.got_bytes)[: max(0, len(open_) - slots)]:
-            p.choke(True)
-            open_.remove(p)
-        waiting = sorted(
-            (p for p in peers if p.wants and p.am_choking),
-            key=lambda p: -p.got_bytes,
-        )
-        for p in waiting[: max(0, slots - len(open_))]:
-            p.choke(False)
+        if now - self.rechoked_at < up.rechoke_every and len(open_) <= slots:
+            for a in self.turns:  # only fill free slots
+                p = here[a]
+                if len(open_) >= slots:
+                    break
+                if p.wants and p.am_choking:
+                    p.choke(False)
+                    open_.append(p)
+            return
+        self.rechoked_at = now
+        if now - self.turned_at >= up.optimistic_every:
+            self.turned_at = now
+            # the next one waiting goes first: its turn
+            for k, a in enumerate(self.turns[1:], 1):
+                if here[a].wants and here[a].am_choking:
+                    self.turns = self.turns[k:] + self.turns[:k]
+                    break
+        wanting = [p for p in peers if p.wants]
+        feeding = [p for p in wanting if (p.rate(now) or 0) >= up.min_rate * 1000]
+        feeding.sort(key=lambda p: -(p.rate(now) or 0))
+        chosen = feeding[: max(0, slots - 1)]
+        for a in self.turns:
+            if len(chosen) >= slots:
+                break
+            if here[a].wants and here[a] not in chosen:
+                chosen.append(here[a])
+        for p in peers:
+            if p.wants:
+                p.choke(p not in chosen)
 
     def uploading(self):
         return sum(not p.am_choking for p in self.connected.values())

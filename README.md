@@ -198,7 +198,7 @@ aceclient sube lo que descarga, como el motor oficial: los peers prefieren a qui
 
 - guarda las últimas `upload.pieces` piezas completas (32; memoria: piezas × tamaño de pieza, como mucho 32 MB con piezas de 1 MB), con su firma y la hora a la que las hizo el emisor, tal como llegaron;
 - las anuncia: BITFIELD al conectar, HAVE por cada pieza nueva y LOST por cada una que sale de la caché;
-- deja descargar (UNCHOKE) a `upload.slots` peers interesados (4), primero a los que más nos mandan a nosotros; a los demás los mantiene en espera (CHOKE);
+- deja descargar (UNCHOKE) a `upload.slots` peers interesados (4), como el motor oficial (el `Choker` de BitTornado): todas las plazas menos una a los que más nos están mandando ahora (velocidad de los últimos segundos, al menos `upload.min_rate`, 1 KB/s), y esa, más las que sobren, por turnos entre el resto, pasando al siguiente cada `upload.optimistic_every` (30 s), para que los recién llegados puedan demostrar si devuelven algo. Las plazas se reconsideran cada `upload.rechoke_every` (10 s), no cada segundo: una plaza que queda libre se llena al momento, pero no saltan de un peer a otro por una pequeña diferencia (al perder la plaza, un peer pierde sus peticiones pendientes). A los demás los mantiene en espera (CHOKE);
 - atiende sus REQUEST solo de piezas que tiene, como mucho 256 en cola por peer, y responde con PIECE;
 - `upload.max_rate` limita la subida de todos los canales juntos en KB/s (0: sin límite). Sin límite, cada peer pide más o menos al ritmo del directo, así que la subida ronda `slots` veces el bitrate del canal.
 

@@ -13,10 +13,12 @@ def swarm():
     return Swarm(t, [], lambda data: None)
 
 
-def peer(sent, got=0, wants=False):
+def peer(sent, got=0, wants=False, rate=None, name=None):
     p = SimpleNamespace(
         since=1.0, writer=True, am_choking=True, wants=wants, got_bytes=got
     )
+    p.addr = (name or f"p{id(p)}", 1)
+    p.rate = lambda now: rate
     p.send = lambda kind, payload=b"": sent.append((p, kind, payload))
     p.choke = lambda choking: setattr(p, "am_choking", choking)
     return p
@@ -43,17 +45,36 @@ def test_bitfield_and_chunks():
     assert s.chunk(103, 3) is None and s.chunk(101, 0) is None
 
 
-def test_rechoke_fills_slots_with_those_that_feed_us(monkeypatch):
+def test_slots_go_to_those_feeding_us_now_plus_one_in_turn(monkeypatch):
+    from aceclient import swarm as sw
+
+    clock = [100.0]
+    monkeypatch.setattr(sw.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(sw.random, "randint", lambda a, b: b)  # newcomers last
     monkeypatch.setattr(cfg.upload, "slots", 2)
     s, sent = swarm(), []
-    a, b, c = peer(sent, 10, True), peer(sent, 30, True), peer(sent, 20, True)
-    idle = peer(sent, 99, False)
-    s.connected = {1: a, 2: b, 3: c, 4: idle}
+    # a sent us the most in total, long ago; b and c are sending us now
+    a = peer(sent, got=10**9, wants=True, rate=0.0, name="a")
+    b = peer(sent, wants=True, rate=30_000.0, name="b")
+    c = peer(sent, wants=True, rate=20_000.0, name="c")
+    idle = peer(sent, wants=False, rate=99_000.0, name="idle")
+    s.connected = {p.addr: p for p in (a, b, c, idle)}
     s.rechoke()
-    assert [p.am_choking for p in (a, b, c, idle)] == [True, False, False, True]
-    b.wants = False  # b stops asking: its slot goes to a
+    # b: the best feeder now; a: the turn (optimistic) slot; idle doesn't ask
+    assert [p.am_choking for p in (a, b, c, idle)] == [False, False, True, True]
+    b.wants = False  # b stops asking: its slot is filled at once, in turn order
     s.rechoke()
     assert [p.am_choking for p in (a, b, c)] == [False, True, False]
+    b.wants = True  # wants back in, but slots aren't reconsidered every second
+    clock[0] += 3
+    s.rechoke()
+    assert b.am_choking
+    clock[0] += 10  # now they are: b feeds us best, a keeps the turn slot
+    s.rechoke()
+    assert [p.am_choking for p in (a, b, c)] == [False, False, True]
+    clock[0] += 30  # the turn moves on: from a to c
+    s.rechoke()
+    assert [p.am_choking for p in (a, b, c)] == [True, False, False]
 
 
 def test_good_peers_remembered_and_tried_first(monkeypatch, tmp_path):

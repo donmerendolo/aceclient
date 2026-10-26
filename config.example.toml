@@ -212,6 +212,15 @@ slots = 4
 max_rate = 0.0
 # chunk requests a peer may have queued with us
 max_requests = 256
+# who gets the slots, as the official engine: those sending us the most
+# right now, all slots but one; that one, and any left free, in turn among
+# the rest, moving on every optimistic_every seconds (newcomers get to show
+# whether they give back). Slots are reconsidered every rechoke_every
+# seconds (a free one is filled at once), not every second
+rechoke_every = 10.0
+optimistic_every = 30.0
+# KB/s a peer must be sending us to be preferred
+min_rate = 1.0
 
 [log]
 # warning, info or debug (-v / -vv override it)
