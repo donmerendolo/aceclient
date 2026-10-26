@@ -1,4 +1,5 @@
-"""Downloading one live stream: finding peers, scheduling pieces, writing them in order."""
+"""Downloading one live stream: the parts (connections, pieces, stalls, uploads)
+put together, and what goes out in order."""
 
 import asyncio
 import collections
