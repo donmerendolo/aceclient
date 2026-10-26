@@ -113,9 +113,9 @@ class Peers:
     edge_outlier: float = (
         30.0  # ignore HAVE claims this many seconds beyond most peers'
     )
-    # peers whose newest pieces are farther apart than this number pieces
-    # differently (a channel can have several sources)
-    numbering_gap: int = 1000
+    # peers whose newest pieces are farther apart than this many seconds number
+    # pieces differently (a channel can have several sources)
+    numbering_span: float = 600.0
     max_message: int = 1 << 21  # largest peer message accepted, bytes
     max_bitfield: int = 1 << 16  # pieces a BITFIELD may list
     min_ping_interval: float = 5.0  # peers PING every ~10 s; more often is abuse
@@ -186,7 +186,8 @@ class Playlists:
 @dataclass
 class Upload:
     enabled: bool = True  # serve the pieces we have to other peers
-    pieces: int = 32  # recent pieces kept to serve (memory: pieces x piece size)
+    # seconds of the latest pieces kept to serve; memory: this times the bitrate
+    keep: float = 30.0
     slots: int = 4  # peers allowed to download from us at once
     max_rate: float = 0.0  # KB/s for all channels together; 0: no limit
     max_requests: int = 256  # chunk requests a peer may have queued with us
@@ -267,6 +268,8 @@ REMOVED = {
     "peers.window": "now as many pieces as start_behind + backlog seconds take",
     "peers.outlier": "now peers.edge_outlier, in seconds",
     "vpn.mapping_renew": "renewed at half the lifetime the gateway grants",
+    "peers.numbering_gap": "now peers.numbering_span, in seconds",
+    "upload.pieces": "now upload.keep, in seconds",
 }
 
 

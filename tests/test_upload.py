@@ -1,3 +1,4 @@
+import math
 import struct
 from types import SimpleNamespace
 
@@ -16,7 +17,7 @@ def swarm():
 
 
 def uploads(*peers):
-    return Uploads(T, {p.addr: p for p in peers})
+    return Uploads(T, {p.addr: p for p in peers}, lambda: 1.0)  # 1 s per piece
 
 
 def peer(sent, got=0, wants=False, rate=None, name=None):
@@ -31,7 +32,7 @@ def peer(sent, got=0, wants=False, rate=None, name=None):
 
 
 def test_keep_announces_and_evicts(monkeypatch):
-    monkeypatch.setattr(cfg.upload, "pieces", 2)
+    monkeypatch.setattr(cfg.upload, "keep", 2.0)  # 2 s: two pieces
     sent = []
     s = uploads(peer(sent))
     for i in (10, 11, 12):
@@ -97,3 +98,21 @@ def test_good_peers_remembered_and_tried_first(monkeypatch, tmp_path):
     monkeypatch.setattr(sw, "_good_peers", None)  # as after a restart
     assert ("192.0.2.7", 8621) in swarm().peers.known
     assert ("192.0.2.9", 40000) not in swarm().peers.known  # incoming: ephemeral port
+
+
+def test_pieces_kept_to_serve_follow_the_pace():
+    s = uploads()
+    s.secs = lambda: 0.5
+    assert s.room() == math.ceil(cfg.upload.keep / 0.5)
+    s.secs = lambda: 2.0
+    assert s.room() == math.ceil(cfg.upload.keep / 2.0)
+
+
+def test_numberings_are_told_apart_in_seconds(monkeypatch):
+    monkeypatch.setattr(cfg.peers, "numbering_span", 600.0)
+    s = swarm()
+    a, b = SimpleNamespace(have={1000}), SimpleNamespace(have={2400})  # 1400 apart
+    s.pace.piece_secs = 0.4  # 560 s apart: the same source
+    assert len(s.numberings([a, b])) == 1
+    s.pace.piece_secs = 2.0  # 2800 s apart: another one
+    assert len(s.numberings([a, b])) == 2

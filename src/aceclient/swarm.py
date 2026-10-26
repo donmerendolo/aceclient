@@ -99,7 +99,7 @@ class Swarm:
             lambda: self.upload.rechoke(),
         )
         self.connected = self.peers.connected  # the same dict, for every part
-        self.upload = Uploads(transport, self.connected)
+        self.upload = Uploads(transport, self.connected, self.pace.secs)
         self.pieces = Pieces(
             transport, self.connected, self.pace.secs, self.upload.keep
         )
@@ -257,20 +257,22 @@ class Swarm:
     def numberings(self, peers):
         """Peers that have pieces, grouped by piece numbering."""
         groups = []
+        span = self.numbering_span()
         for p in sorted((p for p in peers if p.have), key=lambda p: max(p.have)):
-            if (
-                groups
-                and max(p.have) - max(groups[-1][-1].have) <= cfg.peers.numbering_gap
-            ):
+            if groups and max(p.have) - max(groups[-1][-1].have) <= span:
                 groups[-1].append(p)
             else:
                 groups.append([p])
         return groups
 
+    def numbering_span(self):
+        """peers.numbering_span seconds, in pieces at the measured pace."""
+        return math.ceil(cfg.peers.numbering_span / self.pace.secs())
+
     def ours(self, group):
+        span = self.numbering_span()
         return self.pieces.next is not None and any(
-            abs(max(p.have) - self.pieces.next) <= cfg.peers.numbering_gap
-            for p in group
+            abs(max(p.have) - self.pieces.next) <= span for p in group
         )
 
     def pick_numbering(self, groups, now):

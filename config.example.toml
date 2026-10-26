@@ -123,9 +123,9 @@ lagging = 60.0
 lagging_back = 45.0
 # ignore HAVE claims this many seconds beyond what most peers report
 edge_outlier = 30.0
-# peers whose newest pieces are farther apart than this number pieces
-# differently (a channel can have several sources)
-numbering_gap = 1000
+# peers whose newest pieces are farther apart than this many seconds number
+# pieces differently (a channel can have several sources)
+numbering_span = 600.0
 # largest peer message accepted, bytes
 max_message = 2097152
 # pieces a BITFIELD may list
@@ -212,8 +212,9 @@ transport_max_wait = 900.0
 [upload]
 # serve the pieces we have to other peers (they serve us better)
 enabled = true
-# recent pieces kept to serve; memory: pieces x piece size (<= 32 MB)
-pieces = 32
+# seconds of the latest pieces kept to serve; memory: this times the bitrate
+# (30 s of an 8 Mbit/s channel: 30 MB)
+keep = 30.0
 # peers allowed to download from us at once
 slots = 4
 # KB/s for all channels together; 0: no limit

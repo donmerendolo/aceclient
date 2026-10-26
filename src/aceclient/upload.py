@@ -3,6 +3,7 @@
 
 import asyncio
 import collections
+import math
 import random
 import struct
 import time
@@ -22,10 +23,11 @@ def rate(samples):
 
 
 class Uploads:
-    """connected: the swarm's peers (shared, by address)."""
+    """connected: the swarm's peers (shared, by address); secs: seconds per piece,
+    as best known."""
 
-    def __init__(self, t, connected):
-        self.t, self.connected = t, connected
+    def __init__(self, t, connected, secs):
+        self.t, self.connected, self.secs = t, connected, secs
         self.store = {}  # piece -> (source time, piece with signature): to upload
         self.uploaded = 0  # bytes of chunks sent to peers
         self.turns = []  # peer addresses, in the order slots go round
@@ -43,12 +45,16 @@ class Uploads:
     def rate(self):
         return rate(self.rates)
 
+    def room(self):
+        """Pieces kept to serve: upload.keep seconds of them."""
+        return max(0, math.ceil(cfg.upload.keep / self.secs()))
+
     def keep(self, idx, piece, ts):
         if not cfg.upload.enabled or idx in self.store:
             return
         self.store[idx] = (ts, piece)
         self.tell(HAVE, idx)
-        while len(self.store) > max(cfg.upload.pieces, 0):
+        while len(self.store) > self.room():
             old = min(self.store)
             del self.store[old]
             self.tell(LOST, old)
