@@ -35,6 +35,20 @@ def entries(text):
     return header, blocks, pending
 
 
+def title(lines):
+    """A channel's name in its #EXTINF line: after the first comma outside the
+    quoted attributes (tvg-name="A, B" has commas of its own)."""
+    for line in lines:
+        if line.startswith("#EXTINF"):
+            quoted = False
+            for i, ch in enumerate(line):
+                if ch == '"':
+                    quoted = not quoted
+                elif ch == "," and not quoted:
+                    return line[i + 1 :].strip()
+    return "?"
+
+
 def live_only(text, name):
     index = live_index()
     if index is None:  # can't tell: better the whole list than an empty one
@@ -92,5 +106,7 @@ def playlist(name):
     else:
         with open(source, encoding="utf-8", errors="replace") as f:
             text = f.read()
-    resolver.listed.update(m.group(1).lower() for m in CONTENT_ID.finditer(text))
+    for lines, url in entries(text)[1]:
+        if m := CONTENT_ID.search(url):
+            resolver.listed.setdefault(m.group(1).lower(), {})[name] = title(lines)
     return live_only(text, name) if cfg.playlists.filter else text

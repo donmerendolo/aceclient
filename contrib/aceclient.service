@@ -5,7 +5,7 @@
 #   sudo git clone https://github.com/donmerendolo/aceclient /opt/aceclient
 #   cd /opt/aceclient && sudo env UV_PYTHON_INSTALL_DIR=/opt/aceclient/.python UV_PYTHON_PREFERENCE=only-managed "$(command -v uv)" sync --frozen --no-dev
 #   sudo install -d /etc/aceclient
-#   sudo install -m 640 -g aceclient config.toml /etc/aceclient/config.toml
+#   sudo install -m 644 config.toml /etc/aceclient/config.toml
 #   sudo install -m 644 contrib/aceclient.nft contrib/resolv.conf /etc/aceclient/
 #   sudo cp contrib/aceclient.service /etc/systemd/system/
 #   sudo systemctl daemon-reload && sudo systemctl enable --now aceclient
@@ -65,10 +65,13 @@ SystemCallArchitectures=native
 # the ones listed below. Applies to this process only, in both directions.
 IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 fc00::/7 fe80::/10
 # - 10.2.0.0/24: the WireGuard tunnel (its NAT-PMP gateway is 10.2.0.1)
-# - the machines that play from aceclient's HTTP server (PC, Dispatcharr...)
+# - the machines that play from aceclient's HTTP server (PC, Dispatcharr, phone...)
+# - this machine's own LAN address, for what runs here and asks for it by that
+#   address instead of 127.0.0.1 (127.0.0.1 is always allowed)
+# - your own WireGuard network, for devices away from home
 # - your DNS server if it is on the LAN (see /etc/resolv.conf; not needed if it
 #   says 127.0.0.53, i.e. systemd-resolved)
-IPAddressAllow=10.2.0.0/24 192.168.1.191 192.168.1.198
+IPAddressAllow=10.2.0.0/24 192.168.1.191 192.168.1.198 192.168.1.197 192.168.1.194 10.253.0.0/24
 
 [Install]
 WantedBy=multi-user.target

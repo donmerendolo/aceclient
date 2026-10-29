@@ -8,6 +8,8 @@
 #   "aceclient"     the user the service runs as
 #   8621            vpn.listen_port in config.toml
 #   192.168.1.0/24  your LAN (the machines that play from aceclient)
+#   10.253.0.0/24   your own WireGuard network (devices away from home that play
+#                   from aceclient); leave it out if you have none
 #   0xca6c          FwMark in the WireGuard .conf (51820): see the README
 
 # start from scratch every time it is loaded
@@ -25,10 +27,11 @@ table inet aceclient {
 		# the tunnel is aceclient's only: nothing else on this machine goes out
 		# through it, or asks its gateway to forward a port
 		oifname "proton" meta skuid != "aceclient" counter drop
-		# and aceclient goes out through the tunnel only (plus the loopback and
-		# the LAN): even a compromised one can't use your home connection
+		# and aceclient goes out through the tunnel only (plus the loopback, the
+		# LAN and your own WireGuard network, to answer whoever plays from it):
+		# even a compromised one can't use your home connection
 		meta skuid "aceclient" oifname { "proton", "lo" } accept
-		meta skuid "aceclient" ip daddr 192.168.1.0/24 accept
+		meta skuid "aceclient" ip daddr { 192.168.1.0/24, 10.253.0.0/24 } accept
 		meta skuid "aceclient" counter drop
 	}
 

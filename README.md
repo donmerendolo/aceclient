@@ -177,7 +177,7 @@ sudo git clone https://github.com/donmerendolo/aceclient /opt/aceclient
 cd /opt/aceclient
 sudo env UV_PYTHON_INSTALL_DIR=/opt/aceclient/.python UV_PYTHON_PREFERENCE=only-managed "$(command -v uv)" sync --frozen --no-dev
 sudo install -d /etc/aceclient
-sudo install -m 640 -g aceclient /ruta/a/tu/config.toml /etc/aceclient/config.toml
+sudo install -m 644 /ruta/a/tu/config.toml /etc/aceclient/config.toml
 sudo install -m 644 contrib/aceclient.nft contrib/resolv.conf /etc/aceclient/
 sudo cp contrib/aceclient.service /etc/systemd/system/
 sudo systemctl daemon-reload && sudo systemctl enable --now aceclient

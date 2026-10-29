@@ -43,7 +43,9 @@ class Resolver:
         self.inflight = {}  # content id -> Future of its resolution
         self.lock = threading.RLock()  # RLock: a finished future's callback runs now
         self.down_until = 0.0  # servers failing, or asking to wait: until then
-        self.listed = set()  # content ids in the configured lists, as last read
+        # content ids in the configured lists, as last read: id -> {list: its name
+        # there}, for the log
+        self.listed = {}
         self.unknown_at = {}  # content id -> when no server knew it (transports)
 
     def load_cache(self):
@@ -155,6 +157,15 @@ class Resolver:
             and now - self.unknown_at.get(cid, -1e18) >= cfg.playlists.unknown_retry
         )
 
+    def where(self, cid):
+        """Which list an id comes from, and its name there, for the log."""
+        lists = self.listed.get(cid) or {}
+        if not lists:
+            return "?"
+        first, name = next(iter(lists.items()))
+        more = f", and {len(lists) - 1} more lists" if len(lists) > 1 else ""
+        return f"{first}: {name}{more}"
+
     async def keep_transports(self):
         """Fetch the transport file of every id in the lists, not only of the
         channels opened, one at a time: `transport_every` seconds apart, twice as
@@ -170,16 +181,21 @@ class Resolver:
                 await asyncio.sleep(wait)
                 continue
             todo = self.missing_transports()
-            if len(todo) != said and todo:
-                log.info("transport files: %d listed ids still to fetch", len(todo))
+            if todo and (said is None or len(todo) > said):  # new ids in the lists
+                log.info("transport files: %d listed ids to fetch", len(todo))
             said = len(todo)
             if not todo:
                 continue
             cid = todo[0]
             try:
-                await asyncio.to_thread(transport_for, cid)
-            except (UnknownContentId, ValueError):  # unknown, or not a live stream
+                raw = await asyncio.to_thread(transport_for, cid)
+                got = f"published as {Transport(raw).name.strip()!r}"
+            except UnknownContentId:
                 self.unknown_at[cid] = time.monotonic()
+                got = "no server knows it"
+            except ValueError as e:  # resolved, but not a live stream
+                self.unknown_at[cid] = time.monotonic()
+                got = f"not a live stream ({e})"
             except Exception as e:  # noqa: BLE001 - servers failing: back off
                 failures += 1
                 asked = e.retry_after if isinstance(e, ResolveFailed) else None
@@ -191,10 +207,24 @@ class Resolver:
                         cfg.playlists.transport_every * 2**failures,
                     )
                 )
-                log.info("transport file of %s: %r; next try in %.0fs", cid, e, pause)
+                log.info(
+                    "transport file of %s (%s): %r; next try in %.0fs",
+                    cid[:8],
+                    self.where(cid),
+                    e,
+                    pause,
+                )
                 self.pause(pause)
                 continue
             failures = 0
+            said -= 1
+            log.info(
+                "transport file of %s (%s): %s; %d left",
+                cid[:8],
+                self.where(cid),
+                got,
+                said,
+            )
 
 
 resolver = Resolver()

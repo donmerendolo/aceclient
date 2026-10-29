@@ -1,5 +1,7 @@
 import asyncio
+import logging
 import time
+from pathlib import Path
 
 import pytest
 
@@ -127,7 +129,7 @@ def run_transports(monkeypatch, fake, listed):
     from aceclient.config import cfg
 
     monkeypatch.setattr(cfg.playlists, "transport_every", 0.001)
-    playlist.resolver.listed = set(listed)
+    playlist.resolver.listed = {cid: {"l": f"Channel {cid[0]}"} for cid in listed}
     fetched = set()
     monkeypatch.setattr(res, "have_transport", fetched.__contains__)
 
@@ -136,7 +138,7 @@ def run_transports(monkeypatch, fake, listed):
 
         def call(cid):
             try:
-                fake(cid, fetched)
+                return fake(cid, fetched)
             finally:
                 if fake.enough(fetched):
                     done.set()
@@ -149,18 +151,31 @@ def run_transports(monkeypatch, fake, listed):
     asyncio.run(asyncio.wait_for(run(), 2))
 
 
-def test_fetches_every_listed_transport(monkeypatch):
+def test_fetches_every_listed_transport(monkeypatch, caplog):
     asked = []
+
+    raw = (Path(__file__).parent / "data" / "test.acelive").read_bytes()
 
     def fake(cid, fetched):
         asked.append(cid)
         if cid == B:
             raise UnknownContentId(cid)
         fetched.add(cid)
+        return raw
 
     fake.enough = lambda fetched: len(asked) == 3
-    run_transports(monkeypatch, fake, [A, B, C])
+    with caplog.at_level(logging.INFO, logger="ace"):
+        run_transports(monkeypatch, fake, [A, B, C])
     assert asked == [A, B, C]  # in order, once each
+    lines = [r.getMessage() for r in caplog.records if "transport file of" in r.message]
+    assert lines[0].startswith(
+        f"transport file of {A[:8]} (l: Channel a): published as"
+    )
+    assert lines[0].endswith("; 2 left")
+    assert (
+        lines[1]
+        == f"transport file of {B[:8]} (l: Channel b): no server knows it; 1 left"
+    )
     assert (
         playlist.resolver.missing_transports() == []
     )  # B is unknown: not asked again yet
@@ -191,3 +206,19 @@ def test_retry_after():
     assert retry_after(err(503, "Wed, 21 Oct 2015 07:28:00 GMT")) is None
     assert retry_after(err(404, "12")) is None
     assert retry_after(ValueError()) is None
+
+
+def test_a_channel_is_logged_with_its_list_and_name(monkeypatch, tmp_path):
+    from aceclient.config import cfg
+
+    f = tmp_path / "l.m3u"
+    f.write_text(
+        M3U + f'#EXTINF:-1 tvg-name="X, Y",Name, with comma\nacestream://{C}\n'
+    )
+    monkeypatch.setattr(cfg.playlists, "sources", {"mine": str(f)})
+    monkeypatch.setattr(cfg.playlists, "filter", False)
+    playlist.playlist("mine")
+    assert playlist.resolver.listed[A] == {"mine": "Channel A"}
+    assert playlist.resolver.where(C) == "mine: Name, with comma"
+    playlist.resolver.listed[C]["other"] = "C again"
+    assert playlist.resolver.where(C) == "mine: Name, with comma, and 1 more lists"
