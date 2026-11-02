@@ -42,9 +42,29 @@ h1 { font-size: 18px; margin: 0; flex: 1; }
 .theme:hover { color: var(--fg); }
 .theme svg { width: 16px; height: 16px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
-  padding: 12px; margin-bottom: 12px; }
-.head { display: flex; gap: 8px 12px; align-items: flex-start; }
-h2 { font-size: 16px; font-weight: 600; margin: 0; flex: 1; min-width: 0;
+  margin-bottom: 20px; }
+.body { padding: 0 12px 12px; }
+/* the whole header folds and unfolds the card: at least two lines high, the same
+   for every card whatever its name (names don't change, so a long one that
+   needs more lines doesn't move anything later) */
+.head { display: flex; gap: 8px 12px; align-items: center; min-height: 64px;
+  padding: 8px 12px; cursor: pointer; border-radius: 8px; }
+.head:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.toggle { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: center;
+  padding: 0; font: inherit; color: inherit; text-align: left; background: none;
+  border: none; cursor: pointer; }
+.chevron { flex: none; width: 16px; height: 16px; color: var(--muted);
+  transition: transform .15s; }
+.toggle[aria-expanded="false"] .chevron { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }
+/* narrow screens: the name gets the whole width, the id and state go below it */
+@media (max-width: 640px) {
+  .head { flex-wrap: wrap; gap: 4px 12px; }
+  .toggle { flex-basis: 100%; }
+  .head .id { margin-left: 20px; }
+  .head .id + .badge { margin-left: auto; }
+}
+h2 { font-size: 16px; font-weight: 600; margin: 0; min-width: 0; line-height: 1.4;
   overflow-wrap: break-word; }
 .id { flex: none; width: 9ch; min-height: 24px; padding: 0 4px; font: 12px ui-monospace, monospace;
   color: var(--muted); background: none; border: 1px solid transparent; border-radius: 4px;
@@ -155,8 +175,30 @@ function card(c) {
   id.onclick = () => copy(c.id, id);
   // a hyphen is a place to break a line: keep arrows like "-->" whole
   const name = c.name.replace(/-(?=[->])/g, "-\u2060");
-  head.append(el("h2", "", name), id, el("span", "badge " + state, state));
-  box.append(head);
+  // folded: as you left it, else on its own when nobody is watching it
+  const auto = !!c.closed || !c.viewers;
+  const folded = c.id in folds ? folds[c.id] : auto;
+  const toggle = el("button", "toggle");
+  toggle.type = "button";
+  toggle.setAttribute("aria-expanded", String(!folded));
+  toggle.innerHTML = '<svg class="chevron" viewBox="0 0 24 24" fill="none" ' +
+    'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+    'stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+  toggle.append(el("h2", "", name));
+  const body = el("div", "body");
+  body.hidden = folded;
+  const flip = () => {
+    folds[c.id] = !body.hidden;
+    body.hidden = folds[c.id];
+    toggle.setAttribute("aria-expanded", String(!body.hidden));
+    try { sessionStorage.setItem("folds", JSON.stringify(folds)); } catch (e) {}
+  };
+  head.onclick = flip;  // anywhere on the header
+  toggle.onclick = e => { e.stopPropagation(); flip(); };
+  id.addEventListener("click", e => e.stopPropagation());  // copies, doesn't fold
+  head.append(toggle, id, el("span", "badge " + state, state));
+  box.append(head, body);
+  box.body = body;
 
   const facts = el("div", "facts");
   const fact = (k, v) => {
@@ -176,21 +218,21 @@ function card(c) {
   fact("connecting", live ? fmt(c.connecting, 0) : DASH);
   fact("known", live ? fmt(c.known, 0) : DASH);
   fact("repeating", live && c.repeating_for > 5 ? unit(c.repeating_for, 0, "s") : DASH);
-  box.append(facts);
+  body.append(facts);
 
   // always there, at least two lines: a stall or an end doesn't push the rest
   let text = live ? "no stall" : "", bad = false;
   if (c.end) { text = c.end; bad = true; }
   else if (c.stall) { text = "stopped " + fmt(c.stall.for, 0) + " s: " + c.stall.cause; bad = true; }
-  box.append(el("div", "line" + (bad ? " bad" : ""), text));
+  body.append(el("div", "line" + (bad ? " bad" : ""), text));
 
-  box.append(el("h3", "", "peers"));
+  body.append(el("h3", "", "peers"));
   const peers = c.peers || [];
   // as tall as it has ever been for this channel: a peer leaving leaves a gap
   // instead of pulling up what's below, and only a new most-ever pushes it
   const slot = el("div", "peers");
   slot.style.minHeight = (tallest[c.id] || 0) + "px";
-  box.append(slot);
+  body.append(slot);
   box.peers = slot;
   if (!peers.length) {
     slot.append(el("p", "empty", live ? "no peer connected" : DASH));
@@ -229,7 +271,7 @@ function card(c) {
     slot.append(t);
   }
 
-  box.append(el("h3", "", "events"));
+  body.append(el("h3", "", "events"));
   const ul = el("ul");
   for (const e of c.events) {
     const li = el("li", e.level);
@@ -246,10 +288,14 @@ function card(c) {
     scrolled[c.id] = {top: events.scrollTop,
       bottom: events.scrollTop + events.clientHeight >= events.scrollHeight - 4};
   };
-  box.append(events);
+  body.append(events);
   box.events = events;
   return box;
 }
+
+// cards folded or unfolded by hand (content id -> folded), for this tab
+let folds = {};
+try { folds = JSON.parse(sessionStorage.getItem("folds")) || {}; } catch (e) {}
 
 // each channel's peer list at its tallest (px); measured again at another width
 const tallest = {};
@@ -258,7 +304,7 @@ addEventListener("resize", () => { for (const k in tallest) delete tallest[k]; }
 function place(c, box) {  // once in the page, where it has sizes
   const e = box.events, was = scrolled[c.id];
   e.scrollTop = !was || was.bottom ? e.scrollHeight : was.top;
-  if (!c.closed)  // unrounded: a rounded height moves things by a pixel
+  if (!c.closed && !box.body.hidden)  // unrounded: a rounded height moves things by a pixel
     tallest[c.id] = Math.max(tallest[c.id] || 0, box.peers.getBoundingClientRect().height);
 }
 
