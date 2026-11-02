@@ -4,17 +4,30 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>aceclient</title>
+<script>
+// the saved theme before anything is drawn: no flash of the other one
+try {
+  const t = localStorage.getItem("theme");
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+} catch (e) {}
+</script>
 <style>
 /* Nothing moves when the figures change: fixed slots shown even when empty,
    tabular figures right-aligned in a constant format, units in the headings,
    rows in a stable order. Texts wrap instead of being cut (no hover on a phone
    to read the rest). */
-:root { --bg: #fafafa; --fg: #1b1b1b; --muted: #636363; --card: #fff; --line: #e3e3e3;
-  --ok: #1a7f37; --warn: #8f5300; --bad: #c62828; --focus: #2563eb; }
+:root { color-scheme: light; --bg: #fafafa; --fg: #1b1b1b; --muted: #636363;
+  --card: #fff; --line: #e3e3e3; --ok: #1a7f37; --warn: #8f5300; --bad: #c62828;
+  --focus: #2563eb; }
+/* the theme: the system's unless the button picked one (data-theme) */
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #161616; --fg: #e8e8e8; --muted: #a3a3a3; --card: #202020;
-    --line: #353535; --ok: #4cc26b; --warn: #e3a33a; --bad: #ef6b6b; --focus: #7aa7ff; }
+  :root:not([data-theme="light"]) { color-scheme: dark; --bg: #161616; --fg: #e8e8e8;
+    --muted: #a3a3a3; --card: #202020; --line: #353535; --ok: #4cc26b; --warn: #e3a33a;
+    --bad: #ef6b6b; --focus: #7aa7ff; }
 }
+:root[data-theme="dark"] { color-scheme: dark; --bg: #161616; --fg: #e8e8e8;
+  --muted: #a3a3a3; --card: #202020; --line: #353535; --ok: #4cc26b; --warn: #e3a33a;
+  --bad: #ef6b6b; --focus: #7aa7ff; }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--bg); color: var(--fg);
   font: 14px/1.45 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
@@ -23,6 +36,9 @@ header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
 h1 { font-size: 18px; margin: 0; flex: 1; }
 .updated { font-size: 12px; color: var(--muted); }
 .updated.bad { color: var(--bad); }
+.theme { width: 9.5em; white-space: nowrap; min-height: 24px; font: inherit; font-size: 12px; color: var(--fg);
+  background: var(--card); border: 1px solid var(--line); border-radius: 6px;
+  cursor: pointer; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
   padding: 12px; margin-bottom: 12px; }
 .head { display: flex; gap: 8px 12px; align-items: flex-start; }
@@ -75,7 +91,8 @@ time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: 
 </head>
 <body>
 <main>
-<header><h1>aceclient</h1><span class="updated" id="updated"></span></header>
+<header><h1>aceclient</h1><span class="updated" id="updated"></span>
+<button class="theme" id="theme" type="button"></button></header>
 <div id="channels"><p class="empty">loading...</p></div>
 </main>
 <script>
@@ -91,8 +108,14 @@ const clock = s => {  // always HH:MM:SS: a 12-hour clock changes width
   return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
 };
 const DASH = "–";
-const fmt = (v, digits) => v == null ? DASH : v.toLocaleString(undefined,
-  {minimumFractionDigits: digits, maximumFractionDigits: digits});
+// a point for decimals and a thin space between thousands (as the SI does): read
+// the same in any language, which a comma for either would not be
+const fmt = (v, digits) => {
+  if (v == null) return DASH;
+  const [whole, frac] = Math.abs(v).toFixed(digits).split(".");
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, "\u202f");
+  return (v < 0 ? "-" : "") + grouped + (frac ? "." + frac : "");
+};
 const unit = (v, digits, u) => v == null ? DASH : fmt(v, digits) + " " + u;
 const kb = b => b == null ? null : b / 1000;
 // each channel's event box across refreshes: where it was scrolled to, and
@@ -161,8 +184,14 @@ function card(c) {
 
   box.append(el("h3", "", "peers"));
   const peers = c.peers || [];
+  // as tall as it has ever been for this channel: a peer leaving leaves a gap
+  // instead of pulling up what's below, and only a new most-ever pushes it
+  const slot = el("div", "peers");
+  slot.style.minHeight = (tallest[c.id] || 0) + "px";
+  box.append(slot);
+  box.peers = slot;
   if (!peers.length) {
-    box.append(el("p", "empty", live ? "no peer connected" : DASH));
+    slot.append(el("p", "empty", live ? "no peer connected" : DASH));
   } else {
     // [heading, class, value]; units go in the heading, not in every cell
     const cols = p => [
@@ -195,7 +224,7 @@ function card(c) {
       tbody.append(r);
     }
     t.append(thead, tbody);
-    box.append(t);
+    slot.append(t);
   }
 
   box.append(el("h3", "", "events"));
@@ -220,10 +249,34 @@ function card(c) {
   return box;
 }
 
+// each channel's peer list at its tallest (px); measured again at another width
+const tallest = {};
+addEventListener("resize", () => { for (const k in tallest) delete tallest[k]; });
+
 function place(c, box) {  // once in the page, where it has sizes
   const e = box.events, was = scrolled[c.id];
   e.scrollTop = !was || was.bottom ? e.scrollHeight : was.top;
+  if (!c.closed)  // unrounded: a rounded height moves things by a pixel
+    tallest[c.id] = Math.max(tallest[c.id] || 0, box.peers.getBoundingClientRect().height);
 }
+
+// the theme button: system, light, dark; remembered in this browser if it can
+const THEMES = ["system", "light", "dark"];
+function theme(name) {
+  if (name === "system") delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = name;
+  const b = document.getElementById("theme");
+  b.textContent = "theme: " + name;
+  b.setAttribute("aria-label", "theme: " + name + " (change)");
+  try { localStorage.setItem("theme", name); } catch (e) {}
+}
+document.getElementById("theme").onclick = () => {
+  const now = document.documentElement.dataset.theme || "system";
+  theme(THEMES[(THEMES.indexOf(now) + 1) % THEMES.length]);
+};
+let saved = "system";
+try { saved = localStorage.getItem("theme") || "system"; } catch (e) {}
+theme(THEMES.includes(saved) ? saved : "system");
 
 let last = 0;  // when the last answer came
 function render(s) {
