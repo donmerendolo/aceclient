@@ -79,6 +79,6 @@ def test_the_page_and_its_data_are_served(monkeypatch):
             task.cancel()
 
     page, data = asyncio.run(main())
-    assert page.startswith(b"HTTP/1.1 200 OK") and b"<title>aceclient status" in page
+    assert page.startswith(b"HTTP/1.1 200 OK") and b"<title>aceclient</title>" in page
     body = json.loads(data.split(b"\r\n\r\n", 1)[1])
     assert body["channels"][0]["name"] == "Channel e"

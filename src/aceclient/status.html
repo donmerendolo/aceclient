@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aceclient</title>
+<style>
+/* Nothing moves when the figures change: fixed slots shown even when empty,
+   tabular figures right-aligned in a constant format, units in the headings,
+   rows in a stable order. Texts wrap instead of being cut (no hover on a phone
+   to read the rest). */
+:root { --bg: #fafafa; --fg: #1b1b1b; --muted: #636363; --card: #fff; --line: #e3e3e3;
+  --ok: #1a7f37; --warn: #8f5300; --bad: #c62828; --focus: #2563eb; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161616; --fg: #e8e8e8; --muted: #a3a3a3; --card: #202020;
+    --line: #353535; --ok: #4cc26b; --warn: #e3a33a; --bad: #ef6b6b; --focus: #7aa7ff; }
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 14px/1.45 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+main { max-width: 1000px; margin: 0 auto; padding: 16px; }
+header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+h1 { font-size: 18px; margin: 0; flex: 1; }
+.updated { font-size: 12px; color: var(--muted); }
+.updated.bad { color: var(--bad); }
+section { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+  padding: 12px; margin-bottom: 12px; }
+.head { display: flex; gap: 8px 12px; align-items: flex-start; }
+h2 { font-size: 16px; font-weight: 600; margin: 0; flex: 1; min-width: 0;
+  overflow-wrap: break-word; }
+.id { flex: none; width: 9ch; min-height: 24px; padding: 0 4px; font: 12px ui-monospace, monospace;
+  color: var(--muted); background: none; border: 1px solid transparent; border-radius: 4px;
+  cursor: copy; text-align: center; }
+.id:hover { border-color: var(--line); }
+.badge { flex: none; width: 5.5em; text-align: center; font-size: 12px; line-height: 20px;
+  border-radius: 11px; border: 1px solid; }
+.playing { color: var(--ok); } .stalled { color: var(--bad); }
+.starting, .closed { color: var(--muted); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
+  gap: 6px 12px; margin: 10px 0 6px; }
+.fact span { display: block; font-size: 11px; color: var(--muted); }
+.fact b { display: block; font-weight: 600; white-space: nowrap; }
+.line { min-height: 2.9em; color: var(--muted); overflow-wrap: break-word; }
+.line.bad { color: var(--bad); }
+h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 8px 0 2px; }
+.empty { font-size: 12px; color: var(--muted); padding: 4px 0; }
+table { border-collapse: collapse; font-size: 12px; width: 100%; }
+th { color: var(--muted); font-weight: 500; text-align: left; }
+td, th { padding: 3px 8px 3px 0; vertical-align: baseline; }
+td { border-top: 1px solid var(--line); }
+.num { text-align: right; white-space: nowrap; }
+.addr { font-family: ui-monospace, monospace; overflow-wrap: break-word; }
+/* narrow screens: each peer becomes a small block, figures labelled in a grid */
+@media (max-width: 640px) {
+  table, tbody, tr, td { display: block; }
+  thead { display: none; }
+  tr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 8px;
+    padding: 6px 0; border-top: 1px solid var(--line); }
+  td { border: none; padding: 0; }
+  td.addr, td.tags { grid-column: 1 / -1; }
+  td.tags:empty { display: none; }
+  td.num { text-align: left; }
+  td.num::before { content: attr(data-label); display: block; font-size: 11px;
+    color: var(--muted); }
+}
+.events { height: 16em; overflow-y: auto; border: 1px solid var(--line);
+  border-radius: 6px; padding: 0 8px; }
+ul { list-style: none; padding: 0; margin: 0; font-size: 12px; }
+li { padding: 2px 0; border-top: 1px solid var(--line); overflow-wrap: break-word; }
+li:first-child { border-top: none; }
+time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: 6px; }
+.WARNING { color: var(--warn); } .ERROR, .CRITICAL { color: var(--bad); }
+</style>
+</head>
+<body>
+<main>
+<header><h1>aceclient</h1><span class="updated" id="updated"></span></header>
+<div id="channels"><p class="empty">loading...</p></div>
+</main>
+<script>
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+const pad = n => String(n).padStart(2, "0");
+const clock = s => {  // always HH:MM:SS: a 12-hour clock changes width
+  const d = new Date(s * 1000);
+  return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+};
+const DASH = "–";
+const fmt = (v, digits) => v == null ? DASH : v.toLocaleString(undefined,
+  {minimumFractionDigits: digits, maximumFractionDigits: digits});
+const unit = (v, digits, u) => v == null ? DASH : fmt(v, digits) + " " + u;
+const kb = b => b == null ? null : b / 1000;
+// each channel's event box across refreshes: where it was scrolled to, and
+// whether it was at the bottom (then it keeps following the newest events)
+const scrolled = {};
+
+function copy(text, button) {
+  // navigator.clipboard only works over https or on localhost; this page is
+  // usually opened over plain http on the LAN, where execCommand still does
+  const done = () => {
+    button.textContent = "copied";
+    setTimeout(() => { button.textContent = text.slice(0, 8); }, 1200);
+  };
+  if (navigator.clipboard && window.isSecureContext) {
+    navigator.clipboard.writeText(text).then(done);
+    return;
+  }
+  const area = el("textarea");
+  area.value = text;
+  area.style.position = "fixed"; area.style.opacity = "0";
+  document.body.append(area);
+  area.select();
+  if (document.execCommand("copy")) done();
+  area.remove();
+}
+
+function card(c) {
+  const box = el("section");
+  const head = el("div", "head");
+  const state = c.closed ? "closed" : c.state;
+  const id = el("button", "id", c.id.slice(0, 8));
+  id.type = "button";
+  id.title = "copy the content id: " + c.id;
+  id.setAttribute("aria-label", "copy content id " + c.id);
+  id.onclick = () => copy(c.id, id);
+  // a hyphen is a place to break a line: keep arrows like "-->" whole
+  const name = c.name.replace(/-(?=[->])/g, "-\u2060");
+  head.append(el("h2", "", name), id, el("span", "badge " + state, state));
+  box.append(head);
+
+  const facts = el("div", "facts");
+  const fact = (k, v) => {
+    const f = el("div", "fact");
+    f.append(el("span", "", k), el("b", "", v));
+    facts.append(f);
+  };
+  const live = !c.closed;
+  fact("opened", clock(c.opened));
+  fact(live ? "viewers" : "closed", live ? fmt(c.viewers ?? 0, 0) : clock(c.closed));
+  fact("behind live", live ? unit(c.behind_live, 0, "s") : DASH);
+  fact("down", live ? unit(kb(c.down), 0, "KB/s") : DASH);
+  fact("up", live ? unit(kb(c.up), 0, "KB/s") : DASH);
+  fact("pace", live ? unit(c.pace, 2, "s") : DASH);
+  fact("declared pace", live ? unit(c.declared_pace, 2, "s") : DASH);
+  fact("peers", live ? fmt(c.peers.length, 0) : DASH);
+  fact("connecting", live ? fmt(c.connecting, 0) : DASH);
+  fact("known", live ? fmt(c.known, 0) : DASH);
+  fact("repeating", live && c.repeating_for > 5 ? unit(c.repeating_for, 0, "s") : DASH);
+  box.append(facts);
+
+  // always there, at least two lines: a stall or an end doesn't push the rest
+  let text = live ? "no stall" : "", bad = false;
+  if (c.end) { text = c.end; bad = true; }
+  else if (c.stall) { text = "stopped " + fmt(c.stall.for, 0) + " s: " + c.stall.cause; bad = true; }
+  box.append(el("div", "line" + (bad ? " bad" : ""), text));
+
+  box.append(el("h3", "", "peers"));
+  const peers = c.peers || [];
+  if (!peers.length) {
+    box.append(el("p", "empty", live ? "no peer connected" : DASH));
+  } else {
+    // [heading, class, value]; units go in the heading, not in every cell
+    const cols = p => [
+      ["peer", "addr", p && p.addr],
+      ["", "tags", p && [p.emitter && "emitter", p.incoming && "incoming",
+                          p.choked && "choked", p.lagging && "time shift"]
+                         .filter(Boolean).join(", ")],
+      ["down KB/s", "num", p && fmt(kb(p.rate), 0)],
+      ["got MB", "num", p && fmt(p.got / 1e6, 1)],
+      ["sent MB", "num", p && fmt(p.sent / 1e6, 1)],
+      ["pieces", "num", p && fmt(p.pieces, 0)],
+      ["pending", "num", p && fmt(p.pending, 0)],
+    ];
+    const t = el("table");
+    const thead = el("thead"), hr = el("tr");
+    for (const [h, cls] of cols(null)) {
+      const th = el("th", cls === "num" ? "num" : "", h);
+      th.scope = "col";
+      hr.append(th);
+    }
+    thead.append(hr);
+    const tbody = el("tbody");
+    for (const p of peers) {
+      const r = el("tr");
+      for (const [h, cls, v] of cols(p)) {
+        const td = el("td", cls, v);
+        if (h) td.dataset.label = h;
+        r.append(td);
+      }
+      tbody.append(r);
+    }
+    t.append(thead, tbody);
+    box.append(t);
+  }
+
+  box.append(el("h3", "", "events"));
+  const ul = el("ul");
+  for (const e of c.events) {
+    const li = el("li", e.level);
+    const at = el("time", "", clock(e.at));
+    at.dateTime = new Date(e.at * 1000).toISOString();
+    li.append(at, e.text);
+    ul.append(li);
+  }
+  const events = el("div", "events");
+  events.tabIndex = 0;  // scrollable with the keyboard
+  events.setAttribute("aria-label", "events of " + c.name);
+  events.append(c.events.length ? ul : el("p", "empty", "none yet"));
+  events.onscroll = () => {
+    scrolled[c.id] = {top: events.scrollTop,
+      bottom: events.scrollTop + events.clientHeight >= events.scrollHeight - 4};
+  };
+  box.append(events);
+  box.events = events;
+  return box;
+}
+
+function place(c, box) {  // once in the page, where it has sizes
+  const e = box.events, was = scrolled[c.id];
+  e.scrollTop = !was || was.bottom ? e.scrollHeight : was.top;
+}
+
+let last = 0;  // when the last answer came
+function render(s) {
+  const root = document.getElementById("channels");
+  const boxes = s.channels.map(card);
+  root.replaceChildren(...(boxes.length ? boxes : [el("p", "empty", "no channels open")]));
+  s.channels.forEach((c, i) => place(c, boxes[i]));
+  const open = s.channels.filter(c => !c.closed);
+  const stalled = open.filter(c => c.state === "stalled").length;
+  document.title = "aceclient · " + open.length + " open" +
+    (stalled ? " · " + stalled + " stalled" : "");
+}
+
+async function refresh() {
+  let wait = 5;
+  const updated = document.getElementById("updated");
+  try {
+    const r = await fetch("status.json", {cache: "no-store"});
+    const s = await r.json();
+    wait = s.refresh;
+    last = Date.now() / 1000;
+    // a redraw would undo a text selection: wait until it's gone
+    if (String(window.getSelection())) return setTimeout(refresh, wait * 1000);
+    render(s);
+    updated.className = "updated";
+    updated.textContent = "updated " + clock(last);
+  } catch (e) {
+    // keep what was shown, and say it may be out of date
+    updated.className = "updated bad";
+    updated.textContent = last ? "no answer since " + clock(last) : "can't reach aceclient";
+  }
+  setTimeout(refresh, wait * 1000);
+}
+refresh();
+</script>
+</body>
+</html>

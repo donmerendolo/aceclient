@@ -119,7 +119,7 @@ class Server:
         if url.path.endswith(".json"):
             data, kind = json.dumps(status.view()).encode(), b"application/json"
         else:
-            data, kind = status.PAGE.encode(), b"text/html; charset=utf-8"
+            data, kind = status.page().encode(), b"text/html; charset=utf-8"
         r.sent, r.outcome = len(data), "status"
         await r.send(
             b"HTTP/1.1 200 OK\r\nContent-Type: " + kind + b"\r\nCache-Control: no-store"
