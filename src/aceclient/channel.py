@@ -27,6 +27,7 @@ class Output:
         self.name = name  # for the log
         self.secs = lambda: 1.0  # seconds per piece: the channel sets the measured one
         self.queues = {}  # viewer's queue -> when it last took something from it
+        self.alone_since = time.monotonic()  # nobody watching since, or None
         self.recent = collections.deque()  # (when, data) sent in the last seconds
         s = cfg.stream
         self.fresh, self.fresh_at = 0, None  # timeline.fresh, when it last grew
@@ -98,12 +99,21 @@ class Output:
         """Pieces a viewer may have waiting: stream.viewer_backlog seconds of them."""
         return max(2, math.ceil(cfg.stream.viewer_backlog / self.secs()))
 
+    def leave(self, q):
+        self.queues.pop(q, None)
+        if not self.queues and self.alone_since is None:
+            self.alone_since = time.monotonic()
+
+    def alone_for(self, now):
+        """Seconds nobody has been watching (0 while somebody is)."""
+        return now - self.alone_since if self.alone_since is not None else 0.0
+
     def repeating_for(self, now):
         """Seconds the stream has gone out with only frames already sent."""
         return now - self.fresh_at if self.fresh_at is not None else 0.0
 
     def drop(self, q, why):
-        self.queues.pop(q, None)
+        self.leave(q)
         while not q.empty():
             q.get_nowait()
         q.put_nowait(ConnectionError(why))
@@ -145,6 +155,7 @@ class Output:
         for _, data in list(self.recent)[-(self.backlog() - 1) :]:
             q.put_nowait(data)
         self.queues[q] = time.monotonic()
+        self.alone_since = None
 
         async def get():
             data = await q.get()
@@ -159,7 +170,7 @@ class Output:
             while True:
                 await send(await get())
         finally:
-            self.queues.pop(q, None)
+            self.leave(q)
 
 
 def parse_peers(peers):

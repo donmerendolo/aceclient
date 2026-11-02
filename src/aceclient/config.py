@@ -29,6 +29,9 @@ class Server:
     status_events: int = 200
     status_closed: int = 10
     status_refresh: float = 2.0
+    # seconds a channel has been closed, or without viewers, before /status folds
+    # its card (one folded or unfolded by hand stays as it was left)
+    status_fold_after: float = 60.0
 
 
 @dataclass

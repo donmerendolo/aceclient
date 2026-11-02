@@ -18,6 +18,9 @@ idle_close = 30.0
 status_events = 200
 status_closed = 10
 status_refresh = 2.0
+# seconds a channel has been closed, or without viewers, before /status folds
+# its card (one folded or unfolded by hand stays as it was left)
+status_fold_after = 60.0
 
 [stream]
 # seconds behind the newest piece to start playing

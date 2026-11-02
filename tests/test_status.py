@@ -82,3 +82,20 @@ def test_the_page_and_its_data_are_served(monkeypatch):
     assert page.startswith(b"HTTP/1.1 200 OK") and b"<title>aceclient</title>" in page
     body = json.loads(data.split(b"\r\n\r\n", 1)[1])
     assert body["channels"][0]["name"] == "Channel e"
+
+
+def test_a_card_folds_only_after_a_while_without_viewers(monkeypatch):
+    from aceclient import channel
+
+    clock = [100.0]
+    monkeypatch.setattr(channel.time, "monotonic", lambda: clock[0])
+    out = channel.Output()
+    assert out.alone_for(100.0) == 0.0  # just opened: not idle yet for long
+    clock[0] = 103.0
+    q = object()
+    out.queues[q] = 103.0  # a viewer
+    out.alone_since = None
+    assert out.alone_for(150.0) == 0.0
+    clock[0] = 160.0
+    out.leave(q)  # it goes
+    assert out.alone_for(190.0) == 30.0
