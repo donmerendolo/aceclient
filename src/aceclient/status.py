@@ -80,7 +80,12 @@ capture = Capture(logging.INFO)
 
 def view():
     now = time.monotonic()
-    rs = sorted(records.values(), key=lambda r: (r.closed is not None, -r.opened))
+    # in a stable order: open ones as they were opened (a new one goes last),
+    # then the closed ones, the latest first
+    rs = sorted(
+        records.values(),
+        key=lambda r: (r.closed is not None, -r.closed if r.closed else r.opened),
+    )
     return {"refresh": cfg.server.status_refresh, "channels": [r.view(now) for r in rs]}
 
 
@@ -91,6 +96,8 @@ PAGE = """<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>aceclient status</title>
 <style>
+/* nothing moves when the data changes: fixed slots, fixed column widths, tabular
+   figures, numbers right-aligned in a constant format, rows in a stable order */
 :root { --bg: #fafafa; --fg: #1b1b1b; --muted: #6b6b6b; --card: #fff; --line: #e3e3e3;
   --ok: #1a7f37; --warn: #b26a00; --bad: #c62828; }
 @media (prefers-color-scheme: dark) {
@@ -98,26 +105,37 @@ PAGE = """<!doctype html>
     --line: #333; --ok: #4cc26b; --warn: #e3a33a; --bad: #ef6b6b; }
 }
 body { margin: 0; padding: 16px; background: var(--bg); color: var(--fg);
-  font: 14px/1.4 system-ui, sans-serif; }
+  font: 14px/1.4 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 h1 { font-size: 18px; margin: 0 0 12px; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
   padding: 12px; margin-bottom: 12px; }
-.head { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
-.name { font-weight: 600; font-size: 16px; overflow-wrap: anywhere; }
-.id, .muted { color: var(--muted); font-family: ui-monospace, monospace; font-size: 12px; }
-.badge { font-size: 12px; padding: 1px 8px; border-radius: 10px; border: 1px solid; }
+.head { display: flex; gap: 12px; align-items: baseline; min-width: 0; }
+.name { font-weight: 600; font-size: 16px; flex: 1; min-width: 0;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mono, .id { font-family: ui-monospace, monospace; }
+.id, .muted { color: var(--muted); font-size: 12px; }
+.badge { flex: none; width: 5.5em; text-align: center; font-size: 12px;
+  padding: 1px 0; border-radius: 10px; border: 1px solid; }
 .playing { color: var(--ok); } .stalled { color: var(--bad); }
 .starting, .closed { color: var(--muted); }
-.facts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0; }
-.facts b { font-weight: 600; }
-.cause { color: var(--bad); margin: 4px 0; }
-h2 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 10px 0 2px; }
-.scroll { overflow-x: auto; }
-.events { max-height: 16em; overflow-y: auto; border: 1px solid var(--line);
-  border-radius: 6px; padding: 0 8px; }
-table { border-collapse: collapse; font-size: 12px; width: 100%; }
-td, th { text-align: left; padding: 2px 8px 2px 0; white-space: nowrap; }
-th { color: var(--muted); font-weight: 500; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
+  gap: 6px 12px; margin: 10px 0 6px; }
+.fact span { display: block; font-size: 11px; color: var(--muted); }
+.fact b { display: block; font-weight: 600; white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.line { height: 2.8em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical; color: var(--muted); }
+.line.bad { color: var(--bad); }
+h2 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 8px 0 2px; }
+.box { border: 1px solid var(--line); border-radius: 6px; overflow: auto; }
+.peers { height: 9.6em; } .events { height: 16em; padding: 0 8px; }
+table { border-collapse: collapse; font-size: 12px; table-layout: fixed; width: 100%;
+  min-width: 46rem; }
+th { position: sticky; top: 0; background: var(--card); color: var(--muted);
+  font-weight: 500; }
+td, th { padding: 2px 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  text-align: left; }
+.num { text-align: right; }
 ul { list-style: none; padding: 0; margin: 0; font-size: 12px; }
 li { padding: 2px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
 li:first-child { border-top: none; }
@@ -135,8 +153,15 @@ const el = (tag, cls, text) => {
   if (text !== undefined) e.textContent = text;
   return e;
 };
-const clock = s => new Date(s * 1000).toLocaleTimeString();
-const kb = b => b == null ? "-" : (b / 1000).toFixed(0) + " KB/s";
+const pad = n => String(n).padStart(2, "0");
+const clock = s => {  // always HH:MM:SS: a 12 h clock changes width
+  const d = new Date(s * 1000);
+  return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
+};
+const DASH = "\\u2013";  // en dash
+const num = (v, digits, unit) => v == null ? DASH : v.toFixed(digits) + (unit ? " " + unit : "");
+const kb = b => num(b == null ? null : b / 1000, 0, "KB/s");
+const mb = b => num(b / 1e6, 1, "MB");
 // each channel's event box across refreshes: where it was scrolled to, and
 // whether it was at the bottom (then it keeps following the newest events)
 const scrolled = {};
@@ -145,57 +170,76 @@ function card(c) {
   const box = el("div", "card");
   const head = el("div", "head");
   const state = c.closed ? "closed" : c.state;
-  head.append(el("span", "name", c.name), el("span", "id", c.id.slice(0, 8)),
-              el("span", "badge " + state, state));
+  const name = el("span", "name", c.name);
+  name.title = c.name;
+  head.append(name, el("span", "id", c.id.slice(0, 8)), el("span", "badge " + state, state));
   box.append(head);
+
   const facts = el("div", "facts");
-  const fact = (k, v) => { const s = el("span"); s.append(el("b", "", k + " "), v); facts.append(s); };
-  if (c.closed) {
-    fact("opened", clock(c.opened)); fact("closed", clock(c.closed));
-  } else {
-    fact("since", clock(c.opened));
-    fact("viewers", String(c.viewers ?? 0));
-    if (c.behind_live != null) fact("behind live", c.behind_live.toFixed(0) + " s");
-    fact("down", kb(c.down)); fact("up", kb(c.up));
-    if (c.pace) fact("pace", c.pace.toFixed(2) + " s/piece" +
-      (c.declared_pace ? " (declared " + c.declared_pace.toFixed(2) + ")" : ""));
-    fact("peers", c.peers.length + " (" + c.connecting + " connecting, " + c.known + " known)");
-    if (c.repeating_for > 5) fact("repeating", c.repeating_for.toFixed(0) + " s");
-  }
+  const fact = (k, v) => {
+    const f = el("div", "fact");
+    f.append(el("span", "", k), el("b", "", v));
+    facts.append(f);
+  };
+  const live = !c.closed;
+  fact("opened", clock(c.opened));
+  fact(live ? "viewers" : "closed", live ? String(c.viewers ?? 0) : clock(c.closed));
+  fact("behind live", live ? num(c.behind_live, 0, "s") : DASH);
+  fact("down", live ? kb(c.down) : DASH);
+  fact("up", live ? kb(c.up) : DASH);
+  fact("pace", live ? num(c.pace, 2, "s") : DASH);
+  fact("declared pace", live ? num(c.declared_pace, 2, "s") : DASH);
+  fact("peers", live ? String(c.peers.length) : DASH);
+  fact("connecting", live ? String(c.connecting) : DASH);
+  fact("known", live ? String(c.known) : DASH);
+  fact("repeating", live && c.repeating_for > 5 ? num(c.repeating_for, 0, "s") : DASH);
   box.append(facts);
-  if (c.end) box.append(el("div", "cause", c.end));
-  if (c.stall) box.append(el("div", "cause",
-    "stopped " + c.stall.for.toFixed(0) + " s: " + c.stall.cause));
-  if (c.peers && c.peers.length) {
-    const t = el("table");
-    const hr = el("tr");
-    for (const h of ["peer", "", "down", "got", "sent", "pieces", "pending"]) hr.append(el("th", "", h));
-    t.append(hr);
-    for (const p of c.peers) {
-      const r = el("tr");
-      const tags = [p.emitter && "emitter", p.incoming && "incoming", p.choked && "choked",
-                    p.lagging && "time shift"].filter(Boolean).join(", ");
-      for (const v of [p.addr, tags, kb(p.rate), (p.got / 1e6).toFixed(1) + " MB",
-                       (p.sent / 1e6).toFixed(1) + " MB", String(p.pieces), String(p.pending)])
-        r.append(el("td", "", v));
-      t.append(r);
-    }
-    const s = el("div", "scroll"); s.append(t);
-    box.append(el("h2", "", "peers"), s);
+
+  // always there, always the same height: a stall or an end doesn't push the rest
+  let text = live ? "no stall" : "", bad = false;
+  if (c.end) { text = c.end; bad = true; }
+  else if (c.stall) { text = "stopped " + c.stall.for.toFixed(0) + " s: " + c.stall.cause; bad = true; }
+  const line = el("div", "line" + (bad ? " bad" : ""), text);
+  line.title = text;
+  box.append(line);
+
+  const cols = [["peer", "16rem"], ["", "9rem"], ["down", "6rem", 1], ["got", "6rem", 1],
+                ["sent", "6rem", 1], ["pieces", "4.5rem", 1], ["pending", "4.5rem", 1]];
+  const t = el("table");
+  const cg = el("colgroup");
+  for (const [, w] of cols) { const col = el("col"); col.style.width = w; cg.append(col); }
+  const hr = el("tr");
+  for (const [h, , n] of cols) hr.append(el("th", n ? "num" : "", h));
+  t.append(cg, hr);
+  for (const p of c.peers || []) {
+    const r = el("tr");
+    const tags = [p.emitter && "emitter", p.incoming && "incoming", p.choked && "choked",
+                  p.lagging && "time shift"].filter(Boolean).join(", ");
+    const cells = [p.addr, tags, kb(p.rate), mb(p.got), mb(p.sent), String(p.pieces), String(p.pending)];
+    cells.forEach((v, i) => {
+      const td = el("td", (cols[i][2] ? "num" : "") + (i === 0 ? " mono" : ""), v);
+      td.title = v;
+      r.append(td);
+    });
+    t.append(r);
   }
+  const peers = el("div", "box peers");
+  peers.append(t);
+  box.append(el("h2", "", "peers"), peers);
+
   const ul = el("ul");
   for (const e of c.events) {
     const li = el("li", e.level);
     li.append(el("span", "t", clock(e.at)), e.text);
     ul.append(li);
   }
-  const events = el("div", "events");
+  const events = el("div", "box events");
   events.append(ul);
   events.onscroll = () => {
     scrolled[c.id] = {top: events.scrollTop,
       bottom: events.scrollTop + events.clientHeight >= events.scrollHeight - 4};
   };
-  box.append(el("h2", "", "events (" + c.events.length + ")"), events);
+  box.append(el("h2", "", "events"), events);
   box.events = events;
   return box;
 }
@@ -216,7 +260,7 @@ async function refresh() {
     root.replaceChildren(...(boxes.length ? boxes : [el("p", "muted", "no channels open")]));
     s.channels.forEach((c, i) => place(c, boxes[i]));
   } catch (e) {
-    document.getElementById("channels").replaceChildren(el("p", "cause", "can't reach aceclient: " + e));
+    document.getElementById("channels").replaceChildren(el("p", "line bad", "can't reach aceclient: " + e));
   }
   setTimeout(refresh, wait * 1000);
 }

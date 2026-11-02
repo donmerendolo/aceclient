@@ -477,7 +477,9 @@ class Swarm:
         if self.newest is not None and self.pieces.next is not None:
             behind = (self.newest + 1 - self.pieces.next) * secs
         up = [p for p in self.connected.values() if p.since is not None]
-        up.sort(key=lambda p: (not p.is_emitter, -p.got_bytes))
+        # a stable order (the emitter, then as they connected): rows don't swap
+        # places as their figures change
+        up.sort(key=lambda p: (not p.is_emitter, p.since))
         return {
             "state": state,
             "behind_live": behind,
