@@ -41,7 +41,7 @@ class Record:
             "end": self.end,
             "events": [
                 {"at": at, "level": level, "text": text}
-                for at, level, text in reversed(self.events)
+                for at, level, text in self.events  # oldest first
             ],
         }
         if self.swarm:
@@ -111,13 +111,16 @@ h1 { font-size: 18px; margin: 0 0 12px; }
 .facts { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 8px 0; }
 .facts b { font-weight: 600; }
 .cause { color: var(--bad); margin: 4px 0; }
-details { margin-top: 6px; } summary { cursor: pointer; color: var(--muted); }
+h2 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 10px 0 2px; }
 .scroll { overflow-x: auto; }
+.events { max-height: 16em; overflow-y: auto; border: 1px solid var(--line);
+  border-radius: 6px; padding: 0 8px; }
 table { border-collapse: collapse; font-size: 12px; width: 100%; }
 td, th { text-align: left; padding: 2px 8px 2px 0; white-space: nowrap; }
 th { color: var(--muted); font-weight: 500; }
-ul { list-style: none; padding: 0; margin: 4px 0 0; font-size: 12px; }
+ul { list-style: none; padding: 0; margin: 0; font-size: 12px; }
 li { padding: 2px 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+li:first-child { border-top: none; }
 li .t { color: var(--muted); font-family: ui-monospace, monospace; margin-right: 6px; }
 .WARNING { color: var(--warn); } .ERROR, .CRITICAL { color: var(--bad); }
 </style>
@@ -134,15 +137,9 @@ const el = (tag, cls, text) => {
 };
 const clock = s => new Date(s * 1000).toLocaleTimeString();
 const kb = b => b == null ? "-" : (b / 1000).toFixed(0) + " KB/s";
-const open = {};  // which <details> are open, by key, across refreshes
-
-function details(key, title, body) {
-  const d = el("details");
-  d.open = !!open[key];
-  d.ontoggle = () => { open[key] = d.open; };
-  d.append(el("summary", "", title), body);
-  return d;
-}
+// each channel's event box across refreshes: where it was scrolled to, and
+// whether it was at the bottom (then it keeps following the newest events)
+const scrolled = {};
 
 function card(c) {
   const box = el("div", "card");
@@ -184,7 +181,7 @@ function card(c) {
       t.append(r);
     }
     const s = el("div", "scroll"); s.append(t);
-    box.append(details(c.id + "/peers", "peers", s));
+    box.append(el("h2", "", "peers"), s);
   }
   const ul = el("ul");
   for (const e of c.events) {
@@ -192,8 +189,20 @@ function card(c) {
     li.append(el("span", "t", clock(e.at)), e.text);
     ul.append(li);
   }
-  box.append(details(c.id + "/events", "events (" + c.events.length + ")", ul));
+  const events = el("div", "events");
+  events.append(ul);
+  events.onscroll = () => {
+    scrolled[c.id] = {top: events.scrollTop,
+      bottom: events.scrollTop + events.clientHeight >= events.scrollHeight - 4};
+  };
+  box.append(el("h2", "", "events (" + c.events.length + ")"), events);
+  box.events = events;
   return box;
+}
+
+function place(c, box) {  // once in the page, where it has sizes
+  const e = box.events, was = scrolled[c.id];
+  e.scrollTop = !was || was.bottom ? e.scrollHeight : was.top;
 }
 
 async function refresh() {
@@ -203,8 +212,9 @@ async function refresh() {
     const s = await r.json();
     wait = s.refresh;
     const root = document.getElementById("channels");
-    root.replaceChildren(...(s.channels.length ? s.channels.map(card)
-                             : [el("p", "muted", "no channels open")]));
+    const boxes = s.channels.map(card);
+    root.replaceChildren(...(boxes.length ? boxes : [el("p", "muted", "no channels open")]));
+    s.channels.forEach((c, i) => place(c, boxes[i]));
   } catch (e) {
     document.getElementById("channels").replaceChildren(el("p", "cause", "can't reach aceclient: " + e));
   }

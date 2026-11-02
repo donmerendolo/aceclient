@@ -85,7 +85,7 @@ Con el servidor HTTP activo, `http://<máquina>:<puerto>/status` muestra los can
 - ritmo real del emisor frente al declarado;
 - un parón en curso, con su causa; y por qué terminó, si está cerrado;
 - los peers: cuál es el emisor, entrantes, choked, en diferido, velocidad y lo recibido y enviado;
-- sus últimas líneas del log (`server.status_events`, 200), de nivel info en adelante, aunque `log.level` sea `warning`. Solo las del canal: las tareas de cada canal llevan su marca, así que no se mezclan ni hay que separarlas por el texto.
+- sus últimas líneas del log (`server.status_events`, 200) en una caja con scroll, las nuevas abajo (sigue a las nuevas mientras estés al final; si subes a leer algo, se queda donde lo dejaste), de nivel info en adelante, aunque `log.level` sea `warning`. Solo las del canal: las tareas de cada canal llevan su marca, así que no se mezclan ni hay que separarlas por el texto.
 
 `/status.json` da lo mismo como datos. Se recuerdan los últimos `server.status_closed` canales cerrados (10). Muestra las IPs de los peers: si el servidor escucha en `0.0.0.0`, cualquiera de tu LAN puede verlas.
 
