@@ -3,6 +3,7 @@ dialling them, retrying the silent ones less and less, and remembering the good.
 
 import asyncio
 import concurrent.futures
+import contextvars
 import json
 import logging
 import random
@@ -80,9 +81,12 @@ class Connections:
         self.rounds = 0  # completed tracker rounds
         self.trackers_ok = 0  # trackers that answered in the last round
         self.answered = set()  # peers that ever completed a handshake (real ones)
+        # the channel's context (see status.py): incoming peers are accepted from
+        # the listener's task, and must still log as this channel's
+        self.context = contextvars.copy_context()
 
     def spawn(self, coro):
-        task = asyncio.create_task(coro)
+        task = asyncio.create_task(coro, context=self.context.copy())
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 

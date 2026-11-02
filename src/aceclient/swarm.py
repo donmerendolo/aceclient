@@ -463,6 +463,49 @@ class Swarm:
             sum(p.incoming and p.since is not None for p in self.connected.values()),
         )
 
+    def status(self, now):
+        """Live figures for /status."""
+        secs = self.pace.secs()
+        stall = self.stalls.current
+        if stall:
+            state = "stalled"
+        elif self.stalls.emitted_any:
+            state = "playing"
+        else:
+            state = "starting"
+        behind = None
+        if self.newest is not None and self.pieces.next is not None:
+            behind = (self.newest + 1 - self.pieces.next) * secs
+        up = [p for p in self.connected.values() if p.since is not None]
+        up.sort(key=lambda p: (not p.is_emitter, -p.got_bytes))
+        return {
+            "state": state,
+            "behind_live": behind,
+            "pace": self.pace.piece_secs,
+            "declared_pace": self.t.content_len / self.t.bitrate,
+            "down": rate(self.rates),
+            "up": self.upload.rate(),
+            "stall": stall
+            and {"for": now - stall.since, "cause": self.stalls.cause(now)},
+            "connecting": len(self.connected) - len(up),
+            "known": len(self.peers.known),
+            "peers": [
+                {
+                    "addr": f"{p.addr[0]}:{p.addr[1]}",
+                    "emitter": p.is_emitter,
+                    "incoming": p.incoming,
+                    "choked": p.choked,
+                    "lagging": p.lagging,
+                    "rate": p.rate(now),
+                    "got": p.got_bytes,
+                    "sent": p.uploaded,
+                    "pieces": len(p.have),
+                    "pending": len(p.pending),
+                }
+                for p in up
+            ],
+        }
+
     def describe_peer(self, addr, p, now):
         ip, port = addr[:2]
         if p.since is None:

@@ -24,6 +24,11 @@ class Server:
     bind: str = "127.0.0.1"
     require_listed: bool = False  # 503 at once for channels missing from Ace's index
     idle_close: float = 30.0  # keep downloading this long after the last viewer leaves
+    # /status: log lines kept per channel, closed channels still shown, and how
+    # often the page refreshes (seconds)
+    status_events: int = 200
+    status_closed: int = 10
+    status_refresh: float = 2.0
 
 
 @dataclass
@@ -298,6 +303,8 @@ def validate(s):
         raise ValueError(f"log.level must be one of {', '.join(LEVELS)}")
     if s.vpn.port_forwarding and not s.vpn.source:
         raise ValueError("vpn.port_forwarding needs vpn.source (the tunnel address)")
+    if s.server.status_refresh <= 0:
+        raise ValueError("server.status_refresh must be > 0")
     if s.playlists.transport_every <= 0 or s.playlists.refresh_every <= 0:
         raise ValueError("playlists.transport_every and refresh_every must be > 0")
     if bad := [p for p in s.peers.extra if not re.fullmatch(r".+:\d+", p)]:
@@ -317,7 +324,14 @@ def apply(new, started):
     for name, sec in vars(new).items():
         for k, v in vars(sec).items():
             setattr(getattr(cfg, name), k, v)
-    logging.getLogger().setLevel(LEVELS[cfg.log.level])
+    # info lines are always made, for each channel's /status; the log itself
+    # only shows log.level and up
+    level = LEVELS[cfg.log.level]
+    root = logging.getLogger()
+    root.setLevel(min(level, logging.INFO))
+    for h in root.handlers:
+        if not getattr(h, "for_status", False):
+            h.setLevel(level)
     if not started:
         return
     for key, value in flat(cfg).items():

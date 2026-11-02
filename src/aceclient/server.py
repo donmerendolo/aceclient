@@ -1,11 +1,13 @@
 """Engine-like HTTP server: /ace/getstream?id=<content_id>."""
 
 import asyncio
+import json
 import logging
 import re
 import time
 import urllib.parse
 
+from . import status
 from .channel import Channel
 from .config import cfg
 from .playlist import playlist
@@ -61,6 +63,12 @@ class Server:
             method, url = await r.head()
             if url.path.startswith("/ace/playlist/"):
                 return await self.playlist(r, method, url)
+            if url.path.rstrip("/") in (
+                "/status",
+                "/status.json",
+                "/status/status.json",
+            ):
+                return await self.status(r, method, url)
             chan = self.fixed or await self.channel_for(r, url)
             if chan:
                 await self.stream(r, method, chan)
@@ -101,6 +109,21 @@ class Server:
         await r.send(
             b"HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl; charset=utf-8\r\n"
             b"Content-Length: %d\r\nConnection: close\r\n\r\n"
+            % len(data)
+            + (b"" if method == "HEAD" else data)
+        )
+
+    async def status(self, r, method, url):
+        """/status: a page with what the open channels are doing; /status.json:
+        the same, as data (the page asks for it every few seconds)."""
+        if url.path.endswith(".json"):
+            data, kind = json.dumps(status.view()).encode(), b"application/json"
+        else:
+            data, kind = status.PAGE.encode(), b"text/html; charset=utf-8"
+        r.sent, r.outcome = len(data), "status"
+        await r.send(
+            b"HTTP/1.1 200 OK\r\nContent-Type: " + kind + b"\r\nCache-Control: no-store"
+            b"\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
             % len(data)
             + (b"" if method == "HEAD" else data)
         )

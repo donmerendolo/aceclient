@@ -77,6 +77,18 @@ http://<ip de la VM>:6878/ace/playlist/lista.m3u
 - Al arrancar, y luego cada 10 min, aceclient filtra todas las listas por su cuenta. Así los content ids ya están resueltos cuando Dispatcharr pide la lista, y responde al momento. En el log sale `playlist lista: N of M Ace channels live`.
 - Con el servicio de `contrib/` (aislado de la LAN), una lista servida desde la propia VM ponla como `http://127.0.0.1:PUERTO/...` (localhost no está bloqueado). Si está en otra máquina de la LAN, añade esa IP a `IPAddressAllow`.
 
+## Estado de los canales (`/status`)
+
+Con el servidor HTTP activo, `http://<máquina>:<puerto>/status` muestra los canales abiertos y los últimos cerrados, y se actualiza solo cada `server.status_refresh` segundos (2). De cada canal enseña:
+
+- estado (empezando, reproduciendo, parado o cerrado), espectadores, segundos por detrás del directo, bajada y subida;
+- ritmo real del emisor frente al declarado;
+- un parón en curso, con su causa; y por qué terminó, si está cerrado;
+- los peers: cuál es el emisor, entrantes, choked, en diferido, velocidad y lo recibido y enviado;
+- sus últimas líneas del log (`server.status_events`, 200), de nivel info en adelante, aunque `log.level` sea `warning`. Solo las del canal: las tareas de cada canal llevan su marca, así que no se mezclan ni hay que separarlas por el texto.
+
+`/status.json` da lo mismo como datos. Se recuerdan los últimos `server.status_closed` canales cerrados (10). Muestra las IPs de los peers: si el servidor escucha en `0.0.0.0`, cualquiera de tu LAN puede verlas.
+
 ## Configuración
 
 ```bash
@@ -397,6 +409,7 @@ Código en `src/aceclient/`:
 | `index.py` | índice de canales vivos de Ace |
 | `playlist.py` | listas M3U filtradas a los canales vivos |
 | `resolver.py` | resolución de los content ids de las listas, compartida entre todas: caché, pausas y transportes en segundo plano |
+| `status.py` | la página `/status`: los eventos y datos en vivo de cada canal |
 | `ts.py` | MPEG-TS: primer fotograma clave, repeticiones del emisor y saltos de tiempo |
 | `net.py` | dirección de salida (`vpn.source`) y HTTP/UDP para trackers, resolución e índice |
 | `bencode.py` | bencode |

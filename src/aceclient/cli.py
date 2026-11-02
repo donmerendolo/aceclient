@@ -17,6 +17,7 @@ import re
 import sys
 import tomllib
 
+from . import status
 from .channel import Channel
 from .config import ConfigFile, Settings, apply, cfg, validate
 from .index import describe, live_index
@@ -156,6 +157,7 @@ def main():
         format="%(asctime)s %(message)s" if not args.check else "%(message)s",
         stream=sys.stderr,
     )
+    logging.getLogger().addHandler(status.capture)
     apply(settings, started=False)
 
     if args.check:

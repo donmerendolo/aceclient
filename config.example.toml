@@ -13,6 +13,11 @@ bind = "127.0.0.1"
 require_listed = false
 # seconds a channel keeps downloading after its last viewer leaves
 idle_close = 30.0
+# /status (a page with what each open channel is doing): log lines kept per
+# channel, closed channels still shown, and seconds between page refreshes
+status_events = 200
+status_closed = 10
+status_refresh = 2.0
 
 [stream]
 # seconds behind the newest piece to start playing

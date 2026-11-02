@@ -6,6 +6,7 @@ import logging
 import math
 import time
 
+from . import status
 from .config import cfg
 from .index import describe, live_index
 from .swarm import ChannelDead, Swarm
@@ -169,6 +170,11 @@ class Channel:
     """One live stream being downloaded, shared by all its viewers."""
 
     def __init__(self, t, index):
+        # what this channel logs, and its tasks, is kept for /status too
+        self.record, context = status.opened(t)
+        context.run(self.start, t, index)
+
+    def start(self, t, index):
         self.t, self.out = t, Output(t.content_id[:8])
         log.warning(
             "%s  content_id=%s infohash=%s piece=%d bitrate=%d trackers=%s",
@@ -182,12 +188,16 @@ class Channel:
         log.warning("%s: %s", t.content_id[:8], describe(index, t.infohash))
         swarm = Swarm(t, parse_peers(cfg.peers.extra), self.out)
         self.out.secs = swarm.pace.secs
+        self.record.swarm, self.record.out = swarm, self.out
         self.task = asyncio.create_task(swarm.run())
         self.task.add_done_callback(self.ended)
 
     def ended(self, task):
+        end = "closed: no viewers left"
         if not task.cancelled():
             log.warning("channel %s ended: %s", self.t.content_id, task.exception())
+            end = f"ended: {task.exception()}"
+        self.record.close(end)
         self.out.close()
 
     @classmethod
