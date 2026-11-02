@@ -34,9 +34,6 @@ class Server:
 @dataclass
 class Stream:
     start_behind: float = 8.0  # seconds behind the newest piece to start playing
-    # you pay for Ace Stream Premium: also open the streams their broadcasters
-    # marked premium (subscribers only); false: refuse them
-    premium: bool = False
     start_deadline: float = 20.0  # no video this long after opening: give up (503)
     dead_after: float = 60.0  # no video for this long once playing: channel is dead
     stall_skip: float = 6.0  # skip a piece nobody has after this long

@@ -207,11 +207,6 @@ class Channel:
         t, index = await asyncio.gather(
             asyncio.to_thread(load_source, source), asyncio.to_thread(live_index)
         )
-        if t.premium and not cfg.stream.premium:
-            raise ChannelDead(
-                f"{t.name.strip()}: its broadcaster made it for Ace Stream Premium "
-                "subscribers only (if you are one: stream.premium = true)"
-            )
         if require_listed and index is not None and t.infohash.hex() not in index:
             raise ChannelDead(f"{t.name.strip()}: not in Ace's index of live channels")
         return cls(t, index)

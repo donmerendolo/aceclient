@@ -20,9 +20,6 @@ status_closed = 10
 status_refresh = 2.0
 
 [stream]
-# you pay for Ace Stream Premium: also open the streams their broadcasters
-# marked premium (subscribers only); false: refuse them
-premium = false
 # seconds behind the newest piece to start playing
 start_behind = 8.0
 # no video this long after opening: give up (503)
