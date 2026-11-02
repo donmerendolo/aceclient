@@ -77,6 +77,10 @@ http://<ip de la VM>:6878/ace/playlist/lista.m3u
 - Al arrancar, y luego cada 10 min, aceclient filtra todas las listas por su cuenta. Así los content ids ya están resueltos cuando Dispatcharr pide la lista, y responde al momento. En el log sale `playlist lista: N of M Ace channels live`.
 - Con el servicio de `contrib/` (aislado de la LAN), una lista servida desde la propia VM ponla como `http://127.0.0.1:PUERTO/...` (localhost no está bloqueado). Si está en otra máquina de la LAN, añade esa IP a `IPAddressAllow`.
 
+## Canales premium
+
+Un emisor puede marcar su stream como premium: según Ace Stream, solo para quien paga su suscripción Premium. aceclient no lo comprueba con nadie (no hay cuenta ni inicio de sesión), así que se fía de lo que digas: con `stream.premium = false` (por defecto) rechaza esos canales con un 503 y lo explica en el log; si pagas Premium, ponlo a `true`.
+
 ## Estado de los canales (`/status`)
 
 Con el servidor HTTP activo, `http://<máquina>:<puerto>/status` muestra los canales abiertos y los últimos cerrados, y se actualiza solo cada `server.status_refresh` segundos (2). De cada canal enseña:

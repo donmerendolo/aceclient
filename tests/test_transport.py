@@ -58,3 +58,42 @@ def test_transport_kept_after_first_resolution(monkeypatch, tmp_path):
     assert transport.transport_for(CID) == raw
     assert calls == [CID]
     assert (tmp_path / "transports" / f"{CID}.acelive").read_bytes() == raw
+
+
+def transport_file(fields):
+    """An .acelive with these fields (and the usual live ones)."""
+    from cryptography.hazmat.primitives import padding as pad
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    from aceclient.bencode import bencode
+    from aceclient.transport import TRANSPORT_IV, TRANSPORT_KEY, TRANSPORT_MAGIC
+
+    m = {b"name": b"Paid", b"piece_length": 65536, b"chunk_length": 16384}
+    m |= {b"bitrate": 60000, b"trackers": []} | fields
+    padder = pad.PKCS7(128).padder()
+    plain = padder.update(bencode(m)) + padder.finalize()
+    enc = Cipher(algorithms.AES(TRANSPORT_KEY), modes.CBC(TRANSPORT_IV)).encryptor()
+    return TRANSPORT_MAGIC + enc.update(plain) + enc.finalize()
+
+
+def test_premium_streams_open_only_for_subscribers(monkeypatch):
+    import asyncio
+
+    import pytest
+
+    from aceclient import channel
+    from aceclient.config import cfg
+    from aceclient.swarm import ChannelDead
+    from aceclient.transport import Transport
+
+    raw = transport_file({b"premium": 1})
+    assert Transport(raw).premium and not Transport(transport_file({})).premium
+    monkeypatch.setattr(channel, "load_source", lambda src: Transport(raw))
+    monkeypatch.setattr(channel, "live_index", lambda: None)
+    opened = []
+    monkeypatch.setattr(channel.Channel, "__init__", lambda s, t, i: opened.append(t))
+    with pytest.raises(ChannelDead, match="Premium"):
+        asyncio.run(channel.Channel.open("x"))
+    monkeypatch.setattr(cfg.stream, "premium", True)
+    asyncio.run(channel.Channel.open("x"))
+    assert opened

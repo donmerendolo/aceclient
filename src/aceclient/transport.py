@@ -66,6 +66,8 @@ class Transport:
             bencode([[k, m[k]] for k in INFOHASH_KEYS if k in m])
         ).digest()
         self.name = m.get(b"name", b"").decode(errors="replace")
+        # its broadcaster made it for Ace Stream Premium subscribers only
+        self.premium = bool(m.get(b"premium"))
         if b"piece_length" not in m:
             raise ValueError(f"{self.name.strip()!r} is not a live stream (VOD/file?)")
         self.piece_len, self.chunk_len, self.bitrate = (
