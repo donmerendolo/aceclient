@@ -187,7 +187,11 @@ class Playlists:
     sources: dict[str, str] = field(default_factory=dict)
     filter: bool = True  # false: serve the lists as they are, inactive channels too
     workers: int = 8  # content ids resolved in parallel the first time
-    unknown_retry: float = 21600.0  # seconds before retrying an id no server knew
+    # seconds before asking again about an id no server knew (or that isn't a
+    # live stream); twice as long after each such answer, up to unknown_max_wait.
+    # Kept across restarts, next to the resolved ids
+    unknown_retry: float = 21600.0
+    unknown_max_wait: float = 604800.0
     # where resolved ids are kept across restarts; "" uses $STATE_DIRECTORY (set by
     # systemd's StateDirectory=) if there is one, else they live in memory only
     cache_file: str = ""
@@ -239,6 +243,14 @@ class Settings:
 
 
 cfg = Settings()  # the live settings; modules read it at the moment they need a value
+
+
+def ago(secs):
+    """A time span for people, for the log: 40 s, 12 min, 23 h, 3 d."""
+    for size, name in ((86400, "d"), (3600, "h"), (60, "min")):
+        if secs >= size:
+            return f"{secs / size:.0f} {name}"
+    return f"{secs:.0f} s"
 
 
 def state_path(name):

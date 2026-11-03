@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from .bencode import bencode
-from .config import cfg
+from .config import ago, cfg
 from .connections import Connections
 from .listen import listener, swarms
 from .pace import Pace
@@ -80,14 +80,6 @@ STARTUP = 5.0  # seconds the official client says f=1 (starting up) in MYINFO
 
 class ChannelDead(Exception):
     pass
-
-
-def ago(secs):
-    """A time span for people: 40 s, 12 min, 23 h, 3 d."""
-    for size, name in ((86400, "d"), (3600, "h"), (60, "min")):
-        if secs >= size:
-            return f"{secs / size:.0f} {name}"
-    return f"{secs:.0f} s"
 
 
 class Phase(enum.Enum):

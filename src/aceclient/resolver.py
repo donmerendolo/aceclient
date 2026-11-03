@@ -15,7 +15,7 @@ import os
 import threading
 import time
 
-from .config import cfg
+from .config import ago, cfg, write_atomic
 from .transport import (
     ResolveFailed,
     Transport,
@@ -48,12 +48,17 @@ class Resolver:
         # lists, read from the event loop: only under the lock, and each list
         # replaced whole, so ids taken out of a list are gone from here too
         self.lists = {}
-        self.unknown_at = {}  # content id -> when no server knew it (transports)
+        # content ids no server knew, or that aren't a live stream: id -> [times
+        # in a row, Unix time to ask again]. Kept in a file next to the cache, so
+        # a restart doesn't ask about all of them again
+        self.unknown = {}
+        self.unknown_from = None  # file already read into unknown
         self.failures, self.said = 0, None  # keep_transports: failures in a row,
         # ids it last said were left
 
     def load_cache(self):
         """Resolved ids from the cache file (once per file); the file is a hint."""
+        self.load_unknown()
         path = cache_file()
         if not path or path == self.loaded_from:
             return
@@ -88,14 +93,62 @@ class Resolver:
             with contextlib.suppress(OSError):
                 os.remove(tmp)
 
+    def unknown_file(self):
+        path = cache_file()
+        return os.path.join(os.path.dirname(path), "unknown.json") if path else None
+
+    def load_unknown(self):
+        """The ids known to be unknown, from their file (once per file)."""
+        path = self.unknown_file()
+        if not path or path == self.unknown_from:
+            return
+        self.unknown_from = path
+        try:
+            with open(path, encoding="utf-8") as f:
+                saved = json.load(f)
+            loaded = {cid: [int(n), float(until)] for cid, (n, until) in saved.items()}
+        except FileNotFoundError:
+            return
+        except (OSError, ValueError, TypeError) as e:
+            log.warning("ignoring %s: %r", path, e)
+            return
+        with self.lock:
+            for cid, entry in loaded.items():
+                self.unknown.setdefault(cid, entry)
+        log.info("loaded %d content ids no server knew from %s", len(loaded), path)
+
+    def mark_unknown(self, cid):
+        """No server knew it (or it isn't a live stream): don't ask again for
+        unknown_retry seconds, twice as long each time it happens in a row.
+        Returns how long that is."""
+        with self.lock:
+            n = self.unknown.get(cid, [0, 0.0])[0] + 1
+            wait = min(
+                cfg.playlists.unknown_retry * 2 ** (n - 1),
+                cfg.playlists.unknown_max_wait,
+            )
+            self.unknown[cid] = [n, time.time() + wait]
+            data = json.dumps(self.unknown).encode()
+        if path := self.unknown_file():
+            try:
+                write_atomic(path, data)
+            except OSError as e:
+                log.warning("can't keep the unknown ids in %s: %r", path, e)
+        return wait
+
+    def is_unknown(self, cid):
+        """Known to be unknown, and not yet time to ask again."""
+        entry = self.unknown.get(cid)
+        return entry is not None and time.time() < entry[1]
+
     def cached(self, cid):
         """(True, infohash or None) if the cache answers for this id, else
         (False, None)."""
         known = self.infohashes.get(cid)
-        if known and (
-            known[0] or time.monotonic() - known[1] < cfg.playlists.unknown_retry
-        ):
+        if known and known[0]:
             return True, known[0]
+        if self.is_unknown(cid):
+            return True, None
         return False, None
 
     def pause(self, secs):
@@ -111,7 +164,8 @@ class Resolver:
         try:
             infohash = Transport(transport_for(cid)).infohash.hex()
         except (UnknownContentId, ValueError):  # unknown id, or not a live stream
-            infohash = None
+            self.mark_unknown(cid)
+            return None
         except Exception as e:  # noqa: BLE001 - servers unreachable: ask again later
             # a server asking for a longer pause gets it
             pause = max(cfg.playlists.outage_backoff, getattr(e, "retry_after", 0) or 0)
@@ -169,12 +223,10 @@ class Resolver:
     def missing_transports(self):
         """Listed ids whose transport file we don't have and that are worth asking
         for."""
-        now = time.monotonic()
         return sorted(
             cid
             for cid in self.listed()
-            if not have_transport(cid)
-            and now - self.unknown_at.get(cid, -1e18) >= cfg.playlists.unknown_retry
+            if not have_transport(cid) and not self.is_unknown(cid)
         )
 
     def where(self, cid):
@@ -217,11 +269,10 @@ class Resolver:
             raw = await asyncio.to_thread(transport_for, cid)
             got = f"published as {Transport(raw).name.strip()!r}"
         except UnknownContentId:
-            self.unknown_at[cid] = time.monotonic()
-            got = "no server knows it"
+            got = f"no server knows it; asked again in {ago(self.mark_unknown(cid))}"
         except ValueError as e:  # resolved, but not a live stream
-            self.unknown_at[cid] = time.monotonic()
-            got = f"not a live stream ({e})"
+            wait = self.mark_unknown(cid)
+            got = f"not a live stream ({e}); asked again in {ago(wait)}"
         except Exception as e:  # noqa: BLE001 - servers failing: back off
             self.failures += 1
             asked = e.retry_after if isinstance(e, ResolveFailed) else None

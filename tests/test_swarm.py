@@ -261,7 +261,7 @@ def test_each_peer_says_how_old_what_it_sends_is():
 
 
 def test_ages_for_people():
-    from aceclient.swarm import ago
+    from aceclient.config import ago
 
     assert [ago(x) for x in (40, 720, 23 * 3600, 3 * 86400)] == [
         "40 s",

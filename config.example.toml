@@ -204,8 +204,11 @@ mapping_retry = 15.0
 filter = true
 # content ids resolved in parallel the first time a list is filtered
 workers = 8
-# seconds before retrying an id no server knew
+# seconds before asking again about an id no server knew (or that isn't a
+# live stream); twice as long after each such answer, up to unknown_max_wait.
+# Kept across restarts, next to the resolved ids
 unknown_retry = 21600.0
+unknown_max_wait = 604800.0
 # resolved ids kept across restarts; "" uses $STATE_DIRECTORY
 # (systemd StateDirectory=) if set, else memory only
 cache_file = ""

@@ -25,7 +25,8 @@ def test_unknown_id_is_cached(monkeypatch):
 
     monkeypatch.setattr(res, "transport_for", unknown)
     assert res.resolver.infohash_of(A) is None
-    assert res.resolver.infohashes[A][0] is None
+    assert res.resolver.cached(A) == (True, None)  # not asked again for a while
+    assert res.resolver.is_unknown(A)
 
 
 def test_outage_pauses_resolving(monkeypatch):
@@ -117,8 +118,8 @@ def test_fetches_every_listed_transport(monkeypatch, caplog):
     )
     assert lines[0].endswith("; 2 left")
     assert (
-        lines[1]
-        == f"transport file of {B[:8]} (l: Channel b): no server knows it; 1 left"
+        lines[1] == f"transport file of {B[:8]} (l: Channel b): no server knows it; "
+        "asked again in 6 h; 1 left"
     )
     assert res.resolver.missing_transports() == []  # B is unknown: not asked again yet
 
@@ -198,3 +199,38 @@ def test_fetching_transports_survives_a_bug(monkeypatch, caplog):
     with caplog.at_level(logging.ERROR, logger="ace"):
         asyncio.run(asyncio.wait_for(run(), 2))
     assert "fetching transport files" in caplog.text
+
+
+def test_unknown_ids_are_asked_again_less_and_less(monkeypatch):
+    from aceclient.config import cfg
+
+    clock = [1e9]
+    monkeypatch.setattr(res.time, "time", lambda: clock[0])
+    r = res.resolver
+    waits = [r.mark_unknown(A) for _ in range(7)]  # unknown, time after time
+    h = 3600
+    assert waits == [6 * h, 12 * h, 24 * h, 48 * h, 96 * h, 7 * 24 * h, 7 * 24 * h]
+    assert waits[-1] == cfg.playlists.unknown_max_wait
+    clock[0] += 7 * 24 * h + 1  # its time comes
+    assert not r.is_unknown(A) and r.cached(A) == (False, None)
+
+
+def test_unknown_ids_are_kept_across_restarts(monkeypatch, tmp_path):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    res.resolver.mark_unknown(A)
+    res.resolver.mark_unknown(A)
+    assert (tmp_path / "unknown.json").exists()
+    again = res.Resolver()  # after a restart
+    again.load_unknown()
+    assert again.is_unknown(A) and again.unknown[A][0] == 2
+    assert again.missing_transports() == []
+    again.mark_unknown(A)  # the backoff goes on from where it was
+    assert again.unknown[A][0] == 3
+
+
+def test_a_damaged_unknown_file_is_ignored(monkeypatch, tmp_path, caplog):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    (tmp_path / "unknown.json").write_text('{"x": "nonsense"}')
+    r = res.Resolver()
+    r.load_unknown()
+    assert r.unknown == {} and "ignoring" in caplog.text
