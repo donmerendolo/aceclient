@@ -90,6 +90,7 @@ table { border-collapse: collapse; font-size: 12px; width: 100%; }
 th { color: var(--muted); font-weight: 500; text-align: left; }
 td, th { padding: 3px 8px 3px 0; vertical-align: baseline; }
 td { border-top: 1px solid var(--line); }
+tr.gone { opacity: .5; }
 .num { text-align: right; white-space: nowrap; }
 .addr { font-family: ui-monospace, monospace; overflow-wrap: break-word; }
 /* narrow screens: each peer becomes a small block, figures labelled in a grid */
@@ -239,28 +240,25 @@ function card(c) {
   body.append(el("div", "line" + (bad ? " bad" : ""), text));
 
   body.append(el("h3", "", "peers"));
-  const peers = c.peers || [];
-  // as tall as it has ever been for this channel: a peer leaving leaves a gap
-  // instead of pulling up what's below, and only a new most-ever pushes it
+  const peers = live ? rows(c) : [];
   const slot = el("div", "peers");
-  slot.style.minHeight = (tallest[c.id] || 0) + "px";
   body.append(slot);
-  box.peers = slot;
   if (!peers.length) {
     slot.append(el("p", "empty", live ? "no peer connected" : DASH));
   } else {
     // [heading, class, value]; units go in the heading, not in every cell
     const cols = p => [
       ["peer", "addr", p && p.addr],
-      ["", "tags", p && [p.emitter && "emitter", p.incoming && "incoming",
+      ["", "tags", p && (p.gone != null ? "left " + ago(p.gone) + " ago"
+                       : [p.emitter && "emitter", p.incoming && "incoming",
                           p.choked && "choked", p.lagging && "time shift"]
-                         .filter(Boolean).join(", ")],
-      ["down KB/s", "num", p && fmt(kb(p.rate), 0)],
+                         .filter(Boolean).join(", "))],
+      ["down KB/s", "num", p && (p.gone != null ? DASH : fmt(kb(p.rate), 0))],
       ["got MB", "num", p && fmt(p.got / 1e6, 1)],
       ["sent MB", "num", p && fmt(p.sent / 1e6, 1)],
-      ["pieces", "num", p && fmt(p.pieces, 0)],
-      ["pending", "num", p && fmt(p.pending, 0)],
-      ["video age", "num", p && ago(p.age)],
+      ["pieces", "num", p && (p.gone != null ? DASH : fmt(p.pieces, 0))],
+      ["pending", "num", p && (p.gone != null ? DASH : fmt(p.pending, 0))],
+      ["video age", "num", p && (p.gone != null ? DASH : ago(p.age))],
     ];
     const t = el("table");
     const thead = el("thead"), hr = el("tr");
@@ -272,7 +270,7 @@ function card(c) {
     thead.append(hr);
     const tbody = el("tbody");
     for (const p of peers) {
-      const r = el("tr");
+      const r = el("tr", p.gone != null ? "gone" : "");
       for (const [h, cls, v] of cols(p)) {
         const td = el("td", cls, v);
         if (h) td.dataset.label = h;
@@ -309,15 +307,28 @@ function card(c) {
 // cards folded or unfolded by hand (content id -> folded), until a reload
 const folds = {};
 
-// each channel's peer list at its tallest (px); measured again at another width
-const tallest = {};
-addEventListener("resize", () => { for (const k in tallest) delete tallest[k]; });
+// peers that left stay a while (gone_for s, by aceclient's clock), dimmed, where
+// they were: the rows below don't jump at once, and you see who left. The
+// order is kept as it was shown; new peers go after. Per content id:
+const seen = {};    // addr -> the peer's figures, as last seen
+const gone = {};    // addr -> {p: its last figures, left: when it was missed}
+const listed = {};  // [addr], in the order shown
+let serverNow = 0, goneFor = 30;
+function rows(c) {
+  const here = Object.fromEntries((c.peers || []).map(p => [p.addr, p]));
+  const was = seen[c.id] || {}, g = gone[c.id] || (gone[c.id] = {});
+  for (const a in was) if (!(a in here) && !(a in g)) g[a] = {p: was[a], left: serverNow};
+  for (const a in g) if (a in here || serverNow - g[a].left > goneFor) delete g[a];
+  seen[c.id] = here;
+  const order = (listed[c.id] || []).filter(a => a in here || a in g);
+  for (const p of c.peers || []) if (!order.includes(p.addr)) order.push(p.addr);
+  listed[c.id] = order;
+  return order.map(a => a in here ? here[a] : {...g[a].p, gone: serverNow - g[a].left});
+}
 
 function place(c, box) {  // once in the page, where it has sizes
   const e = box.events, was = scrolled[c.id];
   e.scrollTop = !was || was.bottom ? e.scrollHeight : was.top;
-  if (!c.closed && !box.body.hidden)  // unrounded: a rounded height moves things by a pixel
-    tallest[c.id] = Math.max(tallest[c.id] || 0, box.peers.getBoundingClientRect().height);
 }
 
 // the theme button: system, light, dark; remembered in this browser if it can
@@ -353,6 +364,8 @@ let since = null, earlier = false, shown = null;
 function render(s) {
   shown = s;
   if (since === null) since = s.now;
+  serverNow = s.now;
+  goneFor = s.gone_for;
   const root = document.getElementById("channels");
   const old = s.channels.filter(c => c.closed && c.closed < since);
   const list = earlier ? s.channels : s.channels.filter(c => !old.includes(c));

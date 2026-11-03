@@ -32,6 +32,9 @@ class Server:
     # seconds a channel has been closed, or without viewers, before /status folds
     # its card (one folded or unfolded by hand stays as it was left)
     status_fold_after: float = 60.0
+    # seconds a peer that left stays listed, dimmed, in /status: the rows below
+    # don't move at once, and you see who left
+    status_gone: float = 30.0
 
 
 @dataclass

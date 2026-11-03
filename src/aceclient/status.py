@@ -93,6 +93,7 @@ def view():
         "now": time.time(),  # the page tells old from new by this clock, not its own
         "refresh": cfg.server.status_refresh,
         "fold_after": cfg.server.status_fold_after,
+        "gone_for": cfg.server.status_gone,
         "channels": [r.view(now) for r in rs],
     }
 
