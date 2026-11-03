@@ -201,11 +201,11 @@ class Playlists:
     # systemd's StateDirectory=) if there is one, else they live in memory only
     cache_file: str = ""
     # the servers that resolve ids failing (no answer, errors): nothing is asked
-    # of them for a while, neither for the lists nor for transport files. After
-    # a failure while filtering the lists, outage_backoff seconds; while fetching
-    # transport files, transport_every doubled after each failure in a row, up
-    # to outage_max_wait. A server asking for a wait (Retry-After) gets it.
-    # Not about ids no server knows: that is unknown_retry
+    # of them for a while, neither for the lists nor for transport files:
+    # outage_backoff seconds, twice as long after each failure in a row, up to
+    # outage_max_wait; from the start again once they answer. A server asking
+    # for a wait (Retry-After) gets it. Not about ids no server knows: that is
+    # unknown_retry
     outage_backoff: float = 60.0
     outage_max_wait: float = 900.0
     refresh_every: float = (
@@ -213,7 +213,7 @@ class Playlists:
     )
     # fetch the transport file of every listed id, not only of the channels opened
     keep_transports: bool = True
-    # seconds between those requests (more after a failure: see outage_max_wait)
+    # seconds between those requests (servers failing: see outage_backoff)
     transport_every: float = 2.0
 
 

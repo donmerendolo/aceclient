@@ -262,3 +262,42 @@ def test_transport_files_wait_for_ids_the_lists_are_resolving(monkeypatch):
     r.inflight[A] = object()  # the lists are asking about A
     asyncio.run(r.fetch_next_transport())
     assert asked == [B]
+
+
+def test_one_backoff_for_the_lists_and_the_transport_files(monkeypatch):
+    from aceclient.config import cfg
+
+    clock = [100.0]
+    monkeypatch.setattr(res.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(cfg.playlists, "outage_backoff", 60.0)
+    monkeypatch.setattr(cfg.playlists, "outage_max_wait", 900.0)
+    r = res.resolver
+    pauses = []
+    for _ in range(6):  # failing, whichever asks
+        pauses.append(r.outage(RuntimeError("down")))
+        clock[0] += pauses[-1] + 1
+    assert pauses == [60, 120, 240, 480, 900, 900]
+    r.answered()  # they answer again
+    assert r.outage(RuntimeError("down")) == 60
+
+
+def test_requests_failing_together_count_once(monkeypatch):
+    r = res.resolver
+    first = r.outage(RuntimeError("down"))
+    again = r.outage(RuntimeError("down"))  # another request that was out
+    assert r.failures == 1 and again <= first
+
+
+def test_a_wait_asked_for_is_what_is_waited(monkeypatch):
+    r = res.resolver
+    assert r.outage(ResolveFailed("busy", retry_after=7.0)) == 7.0
+
+
+def test_a_failure_while_filtering_lists_pauses_the_transport_files(monkeypatch):
+    def down(cid):
+        raise RuntimeError("cannot resolve (9 servers failed)")
+
+    monkeypatch.setattr(res, "transport_for", down)
+    res.resolver.infohash_of(A)
+    assert res.resolver.failures == 1
+    assert res.resolver.down_until > time.monotonic()  # shared by both

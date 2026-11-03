@@ -17,7 +17,6 @@ import time
 
 from .config import ago, cfg, write_atomic
 from .transport import (
-    ResolveFailed,
     Transport,
     UnknownContentId,
     have_transport,
@@ -53,8 +52,8 @@ class Resolver:
         # a restart doesn't ask about all of them again
         self.unknown = {}
         self.unknown_from = None  # file already read into unknown
-        self.failures, self.said = 0, None  # keep_transports: failures in a row,
-        # ids it last said were left
+        self.failures = 0  # times in a row the servers failed (not "unknown")
+        self.said = None  # keep_transports: ids it last said were left
 
     def load_cache(self):
         """Resolved ids from the cache file (once per file); the file is a hint."""
@@ -160,6 +159,34 @@ class Resolver:
         """Ask the servers nothing for secs (or longer, if already paused longer)."""
         self.down_until = max(self.down_until, time.monotonic() + secs)
 
+    def outage(self, e):
+        """The servers failed (no answer, errors): pause asking them, the lists and
+        the transport files alike. outage_backoff the first time, twice as long
+        each time in a row, up to outage_max_wait; what a server asks for
+        (Retry-After) if it does. Requests that were out together and fail
+        together count once. Returns the pause."""
+        with self.lock:
+            now = time.monotonic()
+            if now < self.down_until:  # another one's failure paused it already
+                return self.down_until - now
+            self.failures += 1
+            asked = getattr(e, "retry_after", None)
+            pause = (
+                asked
+                if asked is not None
+                else min(
+                    cfg.playlists.outage_backoff * 2 ** (self.failures - 1),
+                    cfg.playlists.outage_max_wait,
+                )
+            )
+            self.pause(pause)
+            return pause
+
+    def answered(self):
+        """The servers gave an answer (even "unknown"): the next failure starts
+        the backoff over."""
+        self.failures = 0
+
     def infohash_of(self, cid):
         hit, infohash = self.cached(cid)
         if hit:
@@ -169,14 +196,14 @@ class Resolver:
         try:
             infohash = Transport(transport_for(cid)).infohash.hex()
         except (UnknownContentId, ValueError):  # unknown id, or not a live stream
+            self.answered()
             self.mark_unknown(cid)
             return None
         except Exception as e:  # noqa: BLE001 - servers unreachable: ask again later
-            # a server asking for a longer pause gets it
-            pause = max(cfg.playlists.outage_backoff, getattr(e, "retry_after", 0) or 0)
-            log.info("content id %s: %r; resolving paused for %.0fs", cid, e, pause)
-            self.pause(pause)  # never shortens a longer one asked meanwhile
+            pause = self.outage(e)
+            log.info("content id %s: %r; resolving paused for %s", cid, e, ago(pause))
             return None
+        self.answered()
         self.infohashes[cid] = (infohash, time.monotonic())
         return infohash
 
@@ -245,10 +272,9 @@ class Resolver:
 
     async def keep_transports(self):
         """Fetch the transport file of every id in the lists, not only of the
-        channels opened, one at a time: `transport_every` seconds apart, twice as
-        long after each failure (up to `outage_max_wait`), or what a server asks
-        for with Retry-After. The pause holds the lists' own resolving too, and the
-        other way round: both ask the same servers."""
+        channels opened, one at a time, `transport_every` seconds apart. When the
+        servers fail, everything pauses (see outage): this and the lists' own
+        resolving, which ask the same servers."""
         while True:
             await asyncio.sleep(cfg.playlists.transport_every)
             if not cfg.playlists.keep_transports:
@@ -274,32 +300,23 @@ class Resolver:
         try:
             raw = await asyncio.to_thread(transport_for, cid)
             got = f"published as {Transport(raw).name.strip()!r}"
+            self.answered()
         except UnknownContentId:
+            self.answered()
             got = f"no server knows it; asked again in {ago(self.mark_unknown(cid))}"
         except ValueError as e:  # resolved, but not a live stream
+            self.answered()
             wait = self.mark_unknown(cid)
             got = f"not a live stream ({e}); asked again in {ago(wait)}"
         except Exception as e:  # noqa: BLE001 - servers failing: back off
-            self.failures += 1
-            asked = e.retry_after if isinstance(e, ResolveFailed) else None
-            pause = (
-                asked
-                if asked is not None
-                else min(
-                    cfg.playlists.outage_max_wait,
-                    cfg.playlists.transport_every * 2**self.failures,
-                )
-            )
             log.info(
-                "transport file of %s (%s): %r; next try in %.0fs",
+                "transport file of %s (%s): %r; resolving paused for %s",
                 cid[:8],
                 self.where(cid),
                 e,
-                pause,
+                ago(self.outage(e)),
             )
-            self.pause(pause)
             return
-        self.failures = 0
         self.said -= 1
         log.info(
             "transport file of %s (%s): %s; %d left",

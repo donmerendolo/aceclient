@@ -214,11 +214,11 @@ unknown_max_wait = 604800.0
 # (systemd StateDirectory=) if set, else memory only
 cache_file = ""
 # the servers that resolve ids failing (no answer, errors): nothing is asked
-# of them for a while, neither for the lists nor for transport files. After a
-# failure while filtering the lists, outage_backoff seconds; while fetching
-# transport files, transport_every doubled after each failure in a row, up to
-# outage_max_wait. A server asking for a wait (Retry-After) gets it. Not about
-# ids no server knows: that is unknown_retry
+# of them for a while, neither for the lists nor for transport files:
+# outage_backoff seconds, twice as long after each failure in a row, up to
+# outage_max_wait; from the start again once they answer. A server asking
+# for a wait (Retry-After) gets it. Not about ids no server knows: that is
+# unknown_retry
 outage_backoff = 60.0
 outage_max_wait = 900.0
 # seconds between background passes over the lists
@@ -226,7 +226,7 @@ refresh_every = 600.0
 # fetch the transport file of every id in the lists (not only of the channels
 # opened), one at a time, kept in $STATE_DIRECTORY/transports
 keep_transports = true
-# seconds between those requests (more after a failure: see outage_max_wait)
+# seconds between those requests (servers failing: see outage_backoff)
 transport_every = 2.0
 
 # lists not in [playlists.sources]: an http(s) URL with {name} where the name
