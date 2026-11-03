@@ -2,6 +2,7 @@
 
 import asyncio
 import collections
+import enum
 import logging
 import math
 import time
@@ -16,6 +17,16 @@ from .ts import KeyframeFinder, Timeline
 log = logging.getLogger("ace")
 
 
+class Watched(enum.Enum):
+    """Whether an Output has viewers. ALONE <-> WATCHED as they come and go;
+    CLOSED once the stream is over, for good: a viewer arriving then is turned
+    away at once (it would otherwise wait forever for data that never comes)."""
+
+    ALONE = "alone"
+    WATCHED = "watched"
+    CLOSED = "closed"
+
+
 class Output:
     """Fan-out of the stream to consumers; each one starts on an MPEG-TS packet boundary.
 
@@ -27,7 +38,9 @@ class Output:
         self.name = name  # for the log
         self.secs = lambda: 1.0  # seconds per piece: the channel sets the measured one
         self.queues = {}  # viewer's queue -> when it last took something from it
-        self.alone_since = time.monotonic()  # nobody watching since, or None
+        # ALONE: no queues; WATCHED: some; CLOSED: none, and none ever again
+        self.state = Watched.ALONE
+        self.alone_since = time.monotonic()  # when it was last left ALONE
         self.recent = collections.deque()  # (when, data) sent in the last seconds
         s = cfg.stream
         self.fresh, self.fresh_at = 0, None  # timeline.fresh, when it last grew
@@ -39,6 +52,7 @@ class Output:
             s.timestamp_gap,
             s.av_apart,
             s.repeat_max_skip or s.start_behind,
+            s.pid_switch,
         )
 
     def __call__(self, data):
@@ -69,6 +83,12 @@ class Output:
                 )
             elif event == "ahead":
                 log.info("%s: the video timestamps jumped %.1fs ahead", self.name, secs)
+            elif event == "pid":
+                log.warning(
+                    "%s: the video moved to PID %#x: following it there",
+                    self.name,
+                    int(secs),
+                )
             elif event == "apart":
                 log.warning(
                     "%s: the stream's audio is %.1fs %s its video",
@@ -99,14 +119,20 @@ class Output:
         """Pieces a viewer may have waiting: stream.viewer_backlog seconds of them."""
         return max(2, math.ceil(cfg.stream.viewer_backlog / self.secs()))
 
+    def join(self, q):
+        if self.state is Watched.CLOSED:
+            raise ConnectionError("stream ended")
+        self.queues[q] = time.monotonic()
+        self.state = Watched.WATCHED
+
     def leave(self, q):
         self.queues.pop(q, None)
-        if not self.queues and self.alone_since is None:
-            self.alone_since = time.monotonic()
+        if not self.queues and self.state is Watched.WATCHED:
+            self.state, self.alone_since = Watched.ALONE, time.monotonic()
 
     def alone_for(self, now):
         """Seconds nobody has been watching (0 while somebody is)."""
-        return now - self.alone_since if self.alone_since is not None else 0.0
+        return now - self.alone_since if self.state is not Watched.WATCHED else 0.0
 
     def repeating_for(self, now):
         """Seconds the stream has gone out with only frames already sent."""
@@ -118,9 +144,11 @@ class Output:
             q.get_nowait()
         q.put_nowait(ConnectionError(why))
 
-    def close(self):  # stream is over: disconnect every consumer
+    def close(self):  # stream is over: disconnect every consumer, and any later one
         for q in list(self.queues):
             self.drop(q, "stream ended")
+        if self.state is not Watched.CLOSED:
+            self.state, self.alone_since = Watched.CLOSED, time.monotonic()
 
     @staticmethod
     async def start(get):
@@ -152,10 +180,9 @@ class Output:
 
     async def consume(self, send):
         q = asyncio.Queue()
+        self.join(q)
         for _, data in list(self.recent)[-(self.backlog() - 1) :]:
             q.put_nowait(data)
-        self.queues[q] = time.monotonic()
-        self.alone_since = None
 
         async def get():
             data = await q.get()

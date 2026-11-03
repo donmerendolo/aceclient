@@ -60,6 +60,9 @@ class Stream:
     # audio timestamps this many seconds from the video's: logged (the stream
     # has audio from one moment and video from another)
     av_apart: float = 3.0
+    # seconds of video on another PID, with none on the one followed, before
+    # following that one (the emitter's new mux put the video elsewhere)
+    pid_switch: float = 3.0
     keyframe_wait: float = 2.0  # seconds after the first data to wait for a keyframe
     max_start_bytes: int = 1 << 24  # data a viewer may wait on before its first byte
     pace_span: float = 2.0  # seconds of stream timestamps needed to measure the pace

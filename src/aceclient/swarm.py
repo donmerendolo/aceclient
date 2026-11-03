@@ -3,6 +3,7 @@ put together, and what goes out in order."""
 
 import asyncio
 import collections
+import enum
 import hashlib
 import logging
 import math
@@ -81,6 +82,32 @@ class ChannelDead(Exception):
     pass
 
 
+class Phase(enum.Enum):
+    """Where the playback of a channel is (its value is what /status shows).
+
+    STARTING   no piece numbering chosen yet: no peer has told us its pieces
+    BUFFERING  a start piece chosen; nothing gone out yet (the first pieces may
+               wait for the real pace, and the start move back with it)
+    PLAYING    pieces go out in order
+    STALLED    the output paused longer than the channel's usual gaps (Stalls)
+
+    A channel that dies or closes just stops in whatever phase it was."""
+
+    STARTING = "starting"
+    BUFFERING = "buffering"
+    PLAYING = "playing"
+    STALLED = "stalled"
+
+
+# the only moves between phases (Swarm.enter refuses any other)
+MOVES = {
+    (Phase.STARTING, Phase.BUFFERING),  # peers told us their pieces: start chosen
+    (Phase.BUFFERING, Phase.PLAYING),  # the first piece went out
+    (Phase.PLAYING, Phase.STALLED),  # the output paused too long
+    (Phase.STALLED, Phase.PLAYING),  # a piece went out again
+}
+
+
 class Swarm:
     def __init__(self, transport, peers, out):
         self.t, self.out = transport, out
@@ -100,9 +127,8 @@ class Swarm:
         )
         self.connected = self.peers.connected  # the same dict, for every part
         self.upload = Uploads(transport, self.connected, self.pace.secs)
-        self.pieces = Pieces(
-            transport, self.connected, self.pace.secs, self.upload.keep
-        )
+        self.pieces = Pieces(transport, self.connected, self.pace.secs, self.got_piece)
+        self.phase = Phase.STARTING
         self.stalls = Stalls(
             transport,
             self.pace,
@@ -110,6 +136,7 @@ class Swarm:
             self.connected,
             self.peers.reconnect,
             self.opened_at,
+            lambda stalled: self.enter(Phase.STALLED if stalled else Phase.PLAYING),
         )
         self.stall_since, self.progress_at = None, 0.0
         self.newest = None  # live edge seen by the last schedule()
@@ -204,15 +231,24 @@ class Swarm:
         known = [k for p in peers if isinstance(k := p.info.get(b"k"), int) and k >= 0]
         return min(known) + 1 if known else -1
 
-    def piece_time(self, idx, ts):
-        """A PIECE message said when the source made this piece."""
+    def enter(self, phase):
+        """Move to another phase: only along MOVES, anything else is a bug."""
+        if (self.phase, phase) not in MOVES:
+            raise RuntimeError(f"no move from {self.phase.name} to {phase.name}")
+        log.debug("%s: %s", self.t.content_id[:8], phase.value)
+        self.phase = phase
+
+    def got_piece(self, idx, piece, ts):
+        """A piece we asked for came in whole and signed: kept to upload, and its
+        stamp (when the source made it) measures the pace."""
+        self.upload.keep(idx, piece, ts)
         if self.pace.note(idx, ts):
             self.restart_further_back()
 
     def restart_further_back(self):
         """The start was placed with the declared bitrate; with the real pace known,
         and before any video went out, move it back to a real start_behind."""
-        if self.stalls.emitted_any or self.pieces.next is None or self.newest is None:
+        if self.phase is not Phase.BUFFERING or self.newest is None:
             return
         want = int(cfg.stream.start_behind / self.pace.piece_secs)
         peers = [p for p in self.connected.values() if p.have and not p.choked]
@@ -309,7 +345,8 @@ class Swarm:
             self.pieces.chunks.clear()
             self.pieces.done.clear()
             self.upload.drop()
-            self.pieces.next = None
+            self.pace.reset()
+            self.pieces.next = None  # chosen again right below, in the new numbering
         # live edge: highest claim that isn't wildly beyond what most peers report,
         # leaving out peers in time shift (they are still downloaded from)
         tops = sorted(
@@ -324,6 +361,8 @@ class Swarm:
             self.start_piece = self.pieces.next
             self.progress_at = now
             log.info("starting at piece %d (newest %d)", self.pieces.next, newest)
+            if self.phase is Phase.STARTING:
+                self.enter(Phase.BUFFERING)
         # flush in-order pieces; the very first ones wait (3 s at most) until the
         # real pace is known, in case the start has to move further back
         if self.newest is None or newest > self.newest:
@@ -334,12 +373,14 @@ class Swarm:
             self.edge_moved_at = now
         self.newest = newest
         pacing = (
-            not self.stalls.emitted_any
+            self.phase is Phase.BUFFERING
             and self.pace.piece_secs is None
             and now - self.opened_at < cfg.stream.pace_wait
         )
         while self.pieces.next in self.pieces.done and not pacing:
-            self.stalls.emitted(now, newest)
+            self.stalls.emitted(now, newest)  # ends a stall: back to PLAYING
+            if self.phase is Phase.BUFFERING:
+                self.enter(Phase.PLAYING)
             data = self.pieces.done.pop(self.pieces.next)
             self.out(data)
             self.written += len(data)
@@ -467,12 +508,6 @@ class Swarm:
         """Live figures for /status."""
         secs = self.pace.secs()
         stall = self.stalls.current
-        if stall:
-            state = "stalled"
-        elif self.stalls.emitted_any:
-            state = "playing"
-        else:
-            state = "starting"
         behind = None
         if self.newest is not None and self.pieces.next is not None:
             behind = (self.newest + 1 - self.pieces.next) * secs
@@ -481,7 +516,7 @@ class Swarm:
         # places as their figures change
         up.sort(key=lambda p: (not p.is_emitter, p.since))
         return {
-            "state": state,
+            "state": self.phase.value,
             "behind_live": behind,
             "pace": self.pace.piece_secs,
             "declared_pace": self.t.content_len / self.t.bitrate,
@@ -563,7 +598,8 @@ class Swarm:
             f"{len(self.peers.known)} known"
         )
         deadline = cfg.stream.start_deadline
-        if not self.stalls.emitted_any and now - self.opened_at > deadline:
+        started = self.phase in (Phase.PLAYING, Phase.STALLED)
+        if not started and now - self.opened_at > deadline:
             # peers but no video (choked, or nothing to give): fail fast so the
             # viewer gets a 503 and can try another stream
             return f"no video within {deadline:.0f}s of opening ({state})"

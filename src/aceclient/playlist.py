@@ -87,6 +87,7 @@ async def keep_warm():
     """Filter every configured playlist now and then, so the content ids in them
     are already resolved when Dispatcharr asks (the first pass can take a while)."""
     while True:
+        resolver.keep_lists(cfg.playlists.sources)
         for name in list(cfg.playlists.sources):
             try:
                 await asyncio.to_thread(playlist, name)
@@ -106,7 +107,9 @@ def playlist(name):
     else:
         with open(source, encoding="utf-8", errors="replace") as f:
             text = f.read()
+    ids = {}
     for lines, url in entries(text)[1]:
         if m := CONTENT_ID.search(url):
-            resolver.listed.setdefault(m.group(1).lower(), {})[name] = title(lines)
+            ids.setdefault(m.group(1).lower(), title(lines))
+    resolver.set_list(name, ids)
     return live_only(text, name) if cfg.playlists.filter else text

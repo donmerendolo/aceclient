@@ -55,6 +55,9 @@ timestamp_gap = 5.0
 # audio timestamps this many seconds from the video's are logged: the
 # stream itself has audio from one moment and video from another
 av_apart = 3.0
+# seconds of video on another PID, with none on the one followed, before
+# following it instead (the emitter restarted with its video elsewhere)
+pid_switch = 3.0
 # seconds after the first data to wait for a video keyframe to start at
 keyframe_wait = 2.0
 # bytes a viewer may wait on before its first byte (no MPEG-TS: give up)

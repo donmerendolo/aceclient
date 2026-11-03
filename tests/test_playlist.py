@@ -129,7 +129,8 @@ def run_transports(monkeypatch, fake, listed):
     from aceclient.config import cfg
 
     monkeypatch.setattr(cfg.playlists, "transport_every", 0.001)
-    playlist.resolver.listed = {cid: {"l": f"Channel {cid[0]}"} for cid in listed}
+    playlist.resolver.lists = {"l": {cid: f"Channel {cid[0]}" for cid in listed}}
+    playlist.resolver.failures, playlist.resolver.said = 0, None
     fetched = set()
     monkeypatch.setattr(res, "have_transport", fetched.__contains__)
 
@@ -218,7 +219,12 @@ def test_a_channel_is_logged_with_its_list_and_name(monkeypatch, tmp_path):
     monkeypatch.setattr(cfg.playlists, "sources", {"mine": str(f)})
     monkeypatch.setattr(cfg.playlists, "filter", False)
     playlist.playlist("mine")
-    assert playlist.resolver.listed[A] == {"mine": "Channel A"}
+    assert playlist.resolver.lists["mine"][A] == "Channel A"
     assert playlist.resolver.where(C) == "mine: Name, with comma"
-    playlist.resolver.listed[C]["other"] = "C again"
+    playlist.resolver.set_list("other", {C: "C again"})
     assert playlist.resolver.where(C) == "mine: Name, with comma, and 1 more lists"
+    # a list read again without an id, or no longer configured: gone from both
+    playlist.resolver.set_list("other", {})
+    assert playlist.resolver.where(C) == "mine: Name, with comma"
+    playlist.resolver.keep_lists({})
+    assert playlist.resolver.listed() == set()

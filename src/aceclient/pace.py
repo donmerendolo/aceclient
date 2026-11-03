@@ -5,6 +5,8 @@ a channel declares can be way off; these stamps give seconds per piece as it is,
 and show whether a pause was the source's or ours."""
 
 import itertools
+import math
+import time
 
 from .config import cfg
 
@@ -19,18 +21,29 @@ class Pace:
         """Seconds per piece: measured, else the declared one."""
         return self.piece_secs or self.t.content_len / self.t.bitrate
 
+    def reset(self):
+        """A new piece numbering (the emitter restarted): the stamps of the old
+        one say nothing about the new pieces. The pace measured so far stays the
+        best guess until the new pieces measure it again."""
+        self.made.clear()
+
     def note(self, idx, ts):
-        """Note when the source made a piece; True the first time this measures
-        the pace."""
-        if idx in self.made:
+        """Note when the source made a piece (only pieces we asked for and whose
+        signature checked out: anything else could be made up); True the first
+        time this measures the pace."""
+        # kept for a pace_window, and as long as a stall may go on (its cause
+        # looks at the stamps of the pieces around it); by the stamps themselves,
+        # so a piece out of order can't keep old ones forever
+        keep = max(cfg.stream.pace_window, cfg.stream.dead_after)
+        # the stamp isn't covered by the piece's signature: one from the future
+        # (beyond what clocks may differ by) is made up, and would push out every
+        # real one. One from the past just ages out with the rest
+        if idx in self.made or not math.isfinite(ts) or ts > time.time() + keep:
             return False
         self.made[idx] = ts
-        # kept for a pace_window, and as long as a stall may go on (its cause
-        # looks at the stamps of the pieces around it)
-        keep = max(cfg.stream.pace_window, cfg.stream.dead_after)
-        newest = self.made[max(self.made)]
-        while newest - self.made[oldest := min(self.made)] > keep:
-            del self.made[oldest]
+        newest = max(self.made.values())
+        for i in [i for i, t in self.made.items() if newest - t > keep]:
+            del self.made[i]
         # all along, not once: time over pieces made in the last pace_window of the
         # source's clock. A burst (a source catching up, or pieces fetched at once
         # with nearly equal stamps) and the pause before it average out, and only

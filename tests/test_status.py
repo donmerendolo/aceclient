@@ -93,8 +93,7 @@ def test_a_card_folds_only_after_a_while_without_viewers(monkeypatch):
     assert out.alone_for(100.0) == 0.0  # just opened: not idle yet for long
     clock[0] = 103.0
     q = object()
-    out.queues[q] = 103.0  # a viewer
-    out.alone_since = None
+    out.join(q)  # a viewer
     assert out.alone_for(150.0) == 0.0
     clock[0] = 160.0
     out.leave(q)  # it goes

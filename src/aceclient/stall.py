@@ -122,11 +122,13 @@ class Stall:
 class Stalls:
     """Watches the output: when it pauses for longer than the channel's usual
     gaps, a Stall is on until a piece goes out again, and it is logged with its
-    cause. reconnect(peers, now): hang up on these to reconnect at once."""
+    cause. reconnect(peers, now): hang up on these to reconnect at once;
+    changed(stalled): a stall began (True) or ended (False)."""
 
-    def __init__(self, t, pace, pieces, connected, reconnect, now):
+    def __init__(self, t, pace, pieces, connected, reconnect, now, changed=None):
         self.t, self.pace, self.pieces = t, pace, pieces
         self.connected, self.reconnect = connected, reconnect
+        self.changed = changed or (lambda stalled: None)
         self.current = None  # Stall while the output is stopped
         self.took = []  # durations of the stalls since the last status line
         self.edge_gaps = collections.deque(maxlen=60)  # seconds between edge moves
@@ -153,6 +155,7 @@ class Stalls:
                 self.edge_at_emit,
                 self.received_at_emit,
             )
+            self.changed(True)
         s = self.current
         if not s:
             return
@@ -194,11 +197,13 @@ class Stalls:
         """Connected peers we may hang up on to reconnect, those we get most from
         first. Never the emitter: nobody has a piece before it does, so its HAVEs
         are the real live edge even while it sends us nothing, and a busy source
-        may not take us back."""
+        may not take us back. Nor peers that connected to us: we can't call them
+        back (they came from a port of their own, not one they listen on), so
+        hanging up on them would only lose them."""
         up = [
             p
             for p in self.connected.values()
-            if p.since is not None and not p.is_emitter
+            if p.since is not None and not p.is_emitter and not p.incoming
         ]
         return sorted(up, key=lambda p: p.got_bytes, reverse=True)
 
@@ -229,6 +234,7 @@ class Stalls:
     def end(self, now):
         took = now - self.current.since
         why, piece, self.current = self.cause(now), self.current.piece, None
+        self.changed(False)
         self.took.append(took)
         jumped = (
             f", went on at piece {self.pieces.next}"

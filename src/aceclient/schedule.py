@@ -43,12 +43,14 @@ class Pieces:
         piece = b"".join(parts[c] for c in range(self.t.n_chunks))
         del self.chunks[idx]
         peer.forget(idx)
-        peer.slow = 0
+        good = self.t.verify(piece)
         for p in self.connected.values():
             if idx in p.pending:  # it was asked as well, and the other won
                 p.forget(idx, cancel=True)
-                self.too_slow(p)
-        if self.t.verify(piece):
+                if good:  # beaten, not by a bad piece: asked again anyway
+                    self.too_slow(p)
+        if good:
+            peer.slow = 0
             self.done[idx] = piece[: self.t.content_len]
             self.on_piece(idx, piece, ts)
         else:

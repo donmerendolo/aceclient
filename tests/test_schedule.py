@@ -134,7 +134,7 @@ class Conn:
     def __init__(self, name, got):
         self.addr, self.got_bytes, self.since, self.kicked = (name, 1), got, 0.0, 0
         self.have, self.choked, self.pending = {1}, False, {}
-        self.is_emitter = False
+        self.is_emitter = self.incoming = False
 
     def kick(self):
         self.kicked += 1
