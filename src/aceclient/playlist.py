@@ -17,6 +17,11 @@ from .resolver import resolver
 
 log = logging.getLogger("ace")
 
+# a list name the pattern may take: it goes into a URL, so nothing that could
+# change more than its own place in it (no "/", ".", "%", "?", "#", ":", "@")
+NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+patterned = set()  # names served through the pattern: kept warm like the others
+
 CONTENT_ID = re.compile(r"(?:acestream://|[?&](?:id|content_id)=)([0-9a-fA-F]{40})")
 INFOHASH = re.compile(r"[?&]infohash=([0-9a-fA-F]{40})")
 
@@ -87,8 +92,11 @@ async def keep_warm():
     """Filter every configured playlist now and then, so the content ids in them
     are already resolved when Dispatcharr asks (the first pass can take a while)."""
     while True:
-        resolver.keep_lists(cfg.playlists.sources)
-        for name in list(cfg.playlists.sources):
+        names = list(cfg.playlists.sources)
+        if cfg.playlists.pattern:  # those asked for through it, while it is set
+            names += sorted(patterned - set(names))
+        resolver.keep_lists(names)
+        for name in names:
             try:
                 await asyncio.to_thread(playlist, name)
             except Exception as e:  # noqa: BLE001 - retried on the next pass
@@ -96,10 +104,20 @@ async def keep_warm():
         await asyncio.sleep(cfg.playlists.refresh_every)
 
 
+def source_of(name):
+    """Where a list comes from: its own entry in sources, else the pattern with a
+    valid name in it; None: no such list."""
+    if name in cfg.playlists.sources:
+        return cfg.playlists.sources[name]
+    if cfg.playlists.pattern and NAME.fullmatch(name):
+        return cfg.playlists.pattern.replace("{name}", name)
+    return None
+
+
 def playlist(name):
     """The live-only version of a configured playlist (unchanged with filter = false),
     or None if there's no such name."""
-    source = cfg.playlists.sources.get(name)
+    source = source_of(name)
     if source is None:
         return None
     if source.startswith(("http://", "https://")):
@@ -107,6 +125,8 @@ def playlist(name):
     else:
         with open(source, encoding="utf-8", errors="replace") as f:
             text = f.read()
+    if name not in cfg.playlists.sources:  # through the pattern, and it exists
+        patterned.add(name)
     ids = {}
     for lines, url in entries(text)[1]:
         if m := CONTENT_ID.search(url):

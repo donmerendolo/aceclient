@@ -224,6 +224,11 @@ keep_transports = true
 transport_every = 2.0
 transport_max_wait = 900.0
 
+# lists not in [playlists.sources]: an http(s) URL with {name} where the name
+# goes; /ace/playlist/canal.m3u fetches "http://127.0.0.1:10000/canal.m3u".
+# Only names of letters, digits, "_" and "-" (up to 64) are taken
+pattern = ""
+
 # name = "URL or file of an M3U with Ace channels"; each one is served
 # at /ace/playlist/<name>.m3u with only the channels that are live
 [playlists.sources]

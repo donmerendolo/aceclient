@@ -71,3 +71,99 @@ def test_a_channel_is_logged_with_its_list_and_name(monkeypatch, tmp_path):
     assert playlist.resolver.where(C) == "mine: Name, with comma"
     playlist.resolver.keep_lists({})
     assert playlist.resolver.listed() == set()
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "../x",
+        "a/b",
+        "a.b",
+        "%2e%2e",
+        "a?b",
+        "a#b",
+        "a:b",
+        "a@b",
+        "",
+        "-a",
+        "x" * 65,
+        "ñ",
+        "a b",
+        "a\nb",
+    ],
+)
+def test_the_pattern_takes_only_plain_names(monkeypatch, name):
+    from aceclient.config import cfg
+
+    monkeypatch.setattr(cfg.playlists, "pattern", "http://127.0.0.1:10000/{name}.m3u")
+    monkeypatch.setattr(playlist, "http_get", lambda *a, **k: pytest.fail("fetched"))
+    assert playlist.playlist(name) is None
+
+
+def test_a_name_through_the_pattern_is_fetched_and_kept_warm(monkeypatch):
+    from aceclient.config import cfg
+
+    monkeypatch.setattr(cfg.playlists, "pattern", "http://127.0.0.1:10000/{name}.m3u")
+    monkeypatch.setattr(cfg.playlists, "sources", {"own": "http://elsewhere/x.m3u"})
+    monkeypatch.setattr(cfg.playlists, "filter", False)
+    monkeypatch.setattr(playlist, "patterned", set())
+    asked = []
+    monkeypatch.setattr(
+        playlist, "http_get", lambda url, *a, **k: asked.append(url) or M3U.encode()
+    )
+    assert playlist.playlist("ipfs-2_B") == M3U
+    assert playlist.playlist("own") == M3U  # its own entry goes first
+    assert asked == ["http://127.0.0.1:10000/ipfs-2_B.m3u", "http://elsewhere/x.m3u"]
+    assert playlist.patterned == {"ipfs-2_B"}
+
+
+def test_a_name_the_source_lacks_is_a_404(monkeypatch):
+    import asyncio
+    import urllib.error
+
+    from netutil import connect, free_port
+
+    from aceclient import server
+    from aceclient.config import cfg
+
+    monkeypatch.setattr(cfg.playlists, "pattern", "http://127.0.0.1:10000/{name}.m3u")
+    monkeypatch.setattr(playlist, "patterned", set())
+
+    def missing(url, *a, **k):
+        raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+
+    monkeypatch.setattr(playlist, "http_get", missing)
+    monkeypatch.setattr(cfg.server, "port", free_port())
+    monkeypatch.setattr(cfg.server, "bind", "127.0.0.1")
+
+    async def run():
+        task = asyncio.create_task(server.serve_http())
+        try:
+            r, w = await connect(cfg.server.port)
+            w.write(b"GET /ace/playlist/nope.m3u HTTP/1.1\r\n\r\n")
+            line = await r.readline()
+            w.close()
+            return line
+        finally:
+            task.cancel()
+
+    assert asyncio.run(run()).startswith(b"HTTP/1.1 404")
+    assert playlist.patterned == set()  # not kept warm: it doesn't exist
+
+
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        "http://{name}.example/x.m3u",  # the host would be the name
+        "http://127.0.0.1/x.m3u",  # no {name}
+        "http://127.0.0.1/{name}/{name}.m3u",
+        "file:///srv/{name}.m3u",
+    ],
+)
+def test_bad_patterns_are_refused(pattern):
+    from aceclient.config import Settings, validate
+
+    s = Settings()
+    s.playlists.pattern = pattern
+    with pytest.raises(ValueError, match=r"playlists\.pattern"):
+        validate(s)

@@ -5,6 +5,7 @@ import json
 import logging
 import re
 import time
+import urllib.error
 import urllib.parse
 
 from . import status
@@ -101,12 +102,17 @@ class Server:
         name = url.path.removeprefix("/ace/playlist/").removesuffix(".m3u")
         try:
             body = await asyncio.to_thread(playlist, name)
+        except urllib.error.HTTPError as e:
+            if e.code == 404:  # a name the pattern made, and the source lacks
+                body = None
+            else:
+                return await r.status(
+                    b"502 Bad Gateway", f"502, playlist {name}: {e!r}"
+                )
         except Exception as e:  # noqa: BLE001 - reported to the HTTP client
             return await r.status(b"502 Bad Gateway", f"502, playlist {name}: {e!r}")
         if body is None:
-            return await r.status(
-                b"404 Not Found", f"404, no playlist {name!r} in the config"
-            )
+            return await r.status(b"404 Not Found", f"404, no playlist {name[:80]!r}")
         data = body.encode()
         r.sent, r.outcome = len(data), f"playlist {name}"
         await r.send(

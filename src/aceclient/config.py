@@ -185,6 +185,10 @@ class Playlists:
     # name -> URL or file of an M3U with Ace channels; served at
     # /ace/playlist/<name>.m3u with only the channels in Ace's index of live ones
     sources: dict[str, str] = field(default_factory=dict)
+    # lists not in sources: an http(s) URL with {name} where the name goes, e.g.
+    # "http://127.0.0.1:10000/{name}.m3u". Only names of letters, digits, "_"
+    # and "-" (up to 64): nothing else of the URL can be changed through it
+    pattern: str = ""
     filter: bool = True  # false: serve the lists as they are, inactive channels too
     workers: int = 8  # content ids resolved in parallel the first time
     # seconds before asking again about an id no server knew (or that isn't a
@@ -332,6 +336,16 @@ def validate(s):
         raise ValueError("server.status_refresh must be > 0")
     if s.playlists.transport_every <= 0 or s.playlists.refresh_every <= 0:
         raise ValueError("playlists.transport_every and refresh_every must be > 0")
+    pattern = s.playlists.pattern
+    if pattern and (
+        pattern.count("{name}") != 1
+        or not pattern.startswith(("http://", "https://"))
+        or "{name}" in pattern.split("/", 3)[2]  # the host can't be chosen
+    ):
+        raise ValueError(
+            "playlists.pattern must be an http(s) URL with {name} once, "
+            "outside the host"
+        )
     if bad := [p for p in s.peers.extra if not re.fullmatch(r".+:\d+", p)]:
         raise ValueError(f"peers must be HOST:PORT, got {bad}")
     return s

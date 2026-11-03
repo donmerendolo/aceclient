@@ -61,6 +61,20 @@ lista = "https://example.org/lista.m3u"   # o la ruta de un fichero local
 http://<ip de la VM>:6878/ace/playlist/lista.m3u
 ```
 
+Si todas tus listas salen de la misma dirección con su nombre dentro, basta un patrón en vez de una entrada por lista:
+
+```toml
+[playlists]
+pattern = "http://127.0.0.1:10000/{name}.m3u"
+```
+
+Con eso, `/ace/playlist/ipfs.m3u` sirve `http://127.0.0.1:10000/ipfs.m3u`, filtrada igual. Las entradas de `[playlists.sources]` van primero; el patrón es para el resto.
+
+- Solo acepta nombres de letras sin acentos, cifras, `_` y `-`, de hasta 64. Nada de `/`, `.`, `%`, `?`, `#`, `:` ni `@`, así que el nombre no puede cambiar otra parte de la dirección: ni subir de directorio, ni añadir parámetros, ni cambiar de servidor. Cualquier otro nombre da 404 sin pedir nada.
+- El patrón tiene que ser una dirección http(s) con `{name}` una sola vez, y fuera del servidor: `http://{name}.example/…` se rechaza al leer la configuración.
+- Si el origen no tiene esa lista (404), aceclient responde 404.
+- Las listas pedidas por el patrón que existen se vuelven a filtrar en segundo plano como las demás, mientras el patrón siga puesto.
+
 - El índice de Ace se descarga una sola vez para todas las listas (y los canales que se abren), como mucho cada 5 min (`index.ttl`). Las listas se vuelven a filtrar solas cada 10 min.
 - Cada content id se resuelve una sola vez aunque esté en varias listas o se filtren varias a la vez, y nunca hay más de `playlists.workers` peticiones a la vez en total. Si los servidores de resolución no responden, se deja de intentar durante 60 s en vez de esperar sus timeouts id por id; esos ids se reintentan en la siguiente pasada.
 - Además, en segundo plano se descarga el fichero de transporte de cada id de las listas, no solo de los canales que se abren (`/var/lib/aceclient/transports`, lo que lee `contrib/sources.py`). Va de uno en uno, cada `playlists.transport_every` s (2). Tras cada fallo la espera se duplica, hasta `playlists.transport_max_wait` (900 s). Si un servidor contesta 429/503 con `Retry-After`, se espera lo que pide, y esa pausa vale también para la resolución de las listas. Se desactiva con `playlists.keep_transports = false`. Las listas se repasan cada `playlists.refresh_every` s (600).
