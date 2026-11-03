@@ -24,11 +24,12 @@ sudo env UV_PYTHON_INSTALL_DIR="$DIR/.python" UV_PYTHON_PREFERENCE=only-managed 
 sudo systemctl restart aceclient
 echo "aceclient: $(here log --oneline -1)"
 
-# settings the new version no longer uses: say which, and how to take them out
+# settings the new version no longer uses, or calls something else: say which,
+# and how to fix the file
 CONFIG=${CONFIG:-/etc/aceclient/config.toml}
 prune="$DIR/.venv/bin/python $DIR/contrib/prune_config.py"
 if [ -f "$CONFIG" ] && ! sudo $prune --check "$CONFIG"; then
-	echo "to take them out of $CONFIG (with their comments):"
+	echo "to take them out of $CONFIG (with their comments), and rename the others:"
 	echo "  sudo $prune $CONFIG"
 fi
 

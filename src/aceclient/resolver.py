@@ -246,7 +246,7 @@ class Resolver:
     async def keep_transports(self):
         """Fetch the transport file of every id in the lists, not only of the
         channels opened, one at a time: `transport_every` seconds apart, twice as
-        long after each failure (up to `transport_max_wait`), or what a server asks
+        long after each failure (up to `outage_max_wait`), or what a server asks
         for with Retry-After. The pause holds the lists' own resolving too, and the
         other way round: both ask the same servers."""
         while True:
@@ -286,7 +286,7 @@ class Resolver:
                 asked
                 if asked is not None
                 else min(
-                    cfg.playlists.transport_max_wait,
+                    cfg.playlists.outage_max_wait,
                     cfg.playlists.transport_every * 2**self.failures,
                 )
             )

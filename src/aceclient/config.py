@@ -193,20 +193,28 @@ class Playlists:
     workers: int = 8  # content ids resolved in parallel the first time
     # seconds before asking again about an id no server knew (or that isn't a
     # live stream); twice as long after each such answer, up to unknown_max_wait.
-    # Kept across restarts, next to the resolved ids
+    # Kept across restarts, next to the resolved ids. Not about servers failing:
+    # that is outage_backoff
     unknown_retry: float = 21600.0
     unknown_max_wait: float = 604800.0
     # where resolved ids are kept across restarts; "" uses $STATE_DIRECTORY (set by
     # systemd's StateDirectory=) if there is one, else they live in memory only
     cache_file: str = ""
-    outage_backoff: float = 60.0  # resolver servers failing: pause resolving this long
+    # the servers that resolve ids failing (no answer, errors): nothing is asked
+    # of them for a while, neither for the lists nor for transport files. After
+    # a failure while filtering the lists, outage_backoff seconds; while fetching
+    # transport files, transport_every doubled after each failure in a row, up
+    # to outage_max_wait. A server asking for a wait (Retry-After) gets it.
+    # Not about ids no server knows: that is unknown_retry
+    outage_backoff: float = 60.0
+    outage_max_wait: float = 900.0
     refresh_every: float = (
         600.0  # seconds between passes over the lists in the background
     )
     # fetch the transport file of every listed id, not only of the channels opened
     keep_transports: bool = True
-    transport_every: float = 2.0  # seconds between those requests (doubled per failure)
-    transport_max_wait: float = 900.0  # the longest the doubling goes
+    # seconds between those requests (more after a failure: see outage_max_wait)
+    transport_every: float = 2.0
 
 
 @dataclass
@@ -307,6 +315,13 @@ REMOVED = {
 }
 
 
+# renamed keys: the old name still works (with a warning); prune_config.py
+# renames it in the file
+RENAMED = {
+    "playlists.transport_max_wait": "playlists.outage_max_wait",
+}
+
+
 def parse(data):
     """Settings from a dict shaped like the TOML file; unknown keys are errors,
     removed ones (REMOVED) are ignored with a warning."""
@@ -317,6 +332,12 @@ def parse(data):
             raise ValueError(f"unknown section [{section}]")
         types = {f.name: f.type for f in dataclasses.fields(sec)}
         for key, value in values.items():
+            if (new_name := RENAMED.get(f"{section}.{key}")) is not None:
+                new_key = new_name.split(".", 1)[1]
+                log.warning("config: %s.%s is now %s", section, key, new_name)
+                if new_key in values:  # both: the new name wins
+                    continue
+                key = new_key
             if (gone := REMOVED.get(f"{section}.{key}")) is not None:
                 log.warning("config: %s.%s is no longer used (%s)", section, key, gone)
                 continue

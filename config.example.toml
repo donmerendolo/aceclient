@@ -206,23 +206,28 @@ filter = true
 workers = 8
 # seconds before asking again about an id no server knew (or that isn't a
 # live stream); twice as long after each such answer, up to unknown_max_wait.
-# Kept across restarts, next to the resolved ids
+# Kept across restarts, next to the resolved ids. Not about servers failing:
+# that is outage_backoff
 unknown_retry = 21600.0
 unknown_max_wait = 604800.0
 # resolved ids kept across restarts; "" uses $STATE_DIRECTORY
 # (systemd StateDirectory=) if set, else memory only
 cache_file = ""
-# resolver servers failing: stop resolving ids for this long
+# the servers that resolve ids failing (no answer, errors): nothing is asked
+# of them for a while, neither for the lists nor for transport files. After a
+# failure while filtering the lists, outage_backoff seconds; while fetching
+# transport files, transport_every doubled after each failure in a row, up to
+# outage_max_wait. A server asking for a wait (Retry-After) gets it. Not about
+# ids no server knows: that is unknown_retry
 outage_backoff = 60.0
+outage_max_wait = 900.0
 # seconds between background passes over the lists
 refresh_every = 600.0
 # fetch the transport file of every id in the lists (not only of the channels
 # opened), one at a time, kept in $STATE_DIRECTORY/transports
 keep_transports = true
-# seconds between those requests; doubled after each failure, up to
-# transport_max_wait, unless a server asks for a wait with Retry-After
+# seconds between those requests (more after a failure: see outage_max_wait)
 transport_every = 2.0
-transport_max_wait = 900.0
 
 # lists not in [playlists.sources]: an http(s) URL with {name} where the name
 # goes; /ace/playlist/canal.m3u fetches "http://127.0.0.1:10000/canal.m3u".
