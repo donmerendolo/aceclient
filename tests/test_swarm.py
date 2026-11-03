@@ -38,7 +38,7 @@ def test_myinfo_and_handshake_come_from_the_same_stats():
 
 
 def test_a_peer_far_behind_the_newest_piece_does_not_set_the_live_edge():
-    swarm = SimpleNamespace(pace=SimpleNamespace(secs=lambda: 0.5))  # 0.5 s/piece
+    swarm = SimpleNamespace(pace=SimpleNamespace(secs=lambda: 0.5, piece_secs=0.5))
     lagging = lambda p: Swarm.lagging(swarm, p)
     p = Peer(None, ("1.2.3.4", 1))
     # its handshake says the source is at 10000 before its pieces arrive
@@ -207,7 +207,9 @@ def test_only_peers_in_time_shift_are_not_played(monkeypatch, caplog):
     assert "not playing: only peers in time shift" in caplog.text
     later = s.opened_at + cfg.stream.start_deadline + 1
     assert "only peers in time shift" in s.dead(later)  # a 503: try another source
-    assert s.status(time.monotonic())["held"] == s.held
+    st = s.status(time.monotonic())
+    assert st["held"] == s.held
+    assert 86399 < st["video_age"] < 86402  # what is held back: how old it is
 
 
 def test_a_live_peer_showing_up_moves_the_start_to_the_live_edge():

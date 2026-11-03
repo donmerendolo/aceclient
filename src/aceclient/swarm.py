@@ -293,11 +293,13 @@ class Swarm:
         if not p.said_lagging:
             p.said_lagging = True
             log.info(
-                "peer %s:%d is %d pieces (%.0fs) behind the newest one: not used "
+                "peer %s:%d is %d pieces (%s%s) behind the newest one: not used "
                 "to tell where the live edge is",
                 *p.addr,
                 lag,
-                lag * self.pace.secs(),
+                "" if self.pace.piece_secs else "about ",
+                ago(lag * self.pace.secs())
+                + ("" if self.pace.piece_secs else " at the declared pace"),
             )
         return True
 
@@ -575,6 +577,9 @@ class Swarm:
     def status(self, now):
         """Live figures for /status."""
         secs, wall = self.pace.secs(), time.time()
+        made = self.made_out
+        if made is None and self.pieces.next is not None:
+            made = self.pace.made.get(self.pieces.next)
         stall = self.stalls.current
         behind = None
         if self.newest is not None and self.pieces.next is not None:
@@ -593,8 +598,9 @@ class Swarm:
             "stall": stall
             and {"for": now - stall.since, "cause": self.stalls.cause(now)},
             "held": self.held,
-            # how old the video is, by the source's clock: what went out last
-            "video_age": wall - self.made_out if self.made_out else None,
+            # how old the video is, by the source's clock: what went out last,
+            # or, before anything did, the piece waiting to go (held back, maybe)
+            "video_age": wall - made if made else None,
             "connecting": len(self.connected) - len(up),
             "known": len(self.peers.known),
             "peers": [
