@@ -4,6 +4,8 @@ import json
 import logging
 from types import SimpleNamespace
 
+from netutil import connect, free_port
+
 from aceclient import status
 from aceclient.config import cfg
 
@@ -35,8 +37,8 @@ def test_each_channel_keeps_its_own_log_lines(monkeypatch):
         old = logging.getLogger().level
         logging.getLogger().setLevel(logging.INFO)
         contextvars.copy_context().run(asyncio.run, main())
-        logging.getLogger().setLevel(old)
     finally:
+        logging.getLogger().setLevel(old)
         logging.getLogger().removeHandler(status.capture)
     a = [text for _, _, text in status.records["a" * 40].events]
     assert a == ["aaaaaaaa: hello", "peer of aaaaaaaa"]
@@ -60,10 +62,11 @@ def test_the_page_and_its_data_are_served(monkeypatch):
 
     monkeypatch.setattr(status, "records", {})
     status.opened(transport("e" * 40))
-    monkeypatch.setattr(cfg.server, "port", 18998)
+    monkeypatch.setattr(cfg.server, "port", free_port())
+    monkeypatch.setattr(cfg.server, "bind", "127.0.0.1")
 
     async def get(target):
-        r, w = await asyncio.open_connection("127.0.0.1", 18998)
+        r, w = await connect(cfg.server.port)
         w.write(f"GET {target} HTTP/1.1\r\n\r\n".encode())
         await w.drain()
         data = await r.read()
@@ -72,7 +75,6 @@ def test_the_page_and_its_data_are_served(monkeypatch):
 
     async def main():
         task = asyncio.create_task(server.serve_http())
-        await asyncio.sleep(0.1)
         try:
             return await get("/status"), await get("/status.json")
         finally:
@@ -84,17 +86,12 @@ def test_the_page_and_its_data_are_served(monkeypatch):
     assert body["channels"][0]["name"] == "Channel e"
 
 
-def test_a_card_folds_only_after_a_while_without_viewers(monkeypatch):
-    from aceclient import channel
-
-    clock = [100.0]
-    monkeypatch.setattr(channel.time, "monotonic", lambda: clock[0])
-    out = channel.Output()
-    assert out.alone_for(100.0) == 0.0  # just opened: not idle yet for long
-    clock[0] = 103.0
-    q = object()
-    out.join(q)  # a viewer
-    assert out.alone_for(150.0) == 0.0
-    clock[0] = 160.0
-    out.leave(q)  # it goes
-    assert out.alone_for(190.0) == 30.0
+def test_a_card_says_how_long_it_has_been_idle(monkeypatch):
+    monkeypatch.setattr(status, "records", {})
+    r, _ = status.opened(transport("f" * 40))
+    r.out = SimpleNamespace(queues={}, alone_for=lambda now: 42.0)
+    r.out.repeating_for = lambda now: 0.0
+    assert r.view(0.0)["idle_for"] == 42.0  # open, nobody watching for 42 s
+    r.close("closed: no viewers left")
+    r.closed -= 5
+    assert 5 <= r.view(0.0)["idle_for"] < 6  # closed: since it closed

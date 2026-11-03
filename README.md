@@ -386,7 +386,7 @@ uv run ruff check && uv run ruff format --check
 uv run pytest
 ```
 
-Los tests (`tests/`) cubren lo que parsea datos de fuera (mensajes de peers, respuestas de `gettorrent`, URLs, el `id=` del servidor, el filtrado de listas), el diagnóstico de parones, MYINFO y la subida.
+Los tests (`tests/`, uno por módulo: `test_swarm.py` prueba `swarm.py`, y así) cubren lo que parsea datos de fuera (mensajes de peers, respuestas de `gettorrent`, URLs, el `id=` del servidor, las listas, el MPEG-TS), el planificador y el ritmo, la reproducción (arranque, saltos, resincronización, cambio de numeración), el diagnóstico de parones, MYINFO, la subida, el reenvío de puertos, `/status` y los estados de cada máquina (`Swarm.phase`, `Output.state`). Se ejecutan con `uv run pytest`.
 
 Código en `src/aceclient/`:
 

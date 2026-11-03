@@ -66,6 +66,7 @@ class _HTTPS(urllib.request.HTTPSHandler):
 class _Redirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self, req, fp, code, msg, headers, newurl):
         if urllib.parse.urlsplit(newurl).scheme not in SCHEMES:
+            fp.close()  # the redirect's own response: nobody else will read it
             raise ValueError(f"refusing a redirect to {newurl!r}")
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 

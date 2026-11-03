@@ -1,0 +1,180 @@
+import struct
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from aceclient.bencode import bdecode, bencode
+from aceclient.config import cfg
+from aceclient.peer import EXTEND, PIECE, Peer
+from aceclient.swarm import HANDSHAKE_STATS, Phase, Swarm
+
+# 1 s per piece (content_len / bitrate); a piece: 8 bytes of video + 4 of signature
+T = SimpleNamespace(
+    infohash=bytes(20),
+    content_id="ab" * 20,
+    content_len=8,
+    bitrate=8,
+    piece_len=12,
+    chunk_len=4,
+    n_chunks=3,
+    verify=lambda piece: True,
+)
+
+
+def test_myinfo_and_handshake_come_from_the_same_stats():
+    s = Swarm(T, [], None)
+    s.pieces.next, s.start_piece, s.newest = 120, 100, 130
+    stats = s.own_stats()
+    assert set(stats) >= HANDSHAKE_STATS
+    mi = {k.decode(): v for k, v in bdecode(s.myinfo()).items()}
+    assert list(mi) == list("abcdefghijklmnopqrst")
+    assert mi["g"] == 120  # our position, not where we started
+    assert mi["r"] == 130  # the newest piece we know of
+    assert mi["s"] == min(120 + s.pieces.window() - 1, 130)  # furthest we ask for
+    assert mi["c"] == mi["d"] == mi["e"] == 0  # we don't upload
+    hs = bdecode(s.handshake("192.0.2.1"))
+    assert hs[b"mi"][b"position"] == 120 and hs[b"lsp"] == 130
+
+
+def test_a_peer_far_behind_the_newest_piece_does_not_set_the_live_edge():
+    swarm = SimpleNamespace(pace=SimpleNamespace(secs=lambda: 0.5))  # 0.5 s/piece
+    lagging = lambda p: Swarm.lagging(swarm, p)
+    p = Peer(None, ("1.2.3.4", 1))
+    # its handshake says the source is at 10000 before its pieces arrive
+    p.on_message(bytes([EXTEND, 0]) + bencode({b"lsp": 10000, b"p": 1}))
+    p.have.update(range(150, 214))  # a viewer watching hours behind
+    assert lagging(p)
+    p.have.update(range(9890, 9900))  # 50 s behind: under 60, but not under 45
+    assert lagging(p)  # so it stays out (no flipping around one threshold)
+    p.have.update(range(9900, 9950))  # 25 s behind: back in
+    assert not lagging(p)
+    q = Peer(None, ("1.2.3.5", 1))
+    q.on_message(bytes([EXTEND, 0]) + bencode({b"lsp": 10000, b"p": 1}))
+    q.have.update(range(9890, 9900))  # 50 s behind, never lagging before: in
+    assert not lagging(q)
+
+
+def test_numberings_are_told_apart_in_seconds(monkeypatch):
+    monkeypatch.setattr(cfg.peers, "numbering_span", 600.0)
+    s = Swarm(T, [], None)
+    a, b = SimpleNamespace(have={1000}), SimpleNamespace(have={2400})  # 1400 apart
+    s.pace.piece_secs = 0.4  # 560 s apart: the same source
+    assert len(s.numberings([a, b])) == 1
+    s.pace.piece_secs = 2.0  # 2800 s apart: another one
+    assert len(s.numberings([a, b])) == 2
+
+
+def chunk_msg(idx, chunk, ts):
+    return bytes([PIECE]) + struct.pack(">QdH", idx, ts, chunk) + b"\x00" * 4
+
+
+def swarm_with_peer(verify=True):
+    t = SimpleNamespace(**vars(T))
+    t.verify = lambda piece: verify
+    s = Swarm(t, [], lambda data: None)
+    p = Peer(s, ("192.0.2.1", 1))
+    p.send = lambda *a: None
+    s.connected[p.addr] = p
+    return s, p
+
+
+def test_only_pieces_asked_for_and_signed_set_the_pace():
+    s, p = swarm_with_peer()
+    p.on_message(chunk_msg(7, 0, 1e9))  # nobody asked it for piece 7
+    assert s.pace.made == {}
+    p.pending[7] = time.monotonic()
+    for c in range(3):
+        p.on_message(chunk_msg(7, c, 1e9 + 1))
+    assert s.pace.made == {7: 1e9 + 1}
+    bad, q = swarm_with_peer(verify=False)
+    q.pending[8] = time.monotonic()
+    for c in range(3):
+        q.on_message(chunk_msg(8, c, 1e9))
+    assert bad.pace.made == {}
+
+
+def test_the_phase_moves_only_along_its_moves():
+    s = Swarm(T, [], lambda data: None)
+    assert s.phase is Phase.STARTING
+    with pytest.raises(RuntimeError):
+        s.enter(Phase.PLAYING)  # nothing chosen yet
+    s.enter(Phase.BUFFERING)
+    with pytest.raises(RuntimeError):
+        s.enter(Phase.STALLED)  # nothing went out yet: nothing to stall
+    s.enter(Phase.PLAYING)
+    s.stalls.changed(True)  # what Stalls says when a stall begins
+    assert s.phase is Phase.STALLED
+    assert s.status(time.monotonic())["state"] == "stalled"
+    s.stalls.changed(False)
+    assert s.phase is Phase.PLAYING
+    with pytest.raises(RuntimeError):
+        s.enter(Phase.BUFFERING)  # never back
+
+
+def test_a_channel_that_played_is_not_dead_for_not_starting(monkeypatch):
+    s = Swarm(T, [], lambda data: None)
+    later = s.opened_at + 10_000
+    s.stalls.emitted_at = later - 1  # a piece just went out
+    s.phase = Phase.PLAYING
+    assert s.dead(later) is None
+    s.phase = Phase.BUFFERING
+    assert "no video within" in s.dead(later)
+
+
+def playing_swarm(have):
+    """A swarm one peer with these pieces feeds, at 1 s per piece, past its
+    start: (swarm, peer, what went out)."""
+    out = []
+    s = Swarm(T, [], out.append)
+    p = Peer(s, ("192.0.2.1", 1))
+    p.send, p.writer, p.choked, p.have = (lambda *a: None), True, False, set(have)
+    s.connected[p.addr] = p
+    s.pace.piece_secs = 1.0  # measured: nothing waits for it
+    s.schedule()
+    assert s.phase is Phase.BUFFERING
+    s.pieces.done[s.pieces.next] = b"v" * T.content_len
+    s.schedule()
+    assert s.phase is Phase.PLAYING and out
+    return s, p, out
+
+
+def test_playing_starts_start_behind_seconds_from_the_edge():
+    s, _, out = playing_swarm(range(1000, 1100))
+    assert s.start_piece == 1099 - int(cfg.stream.start_behind)
+    assert s.pieces.next == s.start_piece + 1 and len(out) == 1
+
+
+def test_a_piece_nobody_has_is_skipped_after_a_while():
+    s, p, _ = playing_swarm(range(1000, 1100))
+    gone = s.pieces.next
+    p.have.discard(gone)
+    s.schedule()
+    assert s.pieces.next == gone  # not yet
+    s.stall_since -= cfg.stream.stall_skip + 1
+    s.schedule()
+    assert s.pieces.next == gone + 1
+
+
+def test_no_progress_for_long_resyncs_near_the_edge():
+    s, p, _ = playing_swarm(range(1000, 1100))
+    s.pieces.next = 1050  # far behind, after a long stall
+    p.have.update(range(1000, 1100))  # and offered
+    s.progress_at -= cfg.stream.stall_resync + 1  # offered, but nothing arrives
+    s.edge_resumed_at = s.progress_at
+    s.schedule()
+    assert s.pieces.next == 1099 - int(cfg.stream.start_behind)
+
+
+def test_a_new_numbering_starts_over_in_it_but_keeps_playing():
+    s, p, _ = playing_swarm(range(1000, 1100))
+    old = s.pieces.next
+    p.pending[old] = 0.0
+    s.pace.note(old - 1, time.time())  # a stamp of the old numbering
+    p.have = set(range(10, 110))  # the emitter restarted: pieces numbered anew
+    s.progress_at -= cfg.stream.stall_resync + 1  # and ours stalled
+    s.schedule()
+    assert s.pace.made == {}  # the old numbering's stamps say nothing now
+    assert old not in p.pending  # what was asked in the old one is forgotten
+    assert s.pieces.next == 109 - int(cfg.stream.start_behind)
+    assert s.phase is Phase.PLAYING  # not starting over: no "no video" deadline

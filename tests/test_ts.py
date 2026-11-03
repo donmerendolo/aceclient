@@ -1,0 +1,114 @@
+from tsdata import IDR, P_SLICE, PAT, PMT, pes, pes_with_pts
+
+from aceclient.ts import H264, HEVC, KeyframeFinder, Timeline, is_keyframe
+
+
+def test_keyframes_are_judged_by_the_codec():
+    es = b"\x00\x00\x01\x41"  # H.264 P slice; as HEVC it would read as a VPS
+    assert not is_keyframe(es, H264)
+    assert is_keyframe(es, HEVC)
+    f = KeyframeFinder()
+    assert f.feed(PAT + PMT + P_SLICE * 3) is None
+    assert f.feed(IDR) is not None
+
+
+def test_timeline_tells_repeats_and_gaps_apart_from_reordering():
+    t = Timeline()
+    frames = [pes_with_pts(s) for s in (100, 100.2, 100.12, 100.24)]  # B-frames
+    stream = PAT + PMT + b"".join(frames)
+    a, events = t.feed(stream[:500])
+    b, more = t.feed(stream[500:])
+    assert a + b == stream and events == more == []  # split packets: all of it
+    assert t.feed(pes_with_pts(110))[1] == [("ahead", 9.76)]
+
+
+def test_a_repeated_stretch_is_left_out():
+    t = Timeline()
+    first = b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    assert t.feed(PAT + PMT + first)[1] == []
+    repeat = b"".join(pes_with_pts(100.8 + i / 25) + P_SLICE for i in range(30))
+    new = b"".join(pes_with_pts(102 + i / 25) + P_SLICE for i in range(5))
+    out, events = t.feed(repeat + new)
+    assert out == new and events == [("repeat", 1.16)]
+
+
+def test_timestamps_going_back_to_new_frames_pass_through():
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(50)))
+    other = pes_with_pts(70.01) + P_SLICE  # never sent: a new source
+    out, events = t.feed(other)
+    assert out == other and events == [("back", -31.95)]
+
+
+def test_new_frames_just_before_the_top_end_a_repeat_quietly():
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(50)))
+    repeat = b"".join(pes_with_pts(100.8 + i / 25) for i in range(30))
+    b_frame = pes_with_pts(101.94) + P_SLICE  # never sent, just before the top
+    out, events = t.feed(repeat + b_frame)
+    assert out == b_frame and [e for e, _ in events] == ["repeat"]
+
+
+def test_audio_drifting_from_the_video_is_reported():
+    audio = lambda seconds: pes(0x101, 0xC0, seconds)
+
+    t = Timeline()
+    assert t.feed(PAT + PMT + pes_with_pts(100) + audio(100.1))[1] == []
+    assert t.feed(audio(104))[1] == [("apart", 4.0)]  # video stopped, audio didn't
+    assert t.feed(pes_with_pts(104) + audio(104.1))[1] == [("together", 0.1)]
+
+
+def test_a_re_encoded_repeat_is_still_a_repeat():
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + IDR for i in range(50)))
+    # the same timestamps, different bytes: re-encoded on the way back
+    repeat = b"".join(pes_with_pts(100.8 + i / 25) + P_SLICE for i in range(30))
+    new = pes_with_pts(102) + P_SLICE
+    out, events = t.feed(repeat + new)
+    assert out == new and events == [("repeat", 1.16)]
+
+
+def test_long_repeats_pass_through_and_memory_survives_them():
+    t = Timeline(max_skip=3.0)
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(100)))
+    out, events = t.feed(pes_with_pts(100.48))  # 3.48 s back: too long to skip
+    assert out and events == [("repeat shown", 3.48)]
+    t.feed(b"".join(pes_with_pts(100.48 + i / 25) for i in range(1, 26)))
+    # back to frames only the first run had: still remembered, so left out
+    out, events = t.feed(pes_with_pts(100.2))
+    assert out == b"" and events == [("repeat", 1.28)]
+
+
+def test_video_moving_to_another_pid_is_followed():
+    t = Timeline(pid_switch=3.0)
+    for k in range(25):
+        t.feed(pes(0x100, 0xE0, k * 0.04) + pes(0x101, 0xC0, k * 0.04))
+    before, events = t.fresh, []
+    for k in range(250):  # 10 s of the new mux, its own clock
+        _, ev = t.feed(
+            pes(0x200, 0xE0, 50 + k * 0.04) + pes(0x201, 0xC0, 50 + k * 0.04)
+        )
+        events += ev
+    assert ("pid", 0x200) in events
+    assert t.pid == 0x200 and t.apid == 0x201
+    assert t.fresh - before > 150  # seen as new video: not a stream repeating
+
+
+def test_a_second_video_pid_alongside_ours_is_not_followed():
+    t = Timeline(pid_switch=3.0)
+    for k in range(250):
+        t.feed(pes(0x100, 0xE0, k * 0.04) + pes(0x300, 0xE0, k * 0.04))
+    assert t.pid == 0x100
+
+
+def test_a_repeat_being_left_out_ends_with_the_new_pid():
+    t = Timeline(pid_switch=1.0)
+    for k in range(100):
+        t.feed(pes(0x100, 0xE0, k * 0.04))
+    t.feed(pes(0x100, 0xE0, 1.0))  # back 3 s to frames sent: left out
+    assert t.dropping is not None
+    out = b""
+    for k in range(50):
+        data, _ = t.feed(pes(0x200, 0xE0, 80 + k * 0.04))
+        out += data
+    assert t.dropping is None and out  # it goes out again

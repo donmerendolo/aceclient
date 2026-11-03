@@ -1,0 +1,55 @@
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from aceclient.pace import Pace
+
+T = SimpleNamespace(content_len=1, bitrate=1)
+
+
+def test_the_pace_is_measured_all_along_and_bursts_wash_out():
+    calls = []
+    s = Pace(T)
+    feed = lambda i, ts: s.note(i, ts) and calls.append(s.piece_secs)
+    for i in range(20, 40):  # we join as the source catches up: a burst
+        feed(i, 39 + (i - 20) / 50)
+    for i in range(40, 45):
+        feed(i, i)
+    assert s.piece_secs < 0.5 and len(calls) == 1  # first measure: off
+    for i in range(45, 110):  # a minute later the burst is out of the window
+        feed(i, i)
+    assert abs(s.piece_secs - 1.0) < 0.01 and len(calls) == 1
+
+
+def honest(pace, first, n, t0, secs):
+    for k in range(n):
+        pace.note(first + k, t0 + secs * k)
+
+
+def test_a_bad_stamp_is_not_taken():
+    p = Pace(T)
+    honest(p, 1000, 30, 1e9, 0.5)
+    assert not p.note(1030, float("nan")) and 1030 not in p.made
+    assert not p.note(1031, float("inf")) and p.piece_secs == pytest.approx(0.5)
+    # one from the future would push every real one out: not taken
+    assert not p.note(1032, time.time() + 1e6) and len(p.made) == 30
+
+
+def test_a_stamp_out_of_place_ages_out_by_time():
+    """One odd piece (far ahead in number) skews the pace only while its stamp is
+    recent; the stamps kept stay bounded either way."""
+    p = Pace(T)
+    honest(p, 1000, 30, 1e9, 0.5)
+    p.note(5000, 1e9 + 15.2)
+    honest(p, 1030, 3600, 1e9 + 15, 1.0)  # an hour more, at 1 s per piece
+    assert p.piece_secs == pytest.approx(1.0)
+    assert len(p.made) < 100
+
+
+def test_a_new_numbering_measures_its_own_pace():
+    p = Pace(T)
+    honest(p, 100_000, 30, 1e9, 0.5)
+    p.reset()  # Swarm.schedule, switching numbering
+    honest(p, 10, 600, 1e9 + 20, 1.0)
+    assert p.piece_secs == pytest.approx(1.0) and len(p.made) < 100

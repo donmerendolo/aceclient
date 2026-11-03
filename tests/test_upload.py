@@ -4,16 +4,11 @@ from types import SimpleNamespace
 
 from aceclient.config import cfg
 from aceclient.peer import HAVE, LOST
-from aceclient.swarm import Swarm
 from aceclient.upload import Uploads
 
 T = SimpleNamespace(
     infohash=bytes(20), content_len=60000, bitrate=60000, chunk_len=4, n_chunks=3
 )
-
-
-def swarm():
-    return Swarm(T, [], lambda data: None)
 
 
 def uploads(*peers):
@@ -84,35 +79,9 @@ def test_slots_go_to_those_feeding_us_now_plus_one_in_turn(monkeypatch):
     assert [p.am_choking for p in (a, b, c)] == [True, False, False]
 
 
-def test_good_peers_remembered_and_tried_first(monkeypatch, tmp_path):
-    from aceclient import connections as sw
-
-    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
-    monkeypatch.setattr(sw, "_good_peers", None)
-    s = swarm().peers
-    good = SimpleNamespace(incoming=False, got_bytes=500, addr=("192.0.2.7", 8621))
-    poor = SimpleNamespace(incoming=False, got_bytes=0, addr=("192.0.2.8", 8621))
-    them = SimpleNamespace(incoming=True, got_bytes=900, addr=("192.0.2.9", 40000))
-    s.connected.update({1: good, 2: poor, 3: them})
-    s.remember()
-    monkeypatch.setattr(sw, "_good_peers", None)  # as after a restart
-    assert ("192.0.2.7", 8621) in swarm().peers.known
-    assert ("192.0.2.9", 40000) not in swarm().peers.known  # incoming: ephemeral port
-
-
 def test_pieces_kept_to_serve_follow_the_pace():
     s = uploads()
     s.secs = lambda: 0.5
     assert s.room() == math.ceil(cfg.upload.keep / 0.5)
     s.secs = lambda: 2.0
     assert s.room() == math.ceil(cfg.upload.keep / 2.0)
-
-
-def test_numberings_are_told_apart_in_seconds(monkeypatch):
-    monkeypatch.setattr(cfg.peers, "numbering_span", 600.0)
-    s = swarm()
-    a, b = SimpleNamespace(have={1000}), SimpleNamespace(have={2400})  # 1400 apart
-    s.pace.piece_secs = 0.4  # 560 s apart: the same source
-    assert len(s.numberings([a, b])) == 1
-    s.pace.piece_secs = 2.0  # 2800 s apart: another one
-    assert len(s.numberings([a, b])) == 2

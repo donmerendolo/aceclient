@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from aceclient.connections import Connections
 from aceclient.stall import Stall, Stalls
 
 
@@ -57,19 +58,6 @@ def test_source_catching_up_after_a_pause_is_still_the_emitter():
     assert s.cause(0, 9, 62, 1.0).startswith("emitter")
 
 
-def test_silent_peers_are_retried_less_and_less():
-    from aceclient.config import cfg
-    from aceclient.connections import Connections
-
-    s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
-    wait = s.retry_wait
-    first = wait("a")
-    s.fails["a"] = 3
-    assert wait("a") == 4 * first
-    s.fails["a"] = 50
-    assert wait("a") == cfg.peers.max_retry_wait
-
-
 def test_stale_connections_are_told_apart_from_the_emitter():
     peers = [peer(range(5, 13))]
     s = Stall(since=0.0, piece=13, edge=12, received=0)
@@ -108,42 +96,60 @@ def test_bursty_emitters_raise_the_stall_threshold():
     assert s.threshold(0.7) == pytest.approx(2.1)
 
 
-def test_myinfo_and_handshake_come_from_the_same_stats():
-    from aceclient.bencode import bdecode
-    from aceclient.swarm import HANDSHAKE_STATS, Swarm
+def test_the_source_s_own_clock_tells_a_pause_from_late_news():
+    def stall(made_gap):
+        s = Stall(since=0.0, piece=13, edge=12, received=0)
+        s.update([SimpleNamespace(have={12}, choked=False, pending={})], 12, 13, 9.0)
+        return s.cause(0, 9, 900, 1.0, made_gap)
 
-    t = SimpleNamespace(infohash=bytes(20), content_len=60000, bitrate=60000)
-    s = Swarm(t, [], lambda data: None)
-    s.pieces.next, s.start_piece, s.newest = 120, 100, 130
-    stats = s.own_stats()
-    assert set(stats) >= HANDSHAKE_STATS
-    mi = {k.decode(): v for k, v in bdecode(s.myinfo()).items()}
-    assert list(mi) == list("abcdefghijklmnopqrst")
-    assert mi["g"] == 120  # our position, not where we started
-    assert mi["r"] == 130  # the newest piece we know of
-    assert mi["s"] == min(120 + s.pieces.window() - 1, 130)  # furthest we ask for
-    assert mi["c"] == mi["d"] == mi["e"] == 0  # we don't upload
-    hs = bdecode(s.handshake("192.0.2.1"))
-    assert hs[b"mi"][b"position"] == 120 and hs[b"lsp"] == 130
+    assert stall(1.1).startswith("late news")  # made on time, a piece a second
+    assert stall(8.5).startswith("emitter")  # the source itself paused
+    assert stall(None).startswith("emitter")  # no timestamps: as before
 
 
-def test_a_peer_far_behind_the_newest_piece_does_not_set_the_live_edge():
-    from aceclient.bencode import bencode
-    from aceclient.peer import EXTEND, Peer
-    from aceclient.swarm import Swarm
+class Conn:
+    def __init__(self, name, got):
+        self.addr, self.got_bytes, self.since, self.kicked = (name, 1), got, 0.0, 0
+        self.have, self.choked, self.pending = {1}, False, {}
+        self.is_emitter = self.incoming = False
 
-    swarm = SimpleNamespace(pace=SimpleNamespace(secs=lambda: 0.5))  # 0.5 s/piece
-    lagging = lambda p: Swarm.lagging(swarm, p)
-    p = Peer(None, ("1.2.3.4", 1))
-    # its handshake says the source is at 10000 before its pieces arrive
-    p.on_message(bytes([EXTEND, 0]) + bencode({b"lsp": 10000, b"p": 1}))
-    p.have.update(range(150, 214))  # a viewer watching hours behind
-    assert lagging(p)
-    p.have.update(range(9890, 9900))  # 50 s behind: under 60, but not under 45
-    assert lagging(p)  # so it stays out (no flipping around one threshold)
-    p.have.update(range(9900, 9950))  # 25 s behind: back in
-    assert not lagging(p)
-    q = Peer(None, ("1.2.3.5", 1))
-    q.on_message(bytes([EXTEND, 0]) + bencode({b"lsp": 10000, b"p": 1}))
-    q.have.update(range(9890, 9900))  # 50 s behind, never lagging before: in
-    assert not lagging(q)
+    def kick(self):
+        self.kicked += 1
+
+
+def test_a_stuck_edge_reconnects_a_few_first_and_the_rest_only_if_they_help():
+    peers = [Conn(f"p{i}", got) for i, got in enumerate([50, 900, 10, 700, 5, 990])]
+    peers[-1].is_emitter = True  # the one we get most from, and never reconnected
+    t = SimpleNamespace(content_id="ab" * 20)
+    conns = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
+    s = Stalls(
+        t,
+        None,
+        SimpleNamespace(next=13),
+        {p.addr: p for p in peers},
+        conns.reconnect,
+        0.0,
+    )
+    s.emitted_any = True
+    s.current = Stall(since=0.0, piece=13, edge=12, received=0)
+    s.current.still = 20.0
+    s.watch(peers, 12, 20.0, 1.0)
+    assert [p.kicked for p in peers] == [0, 1, 0, 1, 0, 0]  # the two we get most from
+    s.current.stale_jump = 30  # they came back with the edge further on
+    s.watch(peers, 42, 22.0, 1.0)
+    assert [p.kicked for p in peers] == [1, 1, 1, 1, 1, 0]
+
+
+def test_incoming_peers_are_never_hung_up_on_to_reconnect():
+    def conn(name, got, incoming):
+        return SimpleNamespace(
+            addr=(name, 1),
+            since=0.0,
+            is_emitter=False,
+            incoming=incoming,
+            got_bytes=got,
+        )
+
+    a, b = conn("in", 900, True), conn("out", 10, False)
+    s = Stalls(None, None, None, {a.addr: a, b.addr: b}, None, 0.0)
+    assert s.reconnectable() == [b]

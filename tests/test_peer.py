@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from aceclient.config import cfg
 from aceclient.peer import BITFIELD, PING, Peer
 
 
@@ -91,3 +92,23 @@ def test_requests_are_served_only_when_unchoked_and_valid():
     p.on_message(req(7, 0))
     p.on_message(req(8, 0))  # a piece we don't have
     assert list(p.uploads) == [(7, 0)]
+
+
+def real_peer():
+    from aceclient.peer import Peer
+
+    return Peer(SimpleNamespace(t=SimpleNamespace(n_chunks=32)), ("x", 1))
+
+
+def test_an_idle_peer_keeps_its_speed_and_a_mute_one_is_slow():
+    p = real_peer()
+    for t in range(10):
+        p.deliveries.append((100.0 + t / 10, 100_000))
+    p.got_bytes = 1_000_000
+    fast = p.rate(101.0)
+    assert fast == 1_000_000  # 1 MB over the 1 s it took
+    assert p.rate(200.0) == fast  # nothing asked of it since: not slow
+    q = real_peer()
+    q.pending[7] = 200.0
+    assert q.rate(202.0) is None  # just asked: unknown yet
+    assert q.rate(200.0 + cfg.peers.rate_window + 1) == 0.0  # asked, and nothing

@@ -31,3 +31,4 @@ def test_redirect_to_ftp_refused():
             http_get(f"http://127.0.0.1:{srv.server_port}/")
     finally:
         srv.shutdown()
+        srv.server_close()

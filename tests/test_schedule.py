@@ -2,10 +2,7 @@ import math
 from types import SimpleNamespace
 
 from aceclient.config import cfg
-from aceclient.connections import Connections
-from aceclient.pace import Pace
 from aceclient.schedule import Pieces
-from aceclient.stall import Stall, Stalls
 
 PIECE = 1 << 19  # 512 KiB, 32 chunks
 
@@ -77,17 +74,6 @@ def test_a_peer_too_slow_again_and_again_is_hung_up_on(monkeypatch):
     assert slow.closed and not good.closed
 
 
-def test_the_source_s_own_clock_tells_a_pause_from_late_news():
-    def stall(made_gap):
-        s = Stall(since=0.0, piece=13, edge=12, received=0)
-        s.update([SimpleNamespace(have={12}, choked=False, pending={})], 12, 13, 9.0)
-        return s.cause(0, 9, 900, 1.0, made_gap)
-
-    assert stall(1.1).startswith("late news")  # made on time, a piece a second
-    assert stall(8.5).startswith("emitter")  # the source itself paused
-    assert stall(None).startswith("emitter")  # no timestamps: as before
-
-
 def test_slow_peers_get_few_chunk_requests_at_once():
     fast, slow, new = (
         FakePeer("f", 1 << 20),
@@ -116,53 +102,6 @@ def test_a_fast_holder_is_left_alone():
     assert not [a for a in other.asked if a[0] == 100]
 
 
-def test_the_pace_is_measured_all_along_and_bursts_wash_out():
-    calls = []
-    s = Pace(SimpleNamespace(content_len=1, bitrate=1))
-    feed = lambda i, ts: s.note(i, ts) and calls.append(s.piece_secs)
-    for i in range(20, 40):  # we join as the source catches up: a burst
-        feed(i, 39 + (i - 20) / 50)
-    for i in range(40, 45):
-        feed(i, i)
-    assert s.piece_secs < 0.5 and len(calls) == 1  # first measure: off
-    for i in range(45, 110):  # a minute later the burst is out of the window
-        feed(i, i)
-    assert abs(s.piece_secs - 1.0) < 0.01 and len(calls) == 1
-
-
-class Conn:
-    def __init__(self, name, got):
-        self.addr, self.got_bytes, self.since, self.kicked = (name, 1), got, 0.0, 0
-        self.have, self.choked, self.pending = {1}, False, {}
-        self.is_emitter = self.incoming = False
-
-    def kick(self):
-        self.kicked += 1
-
-
-def test_a_stuck_edge_reconnects_a_few_first_and_the_rest_only_if_they_help():
-    peers = [Conn(f"p{i}", got) for i, got in enumerate([50, 900, 10, 700, 5, 990])]
-    peers[-1].is_emitter = True  # the one we get most from, and never reconnected
-    t = SimpleNamespace(content_id="ab" * 20)
-    conns = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
-    s = Stalls(
-        t,
-        None,
-        SimpleNamespace(next=13),
-        {p.addr: p for p in peers},
-        conns.reconnect,
-        0.0,
-    )
-    s.emitted_any = True
-    s.current = Stall(since=0.0, piece=13, edge=12, received=0)
-    s.current.still = 20.0
-    s.watch(peers, 12, 20.0, 1.0)
-    assert [p.kicked for p in peers] == [0, 1, 0, 1, 0, 0]  # the two we get most from
-    s.current.stale_jump = 30  # they came back with the edge further on
-    s.watch(peers, 42, 22.0, 1.0)
-    assert [p.kicked for p in peers] == [1, 1, 1, 1, 1, 0]
-
-
 def test_the_emitter_is_never_hung_up_on_for_being_slow():
     emitter, fast, slow = (FakePeer(n, 0) for n in ("emitter", "fast", "slow"))
     emitter.is_emitter = True
@@ -172,26 +111,6 @@ def test_the_emitter_is_never_hung_up_on_for_being_slow():
     emitter.slow = cfg.peers.kick_slow
     s.too_slow(emitter)
     assert not emitter.closed
-
-
-def real_peer():
-    from aceclient.peer import Peer
-
-    return Peer(SimpleNamespace(t=SimpleNamespace(n_chunks=32)), ("x", 1))
-
-
-def test_an_idle_peer_keeps_its_speed_and_a_mute_one_is_slow():
-    p = real_peer()
-    for t in range(10):
-        p.deliveries.append((100.0 + t / 10, 100_000))
-    p.got_bytes = 1_000_000
-    fast = p.rate(101.0)
-    assert fast == 1_000_000  # 1 MB over the 1 s it took
-    assert p.rate(200.0) == fast  # nothing asked of it since: not slow
-    q = real_peer()
-    q.pending[7] = 200.0
-    assert q.rate(202.0) is None  # just asked: unknown yet
-    assert q.rate(200.0 + cfg.peers.rate_window + 1) == 0.0  # asked, and nothing
 
 
 def test_a_piece_late_on_two_peers_is_asked_of_a_third():
@@ -211,21 +130,16 @@ def test_the_window_covers_the_cushion_at_the_measured_pace():
     assert s.window() == math.ceil(want / 2.0)
 
 
-def test_the_forwarded_port_is_renewed_at_half_the_lifetime_granted(monkeypatch):
-    import struct
+def test_losing_to_a_bad_piece_is_not_being_slow():
+    from aceclient.peer import Peer
 
-    from aceclient import listen
-
-    def natpmp(gateway, source, request, reply_len, what):
-        if request[1] == 0:  # public address
-            return struct.pack(">BBHI", 0, 128, 0, 0) + bytes([198, 51, 100, 7])
-        # the gateway grants 30 s, less than asked for
-        return struct.pack(">BBHIHHI", 0, 130, 0, 0, 8621, 40000, 30)
-
-    monkeypatch.setattr(listen, "natpmp", natpmp)
-    assert listen.forward("10.2.0.1", "10.2.0.2", 8621) == (
-        "198.51.100.7",
-        40000,
-        8621,
-        30,
-    )
+    t = SimpleNamespace(piece_len=12, chunk_len=4, n_chunks=3, content_len=8)
+    t.verify = lambda piece: False  # its signature doesn't check out
+    swarm = SimpleNamespace(t=t)
+    p, other = Peer(swarm, ("p", 1)), Peer(swarm, ("other", 1))
+    s = Pieces(t, {p.addr: p, other.addr: other}, lambda: 1.0, lambda *a: None)
+    p.pending[8] = other.pending[8] = 0.0
+    for c in range(3):
+        s.got_chunk(p, 8, c, b"xxxx")
+    assert 8 not in s.done and 8 not in p.have
+    assert other.slow == 0 and 8 not in other.pending  # asked again later
