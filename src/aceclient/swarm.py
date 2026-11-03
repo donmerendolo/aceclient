@@ -82,6 +82,14 @@ class ChannelDead(Exception):
     pass
 
 
+def ago(secs):
+    """A time span for people: 40 s, 12 min, 23 h, 3 d."""
+    for size, name in ((86400, "d"), (3600, "h"), (60, "min")):
+        if secs >= size:
+            return f"{secs / size:.0f} {name}"
+    return f"{secs:.0f} s"
+
+
 class Phase(enum.Enum):
     """Where the playback of a channel is (its value is what /status shows).
 
@@ -142,6 +150,9 @@ class Swarm:
         self.newest = None  # live edge seen by the last schedule()
         self.edge_moved_at = self.edge_resumed_at = 0.0  # it moved / after standing
         self.written = 0  # bytes of video written out
+        self.held = None  # why the video is held back (not live), or None
+        self.start_live = True  # the start was placed by peers at the live edge
+        self.made_out = None  # when the source made the last piece that went out
         self.stats_at, self.stats_from = self.opened_at, (None, 0)  # (edge, written)
 
     def handshake(self, peer_ip):
@@ -305,6 +316,10 @@ class Swarm:
         """peers.numbering_span seconds, in pieces at the measured pace."""
         return math.ceil(cfg.peers.numbering_span / self.pace.secs())
 
+    def live(self, group):
+        """Whether some peer in the group is at the live edge (not in time shift)."""
+        return any(not self.lagging(p) for p in group)
+
     def ours(self, group):
         span = self.numbering_span()
         return self.pieces.next is not None and any(
@@ -312,20 +327,65 @@ class Swarm:
         )
 
     def pick_numbering(self, groups, now):
-        """Stay with the numbering we are playing unless it stalled; else the one
-        whose peers are giving the most (unchoked, data received, size)."""
+        """Stay with the numbering we are playing unless it stalled (or holds only
+        peers in time shift while a live one is there); else the one whose peers
+        are giving the most (unchoked, data received, size). Never, once playing,
+        one with only peers in time shift: that is old video. None: no choice."""
         mine = [g for g in groups if self.ours(g)]
-        if mine and now - self.progress_at <= cfg.stream.stall_resync:
+        others_live = any(self.live(g) for g in groups if g not in mine)
+        if (
+            mine
+            and now - self.progress_at <= cfg.stream.stall_resync
+            and (self.live(mine[0]) or not others_live)
+        ):
             return mine[0]
+        choices = [g for g in groups if self.live(g)]
+        if not choices:
+            if self.phase in (Phase.PLAYING, Phase.STALLED):
+                return mine[0] if mine else None
+            choices = groups  # starting: read them, but held back (see not_live)
         return max(
-            groups,
+            choices,
             key=lambda g: (
-                any(not self.lagging(p) for p in g),  # not only time-shifted ones
                 sum(not p.choked for p in g),
                 sum(p.got_bytes for p in g),
                 len(g),
             ),
         )
+
+    def start_over(self):
+        """Forget the pieces asked for and got, and the start: chosen again."""
+        for p in self.connected.values():
+            for i in list(p.pending):
+                p.forget(i)
+        self.pieces.chunks.clear()
+        self.pieces.done.clear()
+        self.upload.drop()
+        self.pace.reset()
+        self.pieces.next = None
+
+    def not_live(self, peers):
+        """Why the piece about to go out is not live video, or None: only peers in
+        time shift had it (while starting: once playing, they can't hold us up
+        anyway), or the source made it more than stream.max_age ago."""
+        made = self.pace.made.get(self.pieces.next)
+        age = time.time() - made if made is not None else None
+        old = cfg.stream.max_age and age is not None and age > cfg.stream.max_age
+        why = []
+        if self.phase is Phase.BUFFERING and not self.live(peers):
+            why.append(f"only peers in time shift ({len(peers)})")
+        if why or old:
+            if age is not None:
+                why.append(f"video made {ago(age)} ago")
+            return ", ".join(why)
+        return None
+
+    def hold(self, why):
+        if why and not self.held:
+            log.warning("%s: not playing: %s", self.t.content_id[:8], why)
+        elif self.held and not why:
+            log.warning("%s: live video: playing", self.t.content_id[:8])
+        self.held = why
 
     def schedule(self):
         now = time.monotonic()
@@ -333,20 +393,22 @@ class Swarm:
         if not groups:
             return
         peers = self.pick_numbering(groups, now)
+        if peers is None:  # only old video around: nothing to do but wait
+            return
         if self.pieces.next is not None and not self.ours(peers):
             log.warning(
-                "switching to the peers numbering pieces around %d (%d peers; ours stalled)",
+                "switching to the peers numbering pieces around %d (%d peers; ours "
+                "stalled or only in time shift)",
                 max(max(p.have) for p in peers),
                 len(peers),
             )
-            for p in self.connected.values():
-                for i in list(p.pending):
-                    p.forget(i)
-            self.pieces.chunks.clear()
-            self.pieces.done.clear()
-            self.upload.drop()
-            self.pace.reset()
-            self.pieces.next = None  # chosen again right below, in the new numbering
+            self.start_over()  # chosen again right below, in the new numbering
+        elif self.phase is Phase.BUFFERING and not self.start_live and self.live(peers):
+            log.warning(
+                "%s: a peer with the live stream: starting again from the live edge",
+                self.t.content_id[:8],
+            )
+            self.start_over()
         # live edge: highest claim that isn't wildly beyond what most peers report,
         # leaving out peers in time shift (they are still downloaded from)
         tops = sorted(
@@ -359,6 +421,7 @@ class Swarm:
         if self.pieces.next is None:
             self.pieces.next = max(newest - behind, min(min(p.have) for p in peers))
             self.start_piece = self.pieces.next
+            self.start_live = self.live(peers)
             self.progress_at = now
             log.info("starting at piece %d (newest %d)", self.pieces.next, newest)
             if self.phase is Phase.STARTING:
@@ -378,6 +441,11 @@ class Swarm:
             and now - self.opened_at < cfg.stream.pace_wait
         )
         while self.pieces.next in self.pieces.done and not pacing:
+            if why := self.not_live(peers):
+                self.hold(why)
+                break
+            self.hold(None)
+            self.made_out = self.pace.made.get(self.pieces.next)
             self.stalls.emitted(now, newest)  # ends a stall: back to PLAYING
             if self.phase is Phase.BUFFERING:
                 self.enter(Phase.PLAYING)
@@ -506,7 +574,7 @@ class Swarm:
 
     def status(self, now):
         """Live figures for /status."""
-        secs = self.pace.secs()
+        secs, wall = self.pace.secs(), time.time()
         stall = self.stalls.current
         behind = None
         if self.newest is not None and self.pieces.next is not None:
@@ -524,6 +592,9 @@ class Swarm:
             "up": self.upload.rate(),
             "stall": stall
             and {"for": now - stall.since, "cause": self.stalls.cause(now)},
+            "held": self.held,
+            # how old the video is, by the source's clock: what went out last
+            "video_age": wall - self.made_out if self.made_out else None,
             "connecting": len(self.connected) - len(up),
             "known": len(self.peers.known),
             "peers": [
@@ -538,6 +609,8 @@ class Swarm:
                     "sent": p.uploaded,
                     "pieces": len(p.have),
                     "pending": len(p.pending),
+                    # how old what it sends is: the last piece's stamp
+                    "age": wall - p.made_at if p.made_at else None,
                 }
                 for p in up
             ],
@@ -599,12 +672,13 @@ class Swarm:
         )
         deadline = cfg.stream.start_deadline
         started = self.phase in (Phase.PLAYING, Phase.STALLED)
+        held = f": {self.held}" if self.held else ""
         if not started and now - self.opened_at > deadline:
-            # peers but no video (choked, or nothing to give): fail fast so the
-            # viewer gets a 503 and can try another stream
-            return f"no video within {deadline:.0f}s of opening ({state})"
+            # peers but no video (choked, nothing to give, only old video): fail
+            # fast so the viewer gets a 503 and can try another stream
+            return f"no video within {deadline:.0f}s of opening{held} ({state})"
         if now - self.stalls.emitted_at > cfg.stream.dead_after:
-            return f"no video for {cfg.stream.dead_after:.0f}s ({state})"
+            return f"no video for {cfg.stream.dead_after:.0f}s{held} ({state})"
         if (stale := getattr(self.out, "repeating_for", None)) and (
             secs := stale(now)
         ) > cfg.stream.dead_after:

@@ -64,6 +64,9 @@ keyframe_wait = 2.0
 max_start_bytes = 16777216
 # seconds of stream timestamps needed to measure the real pace
 pace_span = 2.0
+# pieces the source made longer ago than this (seconds, by its clock and
+# ours) are not live video, and aren't played (0: no limit)
+max_age = 600.0
 # seconds the first video may wait for that measurement
 pace_wait = 3.0
 # the pace keeps being measured, over this many seconds of the source's own

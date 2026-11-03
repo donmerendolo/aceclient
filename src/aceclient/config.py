@@ -70,6 +70,10 @@ class Stream:
     # clock: total time over pieces made, so a burst (a source catching up) and
     # the pause before it average out instead of setting it for good
     pace_window: float = 60.0
+    # pieces the source made longer ago than this (by its clock and ours) are
+    # not live video: not played (peers keeping an old stretch, a channel that
+    # is off). 0: no limit
+    max_age: float = 600.0
     pace_wait: float = 3.0  # seconds the first video may wait for that measurement
     stall_min: float = 2.0  # output gaps shorter than this (or 3 pieces) are jitter
     # seconds after reconnecting in which a jump of the edge means stale connections

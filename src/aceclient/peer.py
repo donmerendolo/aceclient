@@ -3,6 +3,7 @@
 import asyncio
 import collections
 import logging
+import math
 import struct
 import time
 
@@ -73,6 +74,7 @@ class Peer:
         self.last_rate = None  # its speed when last measured (see rate)
         self.slow = 0  # pieces in a row it was too slow with (timed out, beaten)
         self.inflight_cap = cfg.peers.max_inflight  # chunk requests out, set by speed
+        self.made_at = None  # when the source made the last piece it sent us
 
     @property
     def newest_known(self):
@@ -256,6 +258,8 @@ class Peer:
             log.info("peer %s:%d sent CLOSE: %r", *self.addr, self.closed_with)
         if k == PIECE:
             idx, ts, chunk = struct.unpack(">QdH", m[1:19])
+            if math.isfinite(ts):  # shown in /status: how old what it gives is
+                self.made_at = ts
             self.inflight.discard((idx, chunk))
             done = self.swarm.pieces.got_chunk(self, idx, chunk, m[19:], ts)
             self.pump()

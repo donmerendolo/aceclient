@@ -130,6 +130,13 @@ const clock = s => {  // always HH:MM:SS: a 12-hour clock changes width
   return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
 };
 const DASH = "–";
+// a time span for people: 40 s, 12 min, 23 h, 3 d (DASH if unknown)
+function ago(secs) {
+  if (secs == null) return DASH;
+  for (const [size, name] of [[86400, "d"], [3600, "h"], [60, "min"]])
+    if (secs >= size) return fmt(secs / size, 0) + " " + name;
+  return fmt(Math.max(0, secs), 0) + " s";
+}
 // a point for decimals and a thin space between thousands (as the SI does): read
 // the same in any language, which a comma for either would not be
 const fmt = (v, digits) => {
@@ -219,12 +226,14 @@ function card(c) {
   fact("connecting", live ? fmt(c.connecting, 0) : DASH);
   fact("known", live ? fmt(c.known, 0) : DASH);
   fact("repeating", live && c.repeating_for > 5 ? unit(c.repeating_for, 0, "s") : DASH);
+  fact("video age", live ? ago(c.video_age) : DASH);
   body.append(facts);
 
   // always there, at least two lines: a stall or an end doesn't push the rest
   let text = live ? "no stall" : "", bad = false;
   if (c.end) { text = c.end; bad = true; }
   else if (c.stall) { text = "stopped " + fmt(c.stall.for, 0) + " s: " + c.stall.cause; bad = true; }
+  else if (c.held) { text = "not playing: " + c.held; bad = true; }
   body.append(el("div", "line" + (bad ? " bad" : ""), text));
 
   body.append(el("h3", "", "peers"));
@@ -249,6 +258,7 @@ function card(c) {
       ["sent MB", "num", p && fmt(p.sent / 1e6, 1)],
       ["pieces", "num", p && fmt(p.pieces, 0)],
       ["pending", "num", p && fmt(p.pending, 0)],
+      ["video age", "num", p && ago(p.age)],
     ];
     const t = el("table");
     const thead = el("thead"), hr = el("tr");

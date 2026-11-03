@@ -178,3 +178,92 @@ def test_a_new_numbering_starts_over_in_it_but_keeps_playing():
     assert old not in p.pending  # what was asked in the old one is forgotten
     assert s.pieces.next == 109 - int(cfg.stream.start_behind)
     assert s.phase is Phase.PLAYING  # not starting over: no "no video" deadline
+
+
+def swarm_with(*peers_have, lag=0):
+    """A swarm (1 s per piece) and peers with these pieces, `lag` pieces behind
+    the newest one by their own MYINFO (time shift if far)."""
+    s = Swarm(T, [], [].append)
+    s.pace.piece_secs = 1.0
+    ps = []
+    for k, have in enumerate(peers_have):
+        p = Peer(s, (f"192.0.2.{k + 1}", 1))
+        p.send, p.writer, p.choked, p.have = (lambda *a: None), True, False, set(have)
+        p.info[b"r"] = max(have) + lag
+        s.connected[p.addr] = p
+        ps.append(p)
+    return s, ps
+
+
+def test_only_peers_in_time_shift_are_not_played(monkeypatch, caplog):
+    s, _ = swarm_with(range(1000, 1100), range(1050, 1095), lag=86400)  # a day back
+    s.schedule()
+    assert s.phase is Phase.BUFFERING  # read, in case a live one shows up
+    s.pace.made[s.pieces.next] = time.time() - 86400
+    s.pieces.done[s.pieces.next] = b"v" * T.content_len
+    s.schedule()
+    assert s.phase is Phase.BUFFERING and not s.written  # nothing went out
+    assert s.held == "only peers in time shift (2), video made 1 d ago"
+    assert "not playing: only peers in time shift" in caplog.text
+    later = s.opened_at + cfg.stream.start_deadline + 1
+    assert "only peers in time shift" in s.dead(later)  # a 503: try another source
+    assert s.status(time.monotonic())["held"] == s.held
+
+
+def test_a_live_peer_showing_up_moves_the_start_to_the_live_edge():
+    s, _ = swarm_with(range(1000, 1100), lag=86400)
+    s.schedule()
+    old_start = s.pieces.next
+    live = Peer(s, ("192.0.2.9", 1))
+    live.send, live.writer, live.choked = (lambda *a: None), True, False
+    live.have = set(range(1095, 1300))  # at the live edge: says nothing of more
+    s.connected[live.addr] = live
+    s.schedule()
+    assert s.pieces.next == 1299 - int(cfg.stream.start_behind) != old_start
+    s.pieces.done[s.pieces.next] = b"v" * T.content_len
+    s.schedule()
+    assert s.phase is Phase.PLAYING and s.held is None
+
+
+def test_video_made_long_ago_is_not_played(monkeypatch):
+    monkeypatch.setattr(cfg.stream, "max_age", 600.0)
+    s, _ = swarm_with(range(1000, 1100))  # no time shift by their account
+    s.schedule()
+    s.pace.made[s.pieces.next] = time.time() - 3 * 3600
+    s.pieces.done[s.pieces.next] = b"v" * T.content_len
+    s.schedule()
+    assert not s.written and s.held == "video made 3 h ago"
+    s.pace.made[s.pieces.next] = time.time() - 5  # live after all
+    s.schedule()
+    assert s.written and s.held is None
+    assert 4 < s.status(time.monotonic())["video_age"] < 7
+
+
+def test_once_playing_a_numbering_with_only_time_shift_is_never_switched_to():
+    s, p, _ = playing_swarm(range(1000, 1100))
+    p.have = set(range(10, 110))  # a numbering of old video only
+    p.info[b"r"] = 109 + 86400
+    s.progress_at -= cfg.stream.stall_resync + 1  # ours stalled
+    playing = s.pieces.next
+    s.schedule()
+    assert s.pieces.next == playing  # stays, stalled: better than old video
+
+
+def test_each_peer_says_how_old_what_it_sends_is():
+    s, p, _ = playing_swarm(range(1000, 1100))
+    p.since = time.monotonic()  # handshake done: listed
+    p.on_message(chunk_msg(5, 0, time.time() - 3600))  # unasked: shown, not used
+    (row,) = s.status(time.monotonic())["peers"]
+    assert 3599 < row["age"] < 3602
+    assert s.pace.made == {}
+
+
+def test_ages_for_people():
+    from aceclient.swarm import ago
+
+    assert [ago(x) for x in (40, 720, 23 * 3600, 3 * 86400)] == [
+        "40 s",
+        "12 min",
+        "23 h",
+        "3 d",
+    ]
