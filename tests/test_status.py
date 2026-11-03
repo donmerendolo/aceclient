@@ -57,7 +57,7 @@ def test_only_the_last_closed_channels_are_kept(monkeypatch):
     assert [c["end"] for c in v["channels"]] == ["closed: no viewers left"] * 2
 
 
-def test_the_page_and_its_data_are_served(monkeypatch):
+def test_the_page_and_its_data_are_served(monkeypatch, caplog):
     from aceclient import server
 
     monkeypatch.setattr(status, "records", {})
@@ -80,7 +80,13 @@ def test_the_page_and_its_data_are_served(monkeypatch):
         finally:
             task.cancel()
 
-    page, data = asyncio.run(main())
+    with caplog.at_level(logging.DEBUG, logger="ace"):
+        page, data = asyncio.run(main())
+    # asked every few seconds: only in the debug log
+    assert all(
+        r.levelno == logging.DEBUG for r in caplog.records if "status" in r.message
+    )
+    assert any("/status.json" in r.message for r in caplog.records)
     assert page.startswith(b"HTTP/1.1 200 OK") and b"<title>aceclient</title>" in page
     body = json.loads(data.split(b"\r\n\r\n", 1)[1])
     assert body["channels"][0]["name"] == "Channel e"

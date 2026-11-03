@@ -16,6 +16,7 @@ from .transport import content_id
 
 log = logging.getLogger("ace")
 
+STATUS_PATHS = ("/status", "/status.json", "/status/status.json")
 OK_VIDEO = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
 
 
@@ -30,6 +31,7 @@ class Request:
         self.sent = 0  # bytes of body sent
         self.outcome = "error"
         self.cid = None  # the channel it asked for, once known
+        self.level = logging.INFO  # of its log lines
 
     async def send(self, data):
         self.writer.write(data)
@@ -44,8 +46,12 @@ class Request:
         """(method, split URL) of the request line."""
         request = (await self.reader.readuntil(b"\r\n\r\n")).decode(errors="replace")
         method, target = request.split()[:2]
-        log.info("%s %s %s", self.client, method, target)
-        return method, urllib.parse.urlsplit(target)
+        url = urllib.parse.urlsplit(target)
+        if url.path.rstrip("/") in STATUS_PATHS:
+            # the status page asks every few seconds: not news, out of the log
+            self.level = logging.DEBUG
+        log.log(self.level, "%s %s %s", self.client, method, target)
+        return method, url
 
 
 class Server:
@@ -63,11 +69,7 @@ class Server:
             method, url = await r.head()
             if url.path.startswith("/ace/playlist/"):
                 return await self.playlist(r, method, url)
-            if url.path.rstrip("/") in (
-                "/status",
-                "/status.json",
-                "/status/status.json",
-            ):
+            if url.path.rstrip("/") in STATUS_PATHS:
                 return await self.status(r, method, url)
             chan = self.fixed or await self.channel_for(r, url)
             if chan:
@@ -82,7 +84,8 @@ class Server:
             r.outcome = f"{r.outcome} ({e!r})"
         finally:
             writer.close()
-            log.info(
+            log.log(
+                r.level,
                 "%s: done after %.1fs, %d bytes sent: %s",
                 r.client,
                 time.monotonic() - r.t0,
