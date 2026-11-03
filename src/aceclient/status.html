@@ -83,6 +83,9 @@ h2 { font-size: 16px; font-weight: 600; margin: 0; min-width: 0; line-height: 1.
 .line.bad { color: var(--bad); }
 h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 8px 0 2px; }
 .empty { font-size: 12px; color: var(--muted); padding: 4px 0; }
+.earlier { font: inherit; font-size: 12px; color: var(--muted); background: none;
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+.earlier:hover { color: var(--fg); }
 table { border-collapse: collapse; font-size: 12px; width: 100%; }
 th { color: var(--muted); font-weight: 500; text-align: left; }
 td, th { padding: 3px 8px 3px 0; vertical-align: baseline; }
@@ -199,7 +202,6 @@ function card(c) {
     folds[c.id] = !body.hidden;
     body.hidden = folds[c.id];
     toggle.setAttribute("aria-expanded", String(!body.hidden));
-    try { sessionStorage.setItem("folds", JSON.stringify(folds)); } catch (e) {}
   };
   head.onclick = flip;  // anywhere on the header
   toggle.onclick = e => { e.stopPropagation(); flip(); };
@@ -304,9 +306,8 @@ function card(c) {
   return box;
 }
 
-// cards folded or unfolded by hand (content id -> folded), for this tab
-let folds = {};
-try { folds = JSON.parse(sessionStorage.getItem("folds")) || {}; } catch (e) {}
+// cards folded or unfolded by hand (content id -> folded), until a reload
+const folds = {};
 
 // each channel's peer list at its tallest (px); measured again at another width
 const tallest = {};
@@ -346,11 +347,26 @@ theme(THEMES.includes(saved) ? saved : "system");
 
 let last = 0;  // when the last answer came
 let foldAfter = 60;  // seconds closed or unwatched before a card folds (the server's)
+// a (re)load starts clean: channels closed before it are left out, unless asked
+// for (aceclient's clock: the page's may differ)
+let since = null, earlier = false, shown = null;
 function render(s) {
+  shown = s;
+  if (since === null) since = s.now;
   const root = document.getElementById("channels");
-  const boxes = s.channels.map(card);
-  root.replaceChildren(...(boxes.length ? boxes : [el("p", "empty", "no channels open")]));
-  s.channels.forEach((c, i) => place(c, boxes[i]));
+  const old = s.channels.filter(c => c.closed && c.closed < since);
+  const list = earlier ? s.channels : s.channels.filter(c => !old.includes(c));
+  const boxes = list.map(card);
+  const shownBoxes = boxes.length ? [...boxes] : [el("p", "empty", "no channels open")];
+  if (old.length) {
+    const b = el("button", "earlier", earlier ? "hide the channels closed before this page was loaded"
+      : "show " + old.length + " channel" + (old.length > 1 ? "s" : "") + " closed before this page was loaded");
+    b.type = "button";
+    b.onclick = () => { earlier = !earlier; render(shown); };
+    shownBoxes.push(b);
+  }
+  root.replaceChildren(...shownBoxes);
+  list.forEach((c, i) => place(c, boxes[i]));
   const open = s.channels.filter(c => !c.closed);
   const stalled = open.filter(c => c.state === "stalled").length;
   document.title = "aceclient · " + open.length + " open" +

@@ -84,13 +84,13 @@ capture = Capture(logging.INFO)
 
 def view():
     now = time.monotonic()
-    # in a stable order: open ones as they were opened (a new one goes last),
-    # then the closed ones, the latest first
+    # the open ones, the newest first, then the closed ones, the latest first
     rs = sorted(
         records.values(),
-        key=lambda r: (r.closed is not None, -r.closed if r.closed else r.opened),
+        key=lambda r: (r.closed is not None, -(r.closed or r.opened)),
     )
     return {
+        "now": time.time(),  # the page tells old from new by this clock, not its own
         "refresh": cfg.server.status_refresh,
         "fold_after": cfg.server.status_fold_after,
         "channels": [r.view(now) for r in rs],

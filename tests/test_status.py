@@ -101,3 +101,19 @@ def test_a_card_says_how_long_it_has_been_idle(monkeypatch):
     r.close("closed: no viewers left")
     r.closed -= 5
     assert 5 <= r.view(0.0)["idle_for"] < 6  # closed: since it closed
+
+
+def test_the_newest_channels_go_first(monkeypatch):
+    monkeypatch.setattr(status, "records", {})
+    clock = [1000.0]
+    monkeypatch.setattr(status.time, "time", lambda: clock[0])
+    for c in "abcd":  # opened in this order, a second apart
+        status.opened(transport(c * 40))
+        clock[0] += 1
+    status.records["a" * 40].close("closed: no viewers left")  # at 1004
+    clock[0] += 1
+    status.records["c" * 40].close("closed: no viewers left")  # at 1005
+    v = status.view()
+    # open: the newest first; then closed: the latest first
+    assert [c["id"][0] for c in v["channels"]] == ["d", "b", "c", "a"]
+    assert v["now"] == clock[0]
