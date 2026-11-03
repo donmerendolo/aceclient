@@ -316,10 +316,10 @@ uv run python contrib/simulate.py --only pauses --variants default "backlog 4 (o
 Con las pausas del emisor no hay ajuste del reparto que ayude: solo el colchón. Con pausas de media $d$ segundos y un colchón de $B$, cada pausa para la imagen con probabilidad $e^{-B/d}$, y después de un parón el colchón crece hasta lo que duró la pausa. La simulación coincide con ese modelo.
 ## Diagnóstico de parones
 
-Cuando el vídeo que sale de aceclient se para más de lo normal (2 s, o 3 piezas en canales de piezas lentas), al reanudarse queda una línea con la duración y la causa:
+Cuando el vídeo que sale de aceclient se para más de lo normal (2 s, o 3 piezas en canales de piezas lentas), al reanudarse queda una línea con la duración y la causa (si se saltó piezas, también desde cuál sigue). Mientras dura, `/status` lo enseña en rojo (`stopped 6 s: …`); si no vuelve, el canal acaba con `closed while the video was stopped` o `ended: no video for 60s`, con la causa también:
 
 ```text
-1e7f5efc: video stopped 9.2s at piece 3627. Cause: emitter: the live edge stood still for 9.0s on all 3 peers (a new piece is due every 1.0s)
+1e7f5efc: video back after stopping 9.2s at piece 3627. Cause: emitter: the live edge stood still for 9.0s on all 3 peers (a new piece is due every 1.0s)
 ```
 
 | Causa | Qué significa |

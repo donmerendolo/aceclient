@@ -153,3 +153,16 @@ def test_incoming_peers_are_never_hung_up_on_to_reconnect():
     a, b = conn("in", 900, True), conn("out", 10, False)
     s = Stalls(None, None, None, {a.addr: a, b.addr: b}, None, 0.0)
     assert s.reconnectable() == [b]
+
+
+def test_the_stall_line_says_the_video_is_back(caplog):
+    t = SimpleNamespace(content_id="ab" * 20, content_len=1000)
+    pieces = SimpleNamespace(next=14, received=0)
+    pace = SimpleNamespace(secs=lambda: 1.0, gap=lambda first, last: None)
+    s = Stalls(t, pace, pieces, {}, None, 0.0)
+    s.current = Stall(since=0.0, piece=13, edge=12, received=0)
+    s.end(4.6)
+    assert (
+        "abababab: video back after stopping 4.6s at piece 13, going on from "
+        "piece 14. Cause: no peers" in caplog.text
+    )

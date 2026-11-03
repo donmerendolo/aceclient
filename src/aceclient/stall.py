@@ -232,17 +232,19 @@ class Stalls:
         )
 
     def end(self, now):
+        """The video is back: say how long it stopped, and why (this line is
+        written only now; one that never comes back ends the channel instead)."""
         took = now - self.current.since
         why, piece, self.current = self.cause(now), self.current.piece, None
         self.changed(False)
         self.took.append(took)
         jumped = (
-            f", went on at piece {self.pieces.next}"
+            f", going on from piece {self.pieces.next}"
             if self.pieces.next != piece
             else ""
         )
         log.warning(
-            "%s: video stopped %.1fs at piece %d%s. Cause: %s",
+            "%s: video back after stopping %.1fs at piece %d%s. Cause: %s",
             self.t.content_id[:8],
             took,
             piece,
