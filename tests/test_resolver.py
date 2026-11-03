@@ -207,23 +207,28 @@ def test_unknown_ids_are_asked_again_less_and_less(monkeypatch):
     clock = [1e9]
     monkeypatch.setattr(res.time, "time", lambda: clock[0])
     r = res.resolver
-    waits = [r.mark_unknown(A) for _ in range(7)]  # unknown, time after time
+    waits = []
+    for _ in range(7):  # unknown, each time it is asked again
+        waits.append(r.mark_unknown(A))
+        clock[0] += waits[-1] + 1
     h = 3600
     assert waits == [6 * h, 12 * h, 24 * h, 48 * h, 96 * h, 7 * 24 * h, 7 * 24 * h]
     assert waits[-1] == cfg.playlists.unknown_max_wait
-    clock[0] += 7 * 24 * h + 1  # its time comes
-    assert not r.is_unknown(A) and r.cached(A) == (False, None)
+    assert not r.is_unknown(A) and r.cached(A) == (False, None)  # its time came
 
 
 def test_unknown_ids_are_kept_across_restarts(monkeypatch, tmp_path):
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
-    res.resolver.mark_unknown(A)
-    res.resolver.mark_unknown(A)
+    clock = [1e9]
+    monkeypatch.setattr(res.time, "time", lambda: clock[0])
+    clock[0] += res.resolver.mark_unknown(A) + 1
+    res.resolver.mark_unknown(A)  # unknown again when asked again: 12 h now
     assert (tmp_path / "unknown.json").exists()
     again = res.Resolver()  # after a restart
     again.load_unknown()
     assert again.is_unknown(A) and again.unknown[A][0] == 2
     assert again.missing_transports() == []
+    clock[0] += 13 * 3600
     again.mark_unknown(A)  # the backoff goes on from where it was
     assert again.unknown[A][0] == 3
 
@@ -234,3 +239,26 @@ def test_a_damaged_unknown_file_is_ignored(monkeypatch, tmp_path, caplog):
     r = res.Resolver()
     r.load_unknown()
     assert r.unknown == {} and "ignoring" in caplog.text
+
+
+def test_an_id_asked_twice_at_once_counts_once():
+    r = res.resolver
+    first = r.mark_unknown(A)  # the lists' answer
+    again = r.mark_unknown(A)  # and the transport files', at the same time
+    assert r.unknown[A][0] == 1 and again <= first
+
+
+def test_transport_files_wait_for_ids_the_lists_are_resolving(monkeypatch):
+    r = res.resolver
+    r.lists = {"l": {A: "a", B: "b"}}
+    monkeypatch.setattr(res, "have_transport", lambda cid: False)
+    asked = []
+
+    def fetch(cid):
+        asked.append(cid)
+        raise UnknownContentId(cid)
+
+    monkeypatch.setattr(res, "transport_for", fetch)
+    r.inflight[A] = object()  # the lists are asking about A
+    asyncio.run(r.fetch_next_transport())
+    assert asked == [B]

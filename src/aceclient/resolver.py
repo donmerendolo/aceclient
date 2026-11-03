@@ -120,9 +120,14 @@ class Resolver:
     def mark_unknown(self, cid):
         """No server knew it (or it isn't a live stream): don't ask again for
         unknown_retry seconds, twice as long each time it happens in a row.
-        Returns how long that is."""
+        Returns how long that is. Counted once per time it is asked: a second
+        answer while it is already marked (the lists and the transport files
+        asking at once) doesn't double the wait."""
         with self.lock:
-            n = self.unknown.get(cid, [0, 0.0])[0] + 1
+            n, until = self.unknown.get(cid, [0, 0.0])
+            if time.time() < until:
+                return until - time.time()
+            n += 1
             wait = min(
                 cfg.playlists.unknown_retry * 2 ** (n - 1),
                 cfg.playlists.unknown_max_wait,
@@ -262,9 +267,10 @@ class Resolver:
         if todo and (self.said is None or len(todo) > self.said):  # new ids
             log.info("transport files: %d listed ids to fetch", len(todo))
         self.said = len(todo)
-        if not todo:
+        # not one the lists are resolving right now: that asks the same servers
+        cid = next((c for c in todo if c not in self.inflight), None)
+        if cid is None:
             return
-        cid = todo[0]
         try:
             raw = await asyncio.to_thread(transport_for, cid)
             got = f"published as {Transport(raw).name.strip()!r}"
