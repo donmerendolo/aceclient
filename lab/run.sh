@@ -1,0 +1,203 @@
+#!/bin/bash
+# The lab: aceclient against the official Ace Stream engine, all on this machine
+# (127.0.0.1), with a test stream that is checked byte for byte at the end.
+#
+#   lab/run.sh [plain|freeze|upload|all]      (default: all)
+#
+#   plain   the official engine broadcasts; aceclient plays it for 60 s
+#   freeze  the same, with the emitter frozen 22 s halfway (SIGSTOP): a stall
+#           blamed on the emitter, and the video back without a gap
+#   upload  an official client that can only get the stream through aceclient
+#           (the tracker hides the emitter from it): aceclient's uploading
+#
+# The engine is downloaded from Ace's site once and checked against its
+# SHA-256 (it is not ours to ship in this repository). It runs with a Python
+# 3.10 that uv provides; nothing is installed system-wide. Environment:
+#   LAB_DIR        work folder: engine, logs, outputs (default lab/work)
+#   ENGINE_URL     where to get the engine
+#   ENGINE_SHA256  what it must hash to
+set -u
+
+HERE=$(cd "$(dirname "$0")" && pwd)
+REPO=$(dirname "$HERE")
+WORK=${LAB_DIR:-$HERE/work}
+ENGINE_URL=${ENGINE_URL:-https://download.acestream.media/linux/acestream_3.2.11_ubuntu_22.04_x86_64_py3.10.tar.gz}
+ENGINE_SHA256=${ENGINE_SHA256:-9b6bbd76a55e5a434641afae3b9cf8e6154ce1cf392152ec3aed5ac265432b2e}
+ENGINE=$WORK/engine
+
+# ports on 127.0.0.1
+TS_PORT=8090       # the test stream, read by the emitter
+TRACKER_PORT=8098
+SRC_PORT=7764      # the emitter's peer port
+WWW_PORT=8097      # serves the transport file to the official client
+CLI_PORT=8621      # the official client's peer port
+CLI_HTTP=6878
+CLI_API=62062
+
+PGROUPS=()  # process groups started, stopped on exit
+
+for tool in uv curl python3 sha256sum tar setsid; do
+	command -v "$tool" >/dev/null || { echo "lab: $tool is needed" >&2; exit 2; }
+done
+
+say() { echo "lab: $*"; }
+
+# spawn DIR LOG COMMAND...: run it in DIR, in a process group of its own
+# (setsid: its pid is the group's), output to LOG
+spawn() {
+	local dir=$1 log=$2
+	shift 2
+	setsid bash -c 'cd "$1" && shift && exec "$@"' _ "$dir" "$@" >"$log" 2>&1 &
+	PGROUPS+=($!)
+}
+
+stop_all() {
+	local g
+	for g in "${PGROUPS[@]}"; do kill -TERM -- "-$g" 2>/dev/null; done
+	sleep 3
+	for g in "${PGROUPS[@]}"; do kill -KILL -- "-$g" 2>/dev/null; done
+	PGROUPS=()
+}
+trap stop_all EXIT
+
+fetch_engine() {
+	[ -x "$ENGINE/acestreamengine" ] && return
+	mkdir -p "$WORK"
+	say "downloading the engine: $ENGINE_URL"
+	curl -fsSL -o "$WORK/engine.tar.gz.part" "$ENGINE_URL" || exit 2
+	local got
+	got=$(sha256sum "$WORK/engine.tar.gz.part" | cut -d' ' -f1)
+	if [ "$got" != "$ENGINE_SHA256" ]; then
+		say "the engine hashes to $got, not $ENGINE_SHA256: not using it" >&2
+		rm -f "$WORK/engine.tar.gz.part"
+		exit 2
+	fi
+	rm -rf "$ENGINE.part" && mkdir -p "$ENGINE.part"
+	tar -xzf "$WORK/engine.tar.gz.part" -C "$ENGINE.part" && mv "$ENGINE.part" "$ENGINE"
+	rm -f "$WORK/engine.tar.gz.part"
+}
+
+# the test stream, a tracker and the emitter; RUN: this scenario's folder.
+# Arguments: the tracker's extra options
+start_emitter() {
+	mkdir -p "$RUN/src/state" "$RUN/src/cache" "$RUN/src/pub"
+	spawn "$RUN" "$RUN/stream.log" python3 "$HERE/tsgen.py" serve "$TS_PORT"
+	spawn "$RUN" "$RUN/tracker.log" python3 "$HERE/tracker.py" "$TRACKER_PORT" \
+		"127.0.0.1:$SRC_PORT" "$@"
+	spawn "$RUN/src" "$RUN/emitter.log" "$HERE/engine.sh" "$ENGINE" \
+		--stream-source-node --name test --title Test --quality SD --category sport \
+		--source "http://127.0.0.1:$TS_PORT/stream.ts" \
+		--bitrate "$(python3 "$HERE/tsgen.py" bitrate)" \
+		--state-dir "$RUN/src/state" --cache-dir "$RUN/src/cache" \
+		--publish-dir "$RUN/src/pub" --pid-file-dir "$RUN/src" --port "$SRC_PORT" \
+		--skip-internal-tracker -t "http://127.0.0.1:$TRACKER_PORT/announce"
+	EMITTER=${PGROUPS[-1]}
+	local i
+	for i in $(seq 1 60); do
+		ACELIVE=$(ls "$RUN"/src/pub/*.acelive 2>/dev/null | head -1)
+		[ -n "$ACELIVE" ] && return 0
+		sleep 2
+	done
+	say "the emitter published nothing; see $RUN/emitter.log"
+	return 1
+}
+
+# aceclient on the published channel for SECS seconds: aceclient SECS OUT [options]
+aceclient() {
+	local secs=$1 out=$2
+	shift 2
+	(cd "$REPO" && timeout "$secs" uv run -q aceclient "$@" "$ACELIVE" -o "$out" -v \
+		>"$RUN/aceclient.log" 2>&1)
+}
+
+# check a TS file against the test stream: at least MIN bytes, none off, no jump
+verify() {
+	python3 "$HERE/tsgen.py" check "$1" "$2"
+}
+
+clean_log() {  # nothing went wrong inside aceclient
+	if grep -qi "traceback\|scheduler error" "$RUN/aceclient.log"; then
+		say "errors in $RUN/aceclient.log"
+		return 1
+	fi
+}
+
+scenario_plain() {
+	start_emitter || return 1
+	aceclient 60 "$RUN/out.ts"
+	verify "$RUN/out.ts" 2000000 && clean_log
+}
+
+scenario_freeze() {
+	start_emitter || return 1
+	aceclient 100 "$RUN/out.ts" &
+	local ac=$!
+	sleep 25
+	say "freezing the emitter for 22 s"
+	kill -STOP -- "-$EMITTER"
+	sleep 22
+	kill -CONT -- "-$EMITTER"
+	wait "$ac"
+	grep "video back after\|Cause:" "$RUN/aceclient.log" | cut -c1-200
+	if ! grep -q "video back after.*Cause: emitter" "$RUN/aceclient.log"; then
+		say "no stall blamed on the emitter in $RUN/aceclient.log"
+		return 1
+	fi
+	verify "$RUN/out.ts" 3000000 && clean_log
+}
+
+scenario_upload() {
+	start_emitter --hide-seeds-from "$CLI_PORT" || return 1
+	mkdir -p "$RUN/www" "$RUN/client/state" "$RUN/client/cache"
+	cp "$ACELIVE" "$RUN/www/test.acelive"
+	spawn "$RUN/www" "$RUN/www.log" python3 -m http.server "$WWW_PORT" --bind 127.0.0.1
+	# announce often: it has to find the official client among the peers
+	printf '[trackers]\ninterval = 5.0\nretry_interval = 5.0\n' >"$RUN/aceclient.toml"
+	aceclient 120 /dev/null -c "$RUN/aceclient.toml" &
+	local ac=$!
+	sleep 12
+	spawn "$RUN/client" "$RUN/client.log" "$HERE/engine.sh" "$ENGINE" \
+		--client-console --port "$CLI_PORT" --api-port "$CLI_API" \
+		--http-port "$CLI_HTTP" --state-dir "$RUN/client/state" \
+		--cache-dir "$RUN/client/cache"
+	timeout 90 bash -c "until curl -s -m 2 'http://127.0.0.1:$CLI_HTTP/webui/api/service?method=get_version' >/dev/null; do sleep 1; done" ||
+		{ say "the official client didn't start; see $RUN/client.log"; return 1; }
+	local answer url
+	answer=$(curl -s -m 40 "http://127.0.0.1:$CLI_HTTP/ace/getstream?url=http://127.0.0.1:$WWW_PORT/test.acelive&format=json")
+	url=$(python3 -c "import json, sys; print(json.loads(sys.argv[1])['response']['playback_url'])" "$answer") ||
+		{ say "no playback URL from the official client: $answer"; return 1; }
+	curl -sL -m 45 "$url" -o "$RUN/official.ts"
+	wait "$ac"
+	grep -E "up [0-9]+ KB/s" "$RUN/aceclient.log" | tail -1 | cut -c1-160
+	if grep -q ":$SRC_PORT" "$RUN/client.log"; then
+		say "the official client reached the emitter itself: not a test of uploading"
+		return 1
+	fi
+	verify "$RUN/official.ts" 2000000 && clean_log
+}
+
+run() {
+	RUN=$WORK/$1
+	rm -rf "$RUN" && mkdir -p "$RUN"
+	say "== $1 (logs in $RUN)"
+	if "scenario_$1"; then
+		say "$1: PASS"
+		stop_all
+		return 0
+	fi
+	say "$1: FAIL"
+	stop_all
+	return 1
+}
+
+what=${1:-all}
+case "$what" in
+plain | freeze | upload) list=("$what") ;;
+all) list=(plain freeze upload) ;;
+*) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+esac
+
+fetch_engine
+failed=0
+for s in "${list[@]}"; do run "$s" || failed=1; done
+exit $failed

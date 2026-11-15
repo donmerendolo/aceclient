@@ -1,0 +1,37 @@
+# Laboratorio
+
+Pruebas de extremo a extremo de aceclient contra el engine oficial de Ace Stream, todo en esta máquina (`127.0.0.1`). Los tests (`tests/`) prueban las piezas por separado; esto prueba el conjunto contra un emisor real.
+
+```bash
+lab/run.sh            # los tres escenarios
+lab/run.sh plain      # o uno: plain, freeze, upload
+```
+
+Cada escenario termina con `PASS` o `FAIL`, y el script sale con 1 si falla alguno. Los registros y los vídeos quedan en `lab/work/<escenario>/` (ignorado por git).
+
+## Escenarios
+
+| Escenario | Qué hace | Pasa si |
+|---|---|---|
+| `plain` | El engine oficial emite y aceclient reproduce 60 s. | El vídeo que sale es el emitido, byte a byte, sin saltos (al menos 2 MB). |
+| `freeze` | Igual, pero a los 25 s se congela el emisor 22 s (`SIGSTOP`). | aceclient anota un parón con causa `emitter` y, cuando el emisor sigue, el vídeo continúa sin huecos (al menos 3 MB). |
+| `upload` | Un cliente oficial pide el canal, pero el tracker le oculta el emisor: solo puede recibirlo a través de aceclient. | El cliente oficial recibe el vídeo íntegro (al menos 2 MB) y nunca contactó al emisor. |
+
+## Cómo funciona
+
+- **El vídeo de prueba** (`tsgen.py`) es un MPEG-TS sintético que no se repite nunca: 25 fotogramas por segundo, un fotograma clave por segundo, audio y vídeo con sus marcas de tiempo. Cada paquete se calcula a partir de su número, así que no hay ficheros de muestra, y la comprobación encuentra dónde empieza lo recibido y lo compara todo desde ahí. Un fichero en bucle no serviría: aceclient tomaría la vuelta como repeticiones del emisor.
+- **El tracker** (`tracker.py`) es mínimo: a cada peer le da los demás que se anunciaron, más el emisor. En `upload`, el emisor no se le da al cliente oficial (`--hide-seeds-from`).
+- **El engine** no está en este repositorio: es software de Ace y no es nuestro para redistribuirlo. `run.sh` lo descarga una vez de la web de Ace a `lab/work/engine` y comprueba su SHA-256; si no coincide, no lo usa. Se ejecuta con un Python 3.10 que pone uv (`engine.sh`, `boot.py`), sin instalar nada en el sistema. Lleva dos fijaciones de versión: `setuptools<70` (el engine usa `pkg_resources`) y `pycryptodome<3.21` (las versiones nuevas rechazan una resta que hace al empezar a emitir).
+- **aceclient** se ejecuta desde este checkout (`uv run aceclient`), con la configuración por defecto; en `upload`, anunciándose cada 5 s para encontrar pronto al cliente oficial.
+
+## Variables
+
+| Variable | Por defecto |
+|---|---|
+| `LAB_DIR` | `lab/work` |
+| `ENGINE_URL` | el engine 3.2.11 para Ubuntu 22.04 de `download.acestream.media` |
+| `ENGINE_SHA256` | `9b6bbd76a55e5a434641afae3b9cf8e6154ce1cf392152ec3aed5ac265432b2e` |
+
+Necesita `uv`, `curl`, `python3`, `sha256sum`, `tar` y `setsid`, y los puertos 8090, 8097, 8098, 7764, 8621, 6878 y 62062 libres en `127.0.0.1`. Tarda unos 5 minutos los tres; la primera vez, además, descarga el engine (77 MB) y los paquetes de Python que necesita.
+
+Ejecuta el engine oficial: hazlo en una máquina de pruebas, no donde corre tu aceclient de verdad. Nada de esto lo usa `contrib/update.sh`.
