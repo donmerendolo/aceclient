@@ -4,7 +4,8 @@
     aceclient --http 6878    # engine-like server: /ace/getstream?id=<content_id>
     aceclient -c config.toml # settings from a file, re-read when it changes
 
-Writes the MPEG-TS stream to stdout by default (pipe it into mpv/ffplay/vlc).
+Opens a player (mpv, vlc or ffplay; --player to choose) and streams into it.
+Piped or with -o, writes the MPEG-TS stream there instead.
 Protocol notes in the project README.
 """
 
@@ -14,6 +15,9 @@ import contextlib
 import logging
 import os
 import re
+import shlex
+import shutil
+import subprocess
 import sys
 import tomllib
 
@@ -53,15 +57,35 @@ async def main_async(args, config):
         if cfg.server.port:
             await serve_http(chan)
             return
-        await play(chan, args.output)
+        await play(chan, args.output, args.player_cmd)
     finally:
         for t in background:
             t.cancel()
 
 
-async def play(chan, output):
-    to_file = output != "-"
-    f = await asyncio.to_thread(open, output, "wb") if to_file else sys.stdout.buffer
+PLAYERS = ("mpv", "vlc", "ffplay")
+
+
+def player_cmd(player):
+    """The command that plays MPEG-TS from its stdin: --player as given, else the
+    first of PLAYERS installed, else None."""
+    if player:
+        return shlex.split(player, posix=os.name != "nt")
+    found = next((p for p in PLAYERS if shutil.which(p)), None)
+    return [found, "-"] if found else None
+
+
+async def play(chan, output, player=None):
+    to_file = output not in (None, "-")
+    proc = None
+    if to_file:
+        f = await asyncio.to_thread(open, output, "wb")
+    elif player:
+        # closing the player ends aceclient: the next write is a BrokenPipeError
+        proc = await asyncio.to_thread(subprocess.Popen, player, stdin=subprocess.PIPE)
+        f = proc.stdin
+    else:
+        f = sys.stdout.buffer
 
     def write(data):
         f.write(data)
@@ -74,6 +98,10 @@ async def play(chan, output):
     finally:
         if to_file:
             f.close()
+        if proc:
+            with contextlib.suppress(BrokenPipeError):
+                f.close()
+            await asyncio.to_thread(proc.wait)
 
 
 def overrides(args):
@@ -111,7 +139,13 @@ def main():
         metavar="FILE",
         help="TOML settings file (see config.example.toml); re-read when it changes",
     )
-    ap.add_argument("-o", "--output", default="-", help="output file (default: stdout)")
+    ap.add_argument("-o", "--output", help="output file ('-': stdout, even a terminal)")
+    ap.add_argument(
+        "--player",
+        metavar="CMD",
+        help="player that reads the stream from stdin, used when stdout is a terminal "
+        f"(default: the first of {', '.join(PLAYERS)} found, with '-')",
+    )
     ap.add_argument(
         "--http", type=int, metavar="PORT", help="serve the stream over HTTP instead"
     )
@@ -174,6 +208,19 @@ def main():
             f"source {args.source!r} is not a content id, URL or .acelive file "
             "(note: -v takes no value, repeat it instead: -v / -vv)"
         )
+    args.player_cmd = None
+    if (
+        args.source
+        and not cfg.server.port
+        and args.output is None
+        and sys.stdout.isatty()
+    ):
+        args.player_cmd = player_cmd(args.player)
+        if not args.player_cmd:
+            ap.error(
+                f"no player found ({', '.join(PLAYERS)}): give one with --player, "
+                "pipe the output (| mpv -) or use -o FILE"
+            )
     with contextlib.suppress(KeyboardInterrupt, BrokenPipeError):
         try:
             asyncio.run(main_async(args, config))

@@ -13,14 +13,18 @@ uv run aceclient ...
 ## Uso
 
 ```bash
+aceclient <content_id>                             # lo abre en mpv, vlc o ffplay
+aceclient <content_id> --player "vlc --fullscreen -"
 aceclient <content_id> | mpv -                     # a stdout
 aceclient acestream://<content_id> --http 6878     # http://127.0.0.1:6878/
 aceclient canal.acelive -o out.ts                  # .acelive local o URL
 ```
 
+Desde la terminal, sin `-o` ni `|`, abre el primero que encuentre de `mpv`, `vlc` y `ffplay` y le pasa el stream por su entrada; al cerrarlo, aceclient termina. `--player` elige otro (tiene que leer el stream de su entrada, normalmente con `-`). Con `|` o `-o` escribe el MPEG-TS ahí; `-o -` lo saca por stdout aunque sea la terminal.
+
 Opciones: `--peer HOST:PORT` añade peers a mano, `-v`/`-vv` activa el log y `-c config.toml` carga la configuración (ver abajo).
 
-En Windows PowerShell (anterior a 7.4) el `|` entre programas corrompe datos binarios. Usa `--http` o `cmd /c "... | mpv -"`.
+En Windows PowerShell (anterior a 7.4) el `|` entre programas corrompe datos binarios. Sin `|` no hay problema: aceclient abre el reproductor él mismo (si no está en el `PATH`, `--player "C:\ruta\a\mpv.exe -"`).
 
 ### Modo servidor (compatible con el engine: Dispatcharr, IPTV, etc.)
 
