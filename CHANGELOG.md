@@ -19,4 +19,4 @@ Primera versión pública.
 - Todo el tráfico por una VPN (`vpn.source`), peers entrantes por port forwarding NAT-PMP, y un servicio de systemd aislado en `contrib/`.
 - Subida a otros peers, como el motor oficial, con límite de velocidad (`upload`).
 - Diagnóstico de parones: cada parada dice cuánto duró y de quién fue la culpa.
-- Funciona en Linux, macOS y Windows, y se instala con `uv tool install aceclient`, como binario (Linux, Windows y macOS) o como imagen de Docker (`ghcr.io/donmerendolo/aceclient`).
+- Funciona en Linux, macOS y Windows, y se instala con `uv tool install aceclient-p2p`, como binario (Linux, Windows y macOS) o como imagen de Docker (`ghcr.io/donmerendolo/aceclient`).

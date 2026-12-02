@@ -11,7 +11,7 @@ The full documentation is in Spanish: [README](https://github.com/donmerendolo/a
 With [uv](https://docs.astral.sh/uv/), which installs Python if needed:
 
 ```bash
-uv tool install aceclient
+uv tool install aceclient-p2p     # the command is `aceclient`
 ```
 
 - **A binary**, nothing to install: download yours from the [latest release](https://github.com/donmerendolo/aceclient/releases/latest) (Linux x86_64 and arm64 with glibc 2.35 or newer, such as Debian 12 or Ubuntu 22.04, Windows x86_64, macOS arm64). The macOS one is unsigned: run `xattr -d com.apple.quarantine aceclient-macos-arm64` once.

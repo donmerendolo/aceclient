@@ -1,5 +1,5 @@
 [project]
-name = "aceclient"
+name = "aceclient-p2p"
 version = "0.1.0"
 description = "Minimal Ace Stream live client: content id to MPEG-TS, no official engine"
 readme = "README.md"
@@ -30,6 +30,10 @@ Issues = "https://github.com/donmerendolo/aceclient/issues"
 
 [project.scripts]
 aceclient = "aceclient:main"
+
+[tool.uv.build-backend]
+# on PyPI as aceclient-p2p ("aceclient" is taken by ace-client), imported and run as aceclient
+module-name = "aceclient"
 
 [build-system]
 requires = ["uv_build>=0.8.17,<0.9.0"]

@@ -119,7 +119,7 @@ jobs:
         run: >-
           uv run --frozen --no-dev --with pyinstaller==6.22.3
           pyinstaller --onefile --name aceclient --collect-data aceclient
-          --copy-metadata aceclient --distpath out src/aceclient/__main__.py
+          --copy-metadata aceclient-p2p --distpath out src/aceclient/__main__.py
       - name: It runs, and serves /status
         run: |
           bin=out/aceclient; [ -f out/aceclient.exe ] && bin=out/aceclient.exe

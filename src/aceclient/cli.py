@@ -188,7 +188,7 @@ def main():
     ap.add_argument(
         "--version",
         action="version",
-        version=f"%(prog)s {importlib.metadata.version('aceclient')}",
+        version=f"%(prog)s {importlib.metadata.version('aceclient-p2p')}",
     )
     args = ap.parse_args()
 
