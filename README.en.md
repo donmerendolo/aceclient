@@ -1,5 +1,12 @@
 # aceclient
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-dark.png">
+    <img src="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-light.png" width="80%" alt="aceclient's /status page: a channel playing, its peers and its log">
+  </picture>
+</p>
+
 A minimal Ace Stream client for **live** channels, without the official engine. Its only dependency is `cryptography`.
 
 > **Disclaimer.** aceclient is an independent project, not affiliated with Ace Stream or its authors. It hosts, links and indexes no content: it only speaks the Ace Stream protocol. You are responsible for what you watch and share. Like any P2P client, aceclient uploads what it downloads to other peers, and without a VPN your IP is visible to all of them.

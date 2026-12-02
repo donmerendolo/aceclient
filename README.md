@@ -1,5 +1,12 @@
 # aceclient
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-dark.png">
+    <img src="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-light.png" width="80%" alt="La página /status de aceclient: un canal reproduciéndose, sus peers y su log">
+  </picture>
+</p>
+
 Cliente Ace Stream mínimo, solo para **live**. Su única dependencia es `cryptography`.
 
 > **Aviso.** aceclient es un proyecto independiente: no tiene relación con Ace Stream ni con sus autores, y no aloja, enlaza ni indexa ningún contenido. Solo habla el protocolo de Ace Stream. Quien lo usa es responsable de lo que ve y de lo que comparte: como cualquier cliente P2P, aceclient sube a otros peers lo que descarga (ver [Subida a otros peers](https://github.com/donmerendolo/aceclient/blob/main/docs/subida.md)), y sin VPN tu IP queda a la vista de todos ellos.
