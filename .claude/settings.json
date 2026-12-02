@@ -1,0 +1,6 @@
+{
+  "permissions": {
+    "allow": ["Bash(lab/run.sh)", "Bash(lab/run.sh:*)"]
+  }
+}
+
