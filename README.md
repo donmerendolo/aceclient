@@ -436,3 +436,7 @@ Código en `src/aceclient/`:
 ## Ideas pendientes
 
 - PEX: aprovechar el mensaje `PEERS` (0x0c) para descubrir más peers. Hace falta descifrar su formato binario.
+
+## Licencia
+
+[GPL-3.0-or-later](LICENSE).
