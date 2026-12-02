@@ -125,7 +125,7 @@ jobs:
           bin=out/aceclient; [ -f out/aceclient.exe ] && bin=out/aceclient.exe
           "$bin" --version
           "$bin" --http 6879 & pid=$!
-          curl --fail --silent --retry 15 --retry-connrefused --retry-delay 1 \
+          curl --fail --silent --retry 15 --retry-all-errors --retry-delay 1 \
             http://127.0.0.1:6879/status.json
           kill "$pid"
           mv "$bin" "out/${{ matrix.asset }}"
@@ -148,7 +148,7 @@ jobs:
         run: |
           docker run -d --name ace --read-only --cap-drop ALL \
             --security-opt no-new-privileges -p 127.0.0.1:6879:6878 aceclient:test
-          curl --fail --silent --retry 15 --retry-connrefused --retry-delay 1 \
+          curl --fail --silent --retry 15 --retry-all-errors --retry-delay 1 \
             http://127.0.0.1:6879/status.json
           docker logs ace
           echo "Image: $(docker image inspect aceclient:test --format '{{.Size}}') bytes" >> "$GITHUB_STEP_SUMMARY"
