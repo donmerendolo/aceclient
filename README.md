@@ -14,7 +14,7 @@ Con [uv](https://docs.astral.sh/uv/), que instala Python si hace falta:
 uv tool install aceclient     # el comando `aceclient`; uv tool upgrade aceclient para actualizar
 ```
 
-- **Binario**, sin instalar nada: descarga el de tu sistema de la [última versión](https://github.com/donmerendolo/aceclient/releases/latest) (Linux x86_64 y arm64, Windows x86_64 y macOS arm64). En Linux, `chmod +x` y listo. En macOS no va firmado: la primera vez, `xattr -d com.apple.quarantine aceclient-macos-arm64`.
+- **Binario**, sin instalar nada: descarga el de tu sistema de la [última versión](https://github.com/donmerendolo/aceclient/releases/latest) (Linux x86_64 y arm64, Windows x86_64 y macOS arm64). En Linux, `chmod +x` y listo; necesita glibc 2.35 o más nueva (Debian 12, Ubuntu 22.04 o posteriores). En macOS no va firmado: la primera vez, `xattr -d com.apple.quarantine aceclient-macos-arm64`.
 - **Docker:** `ghcr.io/donmerendolo/aceclient`, para el modo servidor. Ver [Docker](https://github.com/donmerendolo/aceclient/blob/main/docs/docker.md).
 - **Lo último de `main`:** `uv tool install git+https://github.com/donmerendolo/aceclient`.
 
