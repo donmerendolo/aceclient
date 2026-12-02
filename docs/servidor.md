@@ -1,0 +1,67 @@
+# Servidor: índice de Ace, listas y `/status`
+
+Para el modo servidor en sí (`--http`), ver el [README](../README.md#modo-servidor-compatible-con-el-engine-dispatcharr-iptv-etc).
+
+## Índice de canales vivos de Ace
+
+`https://api.acestream.me/all?api_version=1&api_key=test_api_key` devuelve los canales publicados en el buscador de Ace que siguen vivos, cada uno con su infohash y un `availability` entre 0,75 y 1. Los canales muertos desaparecen del índice. Se descarga entero, así que Ace no sabe qué canal vas a ver. Se descarga al abrir un canal, a la vez que su transport file, y se reutiliza 5 min (`index.ttl`). Al abrir cada canal, el log muestra lo que dice el índice sobre él: `availability`, hace cuánto se actualizó, y, si el índice los trae, `bitrate`, categorías, país e idioma. El `bitrate` del índice es el que declara el canal, que puede no coincidir con el real. Si falla la descarga, se sigue usando la copia anterior y no se reintenta hasta pasado 1 min (`index.retry_after`).
+
+```bash
+aceclient --check <content_id> [<content_id> ...]   # lo mismo que sale en el log al abrir cada canal
+```
+
+## Listas con solo los canales vivos (para Dispatcharr)
+
+aceclient puede servir tu lista M3U de canales Ace filtrada: solo con los que están en el índice de canales vivos de Ace en ese momento. Así Dispatcharr solo ve streams que funcionan, en vez de probarlos uno a uno.
+
+```toml
+[playlists.sources]
+lista = "https://example.org/lista.m3u"   # o la ruta de un fichero local
+```
+
+```text
+http://<ip de la VM>:6878/ace/playlist/lista.m3u
+```
+
+Si todas tus listas salen de la misma dirección con su nombre dentro, basta un patrón en vez de una entrada por lista:
+
+```toml
+[playlists]
+pattern = "http://127.0.0.1:10000/{name}.m3u"
+```
+
+Con eso, `/ace/playlist/ipfs.m3u` sirve `http://127.0.0.1:10000/ipfs.m3u`, filtrada igual. Las entradas de `[playlists.sources]` van primero; el patrón es para el resto.
+
+- Solo acepta nombres de letras sin acentos, cifras, `_` y `-`, de hasta 64. Nada de `/`, `.`, `%`, `?`, `#`, `:` ni `@`, así que el nombre no puede cambiar otra parte de la dirección: ni subir de directorio, ni añadir parámetros, ni cambiar de servidor. Cualquier otro nombre da 404 sin pedir nada.
+- El patrón tiene que ser una dirección http(s) con `{name}` una sola vez, y fuera del servidor: `http://{name}.example/…` se rechaza al leer la configuración.
+- Si el origen no tiene esa lista (404), aceclient responde 404.
+- Las listas pedidas por el patrón que existen se vuelven a filtrar en segundo plano como las demás, mientras el patrón siga puesto.
+
+- El índice de Ace se descarga una sola vez para todas las listas (y los canales que se abren), como mucho cada 5 min (`index.ttl`). Las listas se vuelven a filtrar solas cada 10 min.
+- Cada content id se resuelve una sola vez aunque esté en varias listas o se filtren varias a la vez, y nunca hay más de `playlists.workers` peticiones a la vez en total. Si los servidores de resolución no responden, se deja de intentar durante 60 s (el doble tras cada fallo seguido, hasta 15 min; ver abajo) en vez de esperar sus timeouts id por id; esos ids se reintentan en la siguiente pasada.
+- Además, en segundo plano se descarga el fichero de transporte de cada id de las listas, no solo de los canales que se abren (`/var/lib/aceclient/transports`, lo que lee `contrib/sources.py`). Va de uno en uno, cada `playlists.transport_every` s (2). Si fallan los servidores, no se les pide nada (ni para las listas ni para estos ficheros) durante `playlists.outage_backoff` (60 s), el doble tras cada fallo seguido, hasta `playlists.outage_max_wait` (900 s); cuando vuelven a responder, la espera empieza de nuevo. Si un servidor contesta 429/503 con `Retry-After`, se espera lo que pide, y esa pausa vale también para la resolución de las listas. Se desactiva con `playlists.keep_transports = false`. Las listas se repasan cada `playlists.refresh_every` s (600).
+- Con `[playlists] filter = false` se sirven tal cual, con los canales inactivos incluidos, sin consultar el índice ni resolver ids. Se puede cambiar en caliente.
+- Cada entrada se identifica por su content id (`acestream://<id>`, `...getstream?id=<id>` o `content_id=<id>`) o por su infohash (`infohash=<infohash>`).
+- El índice solo trae infohashes, así que cada content id se resuelve una vez a su infohash (la misma petición que al abrir el canal). No hay forma de evitarlo: los dos son SHA-1 del transport file, así que uno no se puede sacar del otro sin el fichero, y la API pública de Ace no da content ids.
+  - La primera vez cuesta una petición por id. Si un id no existe, cuesta dos: con dos servidores que no lo conocen basta, porque son espejos.
+  - Después sale de la caché, porque un id siempre corresponde al mismo infohash.
+  - Los ids que ningún servidor conoce, o que no son un directo, se quitan y se vuelven a preguntar a las 6 h (`playlists.unknown_retry`), luego a las 12 h, 24 h… hasta una vez por semana como mucho (`playlists.unknown_max_wait`).
+  - Con el servicio de `contrib/` (`StateDirectory=aceclient`), los ids resueltos se guardan en `/var/lib/aceclient/infohashes.json`, y los desconocidos, con cuándo toca volver a preguntar, en `unknown.json` junto a él, así que un reinicio no vuelve a pedir ni unos ni otros. Otra ruta: `playlists.cache_file`.
+- Las entradas que no son de Ace se dejan tal cual, igual que las líneas `#EXTINF` y demás directivas de cada entrada.
+- Si no se puede descargar el índice, se sirve la lista entera sin filtrar en vez de una vacía.
+- La lista original se descarga en cada petición, así que refleja sus cambios. Si está en internet, va por la VPN (si está configurada). Si está en la propia máquina o en la LAN, va directa, porque la VPN no llega ahí.
+- Al arrancar, y luego cada 10 min, aceclient filtra todas las listas por su cuenta. Así los content ids ya están resueltos cuando Dispatcharr pide la lista, y responde al momento. En el log sale `playlist lista: N of M Ace channels live`.
+- Con el servicio de `contrib/` (aislado de la LAN), una lista servida desde la propia VM ponla como `http://127.0.0.1:PUERTO/...` (localhost no está bloqueado). Si está en otra máquina de la LAN, añade esa IP a `IPAddressAllow`.
+
+## Estado de los canales (`/status`)
+
+Con el servidor HTTP activo, `http://<máquina>:<puerto>/status` muestra los canales abiertos y los últimos cerrados, y se actualiza solo cada `server.status_refresh` segundos (2). De cada canal enseña:
+
+- estado (`starting`: aún ningún peer ha dicho qué piezas tiene; `buffering`: ya ha elegido dónde empezar, pero no ha salido vídeo; `playing`; `stalled`: parado; o `closed`), espectadores, segundos por detrás del directo, bajada y subida;
+- ritmo real del emisor frente al declarado;
+- un parón en curso, con su causa; y por qué terminó, si está cerrado;
+- la edad del vídeo que sale (cuánto hace que el emisor hizo esa pieza) y, si no se reproduce, por qué;
+- todos los peers conectados: cuál es el emisor, entrantes, choked, en diferido, velocidad, lo recibido y enviado, y la edad de lo que manda;
+- sus últimas líneas del log (`server.status_events`, 200) en una caja con scroll, las nuevas abajo (sigue a las nuevas mientras estés al final; si subes a leer algo, se queda donde lo dejaste), de nivel info en adelante, aunque `log.level` sea `warning`. Solo las del canal: las tareas de cada canal llevan su marca, así que no se mezclan ni hay que separarlas por el texto.
+
+Pulsando en la cabecera de un canal se pliega o despliega; un canal que lleva un rato cerrado o sin espectadores (`server.status_fold_after`, 60 s) se pliega solo, así que uno nuevo aparece abierto y uno que se cierra deja ver por qué durante ese rato, salvo que lo hayas plegado o desplegado tú (hasta que recargues). Los canales nuevos salen arriba. Recargar la página empieza limpio: los canales que ya estaban cerrados no salen (un botón al final los muestra) y lo plegado a mano se olvida. Pulsando el id de un canal (junto al estado) se copia el content id completo. El botón de arriba a la derecha (◐ sistema, ☀ claro, ☾ oscuro) cambia el tema y el navegador lo recuerda. Un peer que se va sigue en la lista, atenuado y en su sitio, con `left 12 s ago`, durante 30 s (`server.status_gone`): lo de debajo no salta en cada refresco y ves quién se fue. Las filas no cambian de orden; los peers nuevos se añaden al final. Si aceclient deja de responder, la página conserva lo último que mostró y lo avisa arriba. Mientras tengas texto seleccionado no se redibuja, para que puedas copiarlo. `/status.json` da lo mismo como datos. Se recuerdan los últimos `server.status_closed` canales cerrados (10). Muestra las IPs de los peers: si el servidor escucha en `0.0.0.0`, cualquiera de tu LAN puede verlas.

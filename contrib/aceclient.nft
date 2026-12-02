@@ -10,7 +10,7 @@
 #   192.168.1.0/24  your LAN (the machines that play from aceclient)
 #   10.253.0.0/24   your own WireGuard network (devices away from home that play
 #                   from aceclient); leave it out if you have none
-#   0xca6c          FwMark in the WireGuard .conf (51820): see the README
+#   0xca6c          FwMark in the WireGuard .conf (51820): see docs/vpn.md
 
 # start from scratch every time it is loaded
 table inet aceclient

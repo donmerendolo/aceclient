@@ -1,0 +1,64 @@
+# aceclient
+
+A minimal Ace Stream client for **live** channels, without the official engine. Its only dependency is `cryptography`.
+
+> **Disclaimer.** aceclient is an independent project, not affiliated with Ace Stream or its authors. It hosts, links and indexes no content: it only speaks the Ace Stream protocol. You are responsible for what you watch and share. Like any P2P client, aceclient uploads what it downloads to other peers, and without a VPN your IP is visible to all of them.
+
+The full documentation is in Spanish: [README](README.md) and [`docs/`](docs/). This page covers the essentials.
+
+## Install
+
+```bash
+uv tool install git+https://github.com/donmerendolo/aceclient
+```
+
+## Use
+
+```bash
+aceclient <content_id>                             # opens it in mpv, vlc or ffplay
+aceclient <content_id> --player "vlc --fullscreen -"
+aceclient <content_id> | mpv -                     # to stdout
+aceclient acestream://<content_id> --http 6878     # http://127.0.0.1:6878/
+aceclient channel.acelive -o out.ts                # a local .acelive or a URL
+```
+
+From a terminal, with no `-o` and no pipe, aceclient opens the first of `mpv`, `vlc` and `ffplay` it finds and streams into it; closing the player ends aceclient. `--player`, or `player` under `[stream]` in the config file, picks another one; it has to read the stream from its stdin, usually with `-`. `-o -` writes to stdout even when it is a terminal.
+
+`-v` / `-vv` turn the log on, `--peer HOST:PORT` adds a peer by hand, and `aceclient --check <content_id>` says whether Ace's index lists a channel as live.
+
+### Server mode (engine-compatible: Dispatcharr, IPTV players)
+
+```bash
+aceclient --http 6878
+# http://127.0.0.1:6878/ace/getstream?id=<content_id>
+```
+
+- Each channel opens on demand and is shared by everyone watching it. It closes 30 s after the last viewer leaves (`server.idle_close`).
+- The `200 OK` goes out with the first video. A channel that dies first answers `503`, so Dispatcharr can fail over to its next stream.
+- It listens on `127.0.0.1` only. Add `--bind 0.0.0.0` to reach it from your LAN or from Docker.
+- Only content ids are accepted in `id=`; anything else gets `400`.
+- `/ace/playlist/<name>.m3u` serves your M3U lists with only the channels Ace's index lists as live, and `/status` shows what every open channel and its peers are doing. See [`docs/servidor.md`](docs/servidor.md).
+
+## Configuration
+
+```bash
+aceclient -c config.toml --http 6878
+```
+
+[`config.example.toml`](config.example.toml) lists every setting with its default, and every one is optional. Command-line flags win over the file. The file is re-read when it changes, without a restart, except `server.port` and `server.bind`.
+
+To send all of aceclient's traffic through a WireGuard VPN, accept incoming peers through a forwarded port, or run it as a sandboxed systemd service, see [`docs/vpn.md`](docs/vpn.md).
+
+## Limits
+
+- Live channels only: no VOD, no HLS/DASH transports.
+- No DHT and no PEX.
+- Without port forwarding, peers behind NAT never reach you, so a channel with few peers may find none that has the video.
+
+## Reporting a problem
+
+Bugs go to [GitHub issues](https://github.com/donmerendolo/aceclient/issues) with `aceclient --version` and the log from `-vv`. Security issues go through [`SECURITY.md`](SECURITY.md), never a public issue. Changes in each version are in [`CHANGELOG.md`](CHANGELOG.md).
+
+## License
+
+[GPL-3.0-or-later](LICENSE).

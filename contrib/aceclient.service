@@ -1,6 +1,6 @@
 # systemd service for aceclient, as its own user and sandboxed, so that even a
 # compromised aceclient can't touch your files, reach your LAN or use your home
-# connection. Setup (see "Aislamiento" in the README):
+# connection. Setup (see "Firewall y aislamiento" in docs/vpn.md):
 #   sudo useradd --system --home-dir /var/lib/aceclient --shell /usr/sbin/nologin aceclient
 #   sudo git clone https://github.com/donmerendolo/aceclient /opt/aceclient
 #   cd /opt/aceclient && sudo env UV_PYTHON_INSTALL_DIR=/opt/aceclient/.python UV_PYTHON_PREFERENCE=only-managed "$(command -v uv)" sync --frozen --no-dev

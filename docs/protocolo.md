@@ -1,0 +1,125 @@
+# Protocolo y funcionamiento interno
+
+Cómo habla aceclient con Ace Stream y cómo decide qué pedir a quién. Para quien quiera entender o tocar el código; para usarlo no hace falta.
+
+## Protocolo (engine 3.2.11)
+
+Lo he sacado instrumentando el engine oficial (`live.so`, `Transport.so`, `CoreApp.so`, que son Cython con las cadenas ofuscadas) y validado contra él en local: un nodo emisor oficial (`--stream-source-node`), un cliente oficial y este cliente.
+
+### content_id → transport file
+
+- `content_id`: id publicado del canal; la respuesta de `gettorrent` se da por buena si su firma (`sig`) y el nonce `r` cuadran, o si el fichero hashea al id. Ojo: no es una autenticación real. La clave de la firma viaja en todos los engines y va por HTTP sin cifrar (los servidores tienen el HTTPS con el certificado caducado), así que alguien en el camino (la salida de la VPN, por ejemplo) podría colar otro fichero. Sería grave solo en canales sin firma (`authmethod` no RSA): en los firmados, las piezas se verifican con la clave pública, que forma parte del infohash.
+- `GET http://s{1,2,3}.torrentstream.{info,net,org}/gettorrent?_n=3.2.11&_p=linux&_r=<rand>&_v=3021100&pid=<content_id>&_s=<firma>`
+  - `_s = sha1("k=v#k=v#..." (claves ordenadas) + REQUEST_SECRET)`.
+- Respuesta: `<response sig=".." r="<_r>"><torrent>base64(acelive)</torrent><checksum>sha1(acelive)</checksum></response>`. El `checksum` no es el content id y no prueba nada: viene en la misma respuesta. El fichero devuelto tampoco hashea al content id (el id es del fichero publicado, no de esta copia).
+  - `sig = sha1(xml_sin_el_atributo_sig + RESPONSE_SECRET)`.
+
+### Transport file (`.acelive`)
+
+- `b"AceStreamTransport\x00\x02"` seguido de `AES-128-CBC(bencode(dict))` con clave e IV fijos (están en el código) y padding PKCS#7.
+- Claves: `name, authmethod (RSA), pubkey (DER), piece_length, chunk_length, bitrate, trackers, ...`
+- `infohash = sha1(bencode([[k, v], ...]))` sobre `name, authmethod, pubkey, piece_length, chunk_length, bitrate` y, si están presentes, `premium, commerce, provider_key, sharing, private, license`, en ese orden. Los trackers no entran en el hash.
+
+### Trackers
+
+Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con el infohash de arriba.
+
+### Wire protocol
+
+- Handshake: `\x11AceStreamProtocol` + 8 bytes a cero + infohash + peer_id (`R30------` + 11 caracteres). Cuando es el engine el que conecta, manda el peer_id solo después de recibir nuestro handshake.
+- Mensajes: `<u32 len><u8 id><payload>`.
+
+| id | mensaje | payload |
+|---|---|---|
+| 0x14 | EXTEND | `\x00` + bencode(dict) firmado (ver abajo). **Obligatorio**: sin él el peer cierra la conexión |
+| 0x02 / 0x03 | INTERESTED / NOT_INTERESTED | — |
+| 0x00 / 0x01 | CHOKE / UNCHOKE | — |
+| 0x08 | CANCEL | `u64 pieza, u16 chunk` |
+| 0x0a | LOST | `u64 pieza` (o varias): el peer la ha sacado de su ventana |
+| 0x05 | BITFIELD | `u64 primera_pieza, u32 n, bits (MSB primero)` |
+| 0x04 | HAVE | `u64 pieza` |
+| 0x06 | REQUEST | `u64 pieza, u16 chunk` |
+| 0x07 | PIECE | `u64 pieza, f64 timestamp, u16 chunk, datos` |
+| 0x22 / 0x23 | PING / PONG | `u32 seq, u32 n`; el PONG repite esos 8 bytes y añade `n` bytes de relleno (medida de ancho de banda) |
+| 0x0b | MYINFO | dict bencode con claves de una letra, cada segundo; tras el primero solo van las que cambian. Ver la tabla de abajo. aceclient manda el suyo imitando al cliente oficial, usa `u` para reconocer al emisor y `r` para ver si un peer sabe de piezas más nuevas que las que nos ha anunciado |
+| 0x0c, 0x24 | PEERS, BROADCAST_V2 | se ignoran |
+
+- aceclient manda el mismo EXTEND que el engine oficial como descargador: `ace_metadata_version`, `lsp`, `m` (`ut_metadata`), `mi` (estadísticas), `nt`, `p`, `platform`, `pv`, `stream_statuses`, `ts`, `tt`, `v` y `yourip` (la IP del otro peer tal como la vemos).
+- Firma del EXTEND: el dict incluye `node_id` (clave pública Ed25519) y `signature`. Primero se pone `signature = 64 bytes a cero` y se hace el bencode. La firma es `ed25519(sha256(bencode))`, y se sustituye en el bencode en el lugar del placeholder. Con `{m, v, pv}` más la firma basta.
+- Pieza = `piece_length` bytes, que son `contenido TS (piece_length - 96)` + firma RSA-768 PKCS#1 v1.5 de `sha1(contenido)`. Concatenando los contenidos en orden sale el MPEG-TS continuo; la salida arranca en el primer paquete TS alineado.
+
+## Ritmo del emisor
+
+El bitrate que declara el canal suele no ser el real. aceclient mide el ritmo con la hora a la que el emisor hizo cada pieza (va en cada mensaje PIECE): tiempo entre piezas hechas en el último minuto de su reloj (`stream.pace_window`), y lo sigue midiendo todo el rato. Así una ráfaga (un emisor recuperando lo que se le atascó) y la pausa de antes se compensan, en vez de que la primera medida se quede para siempre. De ese ritmo salen cuántas piezas son `start_behind`, los umbrales de parón y los segundos de `peers.lagging`. Solo cuentan las piezas que pedimos y cuya firma es buena, y nunca una hora del futuro (la hora no va firmada): un peer no puede falsear el ritmo con un PIECE inventado. Si el emisor reinicia con otra numeración de piezas, el ritmo se vuelve a medir con la nueva.
+
+## De qué emisor sale cada canal
+
+El nombre que un canal tiene en su fichero de transporte es el que le puso quien lo emite al arrancar el stream, y suele llevar su marca (`elcano.top`, `shickat.online`, `--> NEW ERA`…); el de una lista M3U es el que eligió quien hizo la lista. `contrib/sources.py` compara los dos para los canales que aceclient ya ha resuelto (los de `/var/lib/aceclient/transports`), lista por lista, y cuenta de qué emisor salen los canales de cada una. Lee de la entrada un listado de las listas (líneas `<content id>  <nombre>` bajo cabeceras `<lista>: …`) y, si va también, el log, del que saca la dirección del emisor de cada canal:
+
+```bash
+/opt/aceclient/contrib/sources.sh
+```
+
+que equivale a:
+
+```bash
+{ acemaster list -a; sudo journalctl -u aceclient --no-pager -o cat; } \
+  | sudo -u aceclient /opt/aceclient/.venv/bin/python /opt/aceclient/contrib/sources.py
+```
+
+Sin listado agrupa los canales por la clave con la que firma su emisor. Cada stream tiene la suya, así que dos canales con la misma clave son el mismo stream publicado otra vez con otro content id.
+
+## Reparto de piezas
+
+Como el motor oficial (los nombres de sus métodos en `live.so`, y el descargador de torrents de Ace, que sí se puede leer, siguen este esquema):
+
+- se piden las piezas de los próximos `stream.start_behind` + `peers.backlog` segundos (cuántas piezas son sale del ritmo medido del emisor), así que al abrir el canal se pide todo el colchón de una vez;
+- cada pieza se pide a un solo peer: al que, por lo rápido que ha entregado en los últimos 5 s (`peers.rate_window`), la tendría antes;
+- cada peer tiene pedidas tantas piezas, y tantos trozos de 16 KB a la vez, como entrega en 2 s (`peers.backlog`; basta con cubrir lo que tarda en volver una petición, y más solo deja piezas atascadas en un peer que se vuelve lento), y al menos una pieza y dos trozos (`peers.min_pieces`, `peers.min_inflight`). Lo que un peer tiene pendiente de mandarnos también retrasa sus avisos de piezas nuevas (HAVE, MYINFO), que van detrás por la misma conexión; con un peer lento y muchas peticiones, el directo parecería parado aunque no lo esté: un peer nuevo, del que no se sabe nada, se toma por tan rápido como el del medio, para que pueda demostrar lo que hace;
+- la pieza que toca reproducir se pide también a otro peer (lo que falte de ella, el primero en su cola), y al que llegue después se le cancela, cuando lleva más de medio segundo (`peers.urgent_min`) y lo que le queda tardaría el doble (`peers.urgent_factor`) en su peer que en el mejor de los otros, o cuando ya tarda el doble de lo que ese peer suele tardar: es relativo, así que a un peer lento no se le espera solo por ser lento, y a uno rápido no se le quita la pieza por una décima;
+- a un peer que tarda (se le acaba el tiempo, `peers.request_timeout`, o se le adelanta otro) le sube un contador; si llega a 10 seguidas (`peers.kick_slow`) y hay otros peers con piezas, se le cuelga. Nunca al emisor.
+
+Un peer rápido que deja de entregar ve bajar su velocidad medida y recibe menos.
+
+
+## Simulación del reparto
+
+`contrib/simulate.py` prueba el planificador contra peers y emisores estocásticos: velocidades que alternan entre buena y congestionada (cadena de Markov de dos estados), latencia, choke y unchoke en tiempos exponenciales, peers que dicen tener piezas y no las mandan, y pausas del emisor tras las que manda de golpe lo retenido. Lo que decide es el código real de aceclient (`Peer` y `Swarm`) sobre un reloj simulado. Para cada escenario y cada variante de ajustes da el tiempo hasta empezar a reproducir, los parones por hora, los segundos parados, los bytes duplicados y los peers colgados:
+
+```bash
+uv run python contrib/simulate.py --runs 12 --minutes 10
+uv run python contrib/simulate.py --only pauses --variants default "backlog 4 (old)"
+```
+
+Con las pausas del emisor no hay ajuste del reparto que ayude: solo el colchón. Con pausas de media $d$ segundos y un colchón de $B$, cada pausa para la imagen con probabilidad $e^{-B/d}$, y después de un parón el colchón crece hasta lo que duró la pausa. La simulación coincide con ese modelo.
+
+## Claves de MYINFO
+
+Los nombres salen del propio motor oficial: en el laboratorio, un aceclient mandó un valor distinto en cada clave (`a`=1000 … `u`=1020) a un cliente oficial, y un hilo dentro de ese cliente llamó a los métodos `get_*` de su objeto de conexión (`live.ConnecterConnection`) para ver cuál devolvía cada valor. El comportamiento se midió aparte, con el emisor y el cliente oficiales frente a la API de estadísticas del cliente.
+
+| Clave | Método del motor | Emisor | Cliente/repetidor | Qué se ha visto |
+|---|---|---|---|---|
+| `a` | `get_external_accessible` | 1 | 1 | Se puede conectar con él desde fuera |
+| `b` | `get_external_down_rate` | 0 | varía | Bajada en bytes/s (= `speed_down` ×1000 de la API) |
+| `c` | `get_external_up_rate` | varía | varía | Subida en bytes/s (= `speed_up` ×1000) |
+| `d` | `get_external_max_up_rate` | 0 | varía | Subida máxima |
+| `e` | `get_external_max_session_up_rate` | máx. de `c` | máx. de `c` | Subida máxima de la sesión |
+| `f` | `get_external_upload_rating` | 0 | 1 → 0 | Valoración de su capacidad de subida |
+| `g` | `get_remote_position` | = directo | pieza de arranque | Posición de reproducción que anuncia. **Los peers solo nos anuncian (HAVE) piezas dentro de su ventana (`h`) desde esta posición**: si queda más de `h` piezas por detrás, dejan de anunciarnos piezas nuevas (comprobado: 780 por detrás va bien, 870 no) |
+| `h` | `get_remote_live_window_size` | 823 | ~110, +1/s | Tamaño de su ventana del directo, en piezas. En el emisor, 900 s (su `--timeshift` por defecto) al bitrate declarado: 900 × 60000 / 65536 = 823 |
+| `i` / `j` | `get_external_min_piece` / `…max_piece` | | | Pieza más antigua / más nueva que ofrece |
+| `k` | `get_distance_from_source` | -1 | 0 conectado al emisor | Saltos hasta el emisor |
+| `l` | `get_ping_from_source` | -1 | 11-43 s → ~1 s | "Ping" hasta el emisor, en ms (no es la antigüedad de las piezas, que llegan ~10 ms después de terminarse) |
+| `m` | `get_time_from_source` | -1 | -1 | Tiempo hasta el emisor |
+| `n` | `get_remote_peer_type` | 0 | 0 → 1 | Tipo de peer |
+| `o` | `get_remote_dedicated_download_rate` | 0 | 0 | Bajada "dedicada" |
+| `p` | `get_remote_channel_download_rate` | varía | varía | Bajada del canal; cambia cada 10-20 s (va con los PING) |
+| `q` | (sin método) | 1 | 1 | 0 en un solo mensaje cada 10 s |
+| `r` | `get_lsp` | = `j` | `j` o `j+1` | Última pieza del emisor (*last source piece*) que conoce |
+| `s` | `get_download_window_end` | = `j` | | Fin de su ventana de descarga |
+| `t` | `get_external_manifest_access_mode` | -1 | -1 | Modo de acceso al manifiesto (HLS) |
+| `u` | (sin método) | 1 | no está | Solo el emisor; el motor lo ve como `node_type` 2 (los demás, 1) |
+
+Hasta la versión de octubre de 2026, aceclient mandaba en `g` la pieza por la que empezó, como parece hacer el cliente oficial, y nunca la actualizaba. Tras reproducir `h` piezas (823: unos 7 min en un canal de 0,5 s por pieza, 15 min en uno de 1 s), los peers dejaban de anunciarnos piezas y el canal se paraba para siempre. Reproducido en el laboratorio sin forzar nada: se atascó justo 823 piezas después de empezar. Ahora `g` es la pieza que toca reproducir. `q` y `u` no los lee ningún método: con `q=0` o `u=1` no cambia nada en el motor (ni su `node_type`, que sale de otro sitio).
+
+Tras el primer mensaje solo van las claves que cambian; `k`, `n`, `o`, `p` y `q` llegan además en uno corto al conectar. aceclient manda el suyo con sus valores reales (`a` según si escucha en el puerto reenviado, `g` la pieza que toca reproducir, `k` según sus peers, `c`/`d`/`e` a 0 porque no sube, `r` la pieza más nueva que conoce, `s` la más lejana que pide), y los mismos en las estadísticas del handshake (EXTEND `mi`, que usa estos mismos nombres), usa `u` para reconocer al emisor y `r` para saber si un peer conoce piezas más nuevas que las que nos ha anunciado.

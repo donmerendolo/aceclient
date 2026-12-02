@@ -1,0 +1,42 @@
+# Contribuir
+
+## Desarrollo
+
+```bash
+uv run ruff check && uv run ruff format --check
+uv run pytest
+```
+
+Los tests (`tests/`, uno por módulo: `test_swarm.py` prueba `swarm.py`, y así) cubren lo que parsea datos de fuera (mensajes de peers, respuestas de `gettorrent`, URLs, el `id=` del servidor, las listas, el MPEG-TS), el planificador y el ritmo, la reproducción (arranque, saltos, resincronización, cambio de numeración), el diagnóstico de parones, MYINFO, la subida, el reenvío de puertos, `/status` y los estados de cada máquina (`Swarm.phase`, `Output.state`). Se ejecutan con `uv run pytest`.
+
+El laboratorio (`lab/`) prueba el conjunto contra el engine oficial, todo en `127.0.0.1`: emite un vídeo de prueba, aceclient lo reproduce y se compara byte a byte (también con el emisor congelado a mitad, y con un cliente oficial que solo puede recibirlo a través de aceclient). `lab/run.sh` lo descarga, comprueba su SHA-256 y lo ejecuta con un Python 3.10 que pone uv; tarda unos 5 minutos. Ejecuta el engine oficial, así que hazlo en una máquina de pruebas. Detalles en [`lab/README.md`](lab/README.md).
+
+Código en `src/aceclient/`:
+
+| módulo | qué hace |
+|---|---|
+| `cli.py` | argumentos, `--check`, salida a stdout/fichero |
+| `config.py` | ajustes por defecto, `-c config.toml` y su recarga en caliente |
+| `server.py` | servidor HTTP compatible con el engine |
+| `channel.py` | un canal abierto y el reparto del stream a sus clientes |
+| `swarm.py` | descarga de un stream: coordina las piezas siguientes, qué numeración seguir, saltos y resincronización, lo que contamos de nosotros a los peers (MYINFO), líneas de estado y cuándo darlo por muerto |
+| `schedule.py` | qué pieza pedir a qué peer, perseguir las que llegan tarde, montar piezas con sus trozos |
+| `stall.py` | parones: detectarlos, decir de quién es la culpa, reconectar para distinguir conexiones dormidas de un emisor parado |
+| `pace.py` | el ritmo real del emisor, por la hora a la que hizo cada pieza |
+| `upload.py` | subida: piezas guardadas para dar, quién recibe (choker) y límite de velocidad |
+| `connections.py` | peers: trackers, conectar, aceptar entrantes, reintentos y los buenos de otras veces |
+| `peer.py` | conexión con un peer (wire protocol) |
+| `trackers.py` | anuncios HTTP y UDP (BEP 15) |
+| `listen.py` | port forwarding por NAT-PMP y peers entrantes |
+| `transport.py` | ficheros `.acelive` y resolución de content ids |
+| `index.py` | índice de canales vivos de Ace |
+| `playlist.py` | listas M3U filtradas a los canales vivos |
+| `resolver.py` | resolución de los content ids de las listas, compartida entre todas: caché, pausas y transportes en segundo plano |
+| `status.py` | la página `/status`: los eventos y datos en vivo de cada canal |
+| `ts.py` | MPEG-TS: primer fotograma clave, repeticiones del emisor y saltos de tiempo |
+| `net.py` | dirección de salida (`vpn.source`) y HTTP/UDP para trackers, resolución e índice |
+| `bencode.py` | bencode |
+
+## Ideas pendientes
+
+- PEX: aprovechar el mensaje `PEERS` (0x0c) para descubrir más peers. Hace falta descifrar su formato binario.

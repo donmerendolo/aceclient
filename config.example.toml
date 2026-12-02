@@ -184,15 +184,15 @@ retry_after = 60.0
 [vpn]
 # local address all traffic leaves from (peers, trackers, content
 # id resolution, Ace's index), e.g. "10.2.0.2" for a WireGuard
-# interface; "" for the default route. See the README.
+# interface; "" for the default route. See docs/vpn.md.
 source = ""
 # ask the VPN for a forwarded port (NAT-PMP, ProtonVPN) and accept
-# incoming peers on it, at `source`. See the README.
+# incoming peers on it, at `source`. See docs/vpn.md.
 port_forwarding = false
 # the VPN's NAT-PMP gateway (ProtonVPN: 10.2.0.1)
 gateway = "10.2.0.1"
 # local port incoming peers are forwarded to; 0: any free one. A fixed
-# one lets the firewall open just that port on the tunnel (see the README)
+# one lets the firewall open just that port on the tunnel (see docs/vpn.md)
 listen_port = 0
 # connect to peers through `source` as well; false: directly (only
 # trackers, resolution, the index and incoming peers use the VPN)

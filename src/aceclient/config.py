@@ -167,7 +167,7 @@ class Index:
 @dataclass
 class Vpn:
     # local address all traffic leaves from (peers, trackers, content id
-    # resolution, Ace's index); "" for the default route. See the README.
+    # resolution, Ace's index); "" for the default route. See docs/vpn.md.
     source: str = ""
     # ask the VPN gateway for a forwarded port (NAT-PMP, as ProtonVPN does) and
     # accept incoming peers on it, at `source`
@@ -175,7 +175,7 @@ class Vpn:
     peers: bool = True  # connect to peers through `source` too; false: directly
     gateway: str = "10.2.0.1"
     # local port incoming peers are forwarded to; 0: any free one. A fixed one
-    # lets the firewall open just that port on the tunnel (see the README)
+    # lets the firewall open just that port on the tunnel (see docs/vpn.md)
     listen_port: int = 0
     # seconds a forwarded port is asked for; it is renewed at half of what the
     # gateway grants (RFC 6886)

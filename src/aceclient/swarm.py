@@ -26,7 +26,7 @@ from .upload import Uploads, rate
 
 log = logging.getLogger("ace")
 
-# MYINFO keys, named after the official engine's getters for them (see the README)
+# MYINFO keys, named after the official engine's getters for them (see docs/protocolo.md)
 MYINFO_KEYS = dict(
     zip(
         "abcdefghijklmnopqrst",
@@ -185,7 +185,7 @@ class Swarm:
     def own_stats(self):
         """What we tell peers about ourselves: in the handshake (EXTEND "mi", by
         name) and every second in MYINFO (by letter, see MYINFO_KEYS). Names are
-        the official engine's own; what each one does is in the README."""
+        the official engine's own; what each one does is in docs/protocolo.md."""
         last = self.pieces.next - 1 if self.pieces.next is not None else -1
         first = self.start_piece if self.start_piece is not None else -1
         newest = self.newest if self.newest is not None else last
