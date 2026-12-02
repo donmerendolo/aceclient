@@ -7,7 +7,7 @@ import pytest
 from aceclient import transport
 from aceclient.transport import UnknownContentId, content_id, resolve_content_id
 
-CID = "1e7f5efc1913efaf7042a9b1a49d1f9adc5bc187"
+CID = "0123456789abcdef0123456789abcdef01234567"  # made up
 
 
 def test_content_id():

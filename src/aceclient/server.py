@@ -18,6 +18,7 @@ from .transport import content_id
 log = logging.getLogger("ace")
 
 STATUS_PATHS = ("/status", "/status.json", "/status/status.json")
+HEAD_TIMEOUT = 10.0  # seconds a client has to send its request line and headers
 OK_VIDEO = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
 
 
@@ -45,7 +46,9 @@ class Request:
 
     async def head(self):
         """(method, split URL) of the request line."""
-        request = (await self.reader.readuntil(b"\r\n\r\n")).decode(errors="replace")
+        # a client that never finishes its request must not hold a connection forever
+        head = await asyncio.wait_for(self.reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT)
+        request = head.decode(errors="replace")
         method, target = request.split()[:2]
         url = urllib.parse.urlsplit(target)
         if url.path.rstrip("/") in STATUS_PATHS:

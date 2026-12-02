@@ -1,4 +1,10 @@
+import asyncio
 import os
+import sys
+import time
+from types import SimpleNamespace
+
+import pytest
 
 from aceclient import cli
 
@@ -13,3 +19,18 @@ def test_player_cmd(monkeypatch):
     assert cli.player_cmd(given) == expected
     installed.clear()
     assert cli.player_cmd(None) is None
+
+
+def test_closing_the_player_ends_a_stalled_channel_at_once():
+    class Stalled:  # a channel that has nothing to write
+        async def consume(self, send):
+            await asyncio.sleep(60)
+
+    async def go():
+        chan = SimpleNamespace(out=Stalled(), task=asyncio.sleep(60))
+        await cli.play(chan, None, [sys.executable, "-c", "pass"])  # exits at once
+
+    t0 = time.monotonic()
+    with pytest.raises(BrokenPipeError):
+        asyncio.run(go())
+    assert time.monotonic() - t0 < 10

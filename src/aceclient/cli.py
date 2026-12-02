@@ -6,12 +6,13 @@
 
 Opens a player (mpv, vlc or ffplay; --player to choose) and streams into it.
 Piped or with -o, writes the MPEG-TS stream there instead.
-Protocol notes in the project README.
+Docs: https://github.com/donmerendolo/aceclient
 """
 
 import argparse
 import asyncio
 import contextlib
+import importlib.metadata
 import logging
 import os
 import re
@@ -82,7 +83,6 @@ async def play(chan, output, player=None):
     if to_file:
         f = await asyncio.to_thread(open, output, "wb")
     elif player:
-        # closing the player ends aceclient: the next write is a BrokenPipeError
         proc = await asyncio.to_thread(subprocess.Popen, player, stdin=subprocess.PIPE)
         f = proc.stdin
     else:
@@ -92,9 +92,16 @@ async def play(chan, output, player=None):
         f.write(data)
         f.flush()
 
+    async def player_closed():
+        # at once, not at the next write: a stalled channel may write nothing for long
+        await asyncio.to_thread(proc.wait)
+        raise BrokenPipeError("player closed")
+
     try:
         await asyncio.gather(
-            chan.task, chan.out.consume(lambda data: asyncio.to_thread(write, data))
+            chan.task,
+            chan.out.consume(lambda data: asyncio.to_thread(write, data)),
+            *([player_closed()] if proc else []),
         )
     finally:
         if to_file:
@@ -178,6 +185,11 @@ def main():
         help="just report whether these channels are in Ace's index of live channels",
     )
     ap.add_argument("-v", "--verbose", action="count", default=0)
+    ap.add_argument(
+        "--version",
+        action="version",
+        version=f"%(prog)s {importlib.metadata.version('aceclient')}",
+    )
     args = ap.parse_args()
 
     override = overrides(args)
