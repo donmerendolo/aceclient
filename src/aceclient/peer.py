@@ -265,14 +265,15 @@ class Peer:
             self.pump()
             return done
         if k == HAVE:
-            self.have.add(struct.unpack(">Q", m[1:9])[0])
+            if len(self.have) < cfg.peers.max_bitfield:  # else a flood fills memory
+                self.have.add(struct.unpack(">Q", m[1:9])[0])
         elif k == LOST:  # never ask for these again
             for i in range(1, len(m) - 7, 8):
                 self.have.discard(struct.unpack(">Q", m[i : i + 8])[0])
         elif k == BITFIELD:
             first, count = struct.unpack(">QI", m[1:13])
             bits = m[13:]
-            if count > len(bits) * 8 or count > cfg.peers.max_bitfield:
+            if count > len(bits) * 8 or count > cfg.peers.max_bitfield - len(self.have):
                 return False  # malformed or absurd: ignore rather than drop the peer
             self.have.update(
                 first + i for i in range(count) if bits[i >> 3] & (0x80 >> (i & 7))

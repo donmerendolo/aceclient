@@ -138,7 +138,7 @@ class Peers:
     # pieces differently (a channel can have several sources)
     numbering_span: float = 600.0
     max_message: int = 1 << 21  # largest peer message accepted, bytes
-    max_bitfield: int = 1 << 16  # pieces a BITFIELD may list
+    max_bitfield: int = 1 << 16  # pieces a peer may say it has (BITFIELD and HAVE)
     min_ping_interval: float = 5.0  # peers PING every ~10 s; more often is abuse
     max_incoming_handshakes: int = 64  # incoming connections still handshaking
     keepalive: float = 30.0  # seconds between keep-alives we send

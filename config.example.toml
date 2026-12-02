@@ -149,7 +149,7 @@ edge_outlier = 30.0
 numbering_span = 600.0
 # largest peer message accepted, bytes
 max_message = 2097152
-# pieces a BITFIELD may list
+# pieces a peer may say it has (BITFIELD and HAVE)
 max_bitfield = 65536
 # peers PING every ~10 s; more often than this is abuse
 min_ping_interval = 5.0

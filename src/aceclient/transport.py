@@ -11,7 +11,7 @@ import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
 
-from cryptography.exceptions import InvalidSignature
+from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
@@ -56,6 +56,20 @@ RESPONSE_SECRET = b'CNVU\\\\w5S/HGg"pSzY&O"`uGCD18\\x0cfS|h2H4eJBihWumSD7zSv;8,=
 
 class Transport:
     def __init__(self, raw):
+        # any malformed file is a ValueError: callers take that as "not a usable
+        # stream", not as the servers failing (which pauses all resolving)
+        try:
+            self.parse(raw)
+        except (
+            KeyError,
+            TypeError,
+            IndexError,
+            AttributeError,
+            UnsupportedAlgorithm,
+        ) as e:
+            raise ValueError(f"malformed transport file: {e!r}") from e
+
+    def parse(self, raw):
         if not raw.startswith(TRANSPORT_MAGIC):
             raise ValueError("not an AceStreamTransport v2 file")
         dec = Cipher(algorithms.AES(TRANSPORT_KEY), modes.CBC(TRANSPORT_IV)).decryptor()

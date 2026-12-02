@@ -45,6 +45,19 @@ def test_unreachable_servers_are_not_unknown(monkeypatch):
     assert not isinstance(e.value, UnknownContentId)
 
 
+def test_malformed_transport_file_is_a_value_error():
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    body = transport.bencode({"piece_length": 65536})  # no chunk_length, bitrate
+    body += bytes([16 - len(body) % 16]) * (16 - len(body) % 16)
+    enc = Cipher(
+        algorithms.AES(transport.TRANSPORT_KEY), modes.CBC(transport.TRANSPORT_IV)
+    ).encryptor()
+    raw = transport.TRANSPORT_MAGIC + enc.update(body) + enc.finalize()
+    with pytest.raises(ValueError, match="malformed"):
+        transport.Transport(raw)
+
+
 def test_transport_kept_after_first_resolution(monkeypatch, tmp_path):
     raw = (Path(__file__).parent / "data" / "test.acelive").read_bytes()
     calls = []

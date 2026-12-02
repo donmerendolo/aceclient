@@ -31,6 +31,8 @@ def bdecode(data):
             ), i + 1
         j = data.index(b":", i)
         n = int(data[i:j])
+        if n < 0 or j + 1 + n > len(data):  # a negative length would loop forever
+            raise ValueError(f"bad string length {n} at {i}")
         return data[j + 1 : j + 1 + n], j + 1 + n
 
     return dec(0)[0]

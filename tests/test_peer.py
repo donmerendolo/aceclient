@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from aceclient.config import cfg
-from aceclient.peer import BITFIELD, PING, Peer
+from aceclient.peer import BITFIELD, HAVE, PING, Peer
 
 
 def peer(bitrate=100_000):
@@ -39,6 +39,14 @@ def test_huge_bitfield_is_ignored_fast():
     p.on_message(bitfield(0, len(data) * 8, data))
     assert time.monotonic() - t0 < 0.1
     assert p.have == set()
+
+
+def test_have_flood_is_capped(monkeypatch):
+    monkeypatch.setattr(cfg.peers, "max_bitfield", 100)
+    p = peer()
+    for i in range(1000):
+        p.on_message(bytes([HAVE]) + struct.pack(">Q", i))
+    assert len(p.have) == 100
 
 
 def ping(size, seq=1):
