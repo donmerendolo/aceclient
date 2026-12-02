@@ -4,6 +4,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-02
+
 Primera versión pública.
 
 ### Añadido
