@@ -15,7 +15,7 @@ import os
 import threading
 import time
 
-from .config import ago, cfg, write_atomic
+from .config import ago, cfg, state_path, write_atomic
 from .transport import (
     Transport,
     UnknownContentId,
@@ -29,8 +29,7 @@ log = logging.getLogger("ace")
 def cache_file():
     if cfg.playlists.cache_file:
         return cfg.playlists.cache_file
-    state = os.environ.get("STATE_DIRECTORY", "").split(":")[0]
-    return os.path.join(state, "infohashes.json") if state else None
+    return state_path("infohashes.json")
 
 
 class Resolver:

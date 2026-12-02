@@ -271,7 +271,9 @@ def ago(secs):
 def state_path(name):
     """A file in the state directory systemd gives us (StateDirectory=), or None:
     without one, what would go there lives in memory only."""
-    state = os.environ.get("STATE_DIRECTORY", "").split(":")[0]
+    # systemd separates several directories with ":"; os.pathsep is ";" on Windows,
+    # whose paths have a ":" of their own (C:\...)
+    state = os.environ.get("STATE_DIRECTORY", "").split(os.pathsep)[0]
     return os.path.join(state, name) if state else None
 
 
