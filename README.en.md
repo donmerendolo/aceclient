@@ -3,7 +3,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-dark.png">
-    <img src="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-light.png" width="80%" alt="aceclient's /status page: a channel playing, its peers and its log">
+    <img src="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-light.png" width="100%" alt="aceclient's /status page: a channel playing, its peers and its log">
   </picture>
 </p>
 
