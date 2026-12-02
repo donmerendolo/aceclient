@@ -106,7 +106,7 @@ start_emitter() {
 aceclient() {
 	local secs=$1 out=$2
 	shift 2
-	(cd "$REPO" && timeout "$secs" uv run -q aceclient "$@" "$ACELIVE" -o "$out" -v \
+	(cd "$REPO" && timeout "$secs" uv run -q --frozen aceclient "$@" "$ACELIVE" -o "$out" -v \
 		>"$RUN/aceclient.log" 2>&1)
 }
 
