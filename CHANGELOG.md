@@ -1,0 +1,22 @@
+# Cambios
+
+Los cambios de cada versión que se notan al usar aceclient. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Semantic Versioning](https://semver.org/lang/es/).
+
+## [Unreleased]
+
+Primera versión pública.
+
+### Añadido
+
+- Reproduce canales live de Ace Stream sin el engine oficial, a partir de un content id, un enlace `acestream://` o un `.acelive` (fichero o URL).
+- Desde la terminal abre el reproductor (`mpv`, `vlc` o `ffplay`, u otro con `--player` o `stream.player`) y termina al cerrarlo; con `|` o `-o`, escribe el MPEG-TS ahí.
+- Modo servidor compatible con el engine (`/ace/getstream?id=`): un canal compartido entre todos los que lo ven, el `200` con el primer vídeo y `503` si el canal muere antes, y cada espectador empieza en un fotograma clave.
+- Listas M3U con solo los canales vivos según el índice de Ace (`/ace/playlist/<nombre>.m3u`), por lista o con un patrón.
+- La página `/status`, con el estado, los peers y el log de cada canal.
+- `--check`: lo que dice el índice de Ace de uno o varios canales.
+- `--version`.
+- Configuración en TOML (`-c`), que se vuelve a leer sola cuando cambia.
+- Todo el tráfico por una VPN (`vpn.source`), peers entrantes por port forwarding NAT-PMP, y un servicio de systemd aislado en `contrib/`.
+- Subida a otros peers, como el motor oficial, con límite de velocidad (`upload`).
+- Diagnóstico de parones: cada parada dice cuánto duró y de quién fue la culpa.
+- Funciona en Linux, macOS y Windows.

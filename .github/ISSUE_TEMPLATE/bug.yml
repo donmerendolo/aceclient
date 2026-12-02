@@ -1,0 +1,38 @@
+name: Fallo / Bug
+description: aceclient hizo algo que no debía / aceclient did something it should not have
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Si es un fallo de seguridad, no lo abras aquí: usa el aviso privado de [`SECURITY.md`](https://github.com/donmerendolo/aceclient/blob/main/SECURITY.md).
+        If this is a security issue, do not file it here: see [`SECURITY.md`](https://github.com/donmerendolo/aceclient/blob/main/SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Versión / Version
+      description: "`aceclient --version`"
+    validations:
+      required: true
+  - type: dropdown
+    id: os
+    attributes:
+      label: Sistema / OS
+      options: [Linux, Windows, macOS, Docker, Otro / Other]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: Qué pasó / What happened
+      description: Qué ejecutaste, qué esperabas y qué pasó. / What you ran, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (`-vv`)
+      description: |
+        Ejecútalo otra vez con `-vv` y pega el log. Revísalo antes: lleva los content ids que abriste, las IPs de los peers y, con port forwarding, tu IP pública de la VPN.
+        Run it again with `-vv` and paste the log. Read it first: it holds the content ids you opened, the peers' IPs and, with port forwarding, your VPN's public IP.
+      render: text

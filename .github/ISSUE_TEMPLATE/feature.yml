@@ -1,0 +1,16 @@
+name: Idea / Feature request
+description: Algo que aceclient debería hacer / Something aceclient should do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: Qué quieres hacer / What you want to do
+      description: La tarea, no la opción. / The task, not the flag.
+    validations:
+      required: true
+  - type: textarea
+    id: engine
+    attributes:
+      label: Cómo lo hace el engine oficial / How the official engine does it
+      description: Si lo sabes. / If you know.
