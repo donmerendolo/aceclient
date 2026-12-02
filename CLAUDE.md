@@ -40,7 +40,7 @@ User docs are in Spanish; code, comments, log lines and `--help` are in English.
 
 | Topic | Page |
 | --- | --- |
-| Install, use, server mode, configuration, limits | `README.md` |
+| Install, use, server mode, configuration, limits, roadmap | `README.md` |
 | The same essentials, short, in English | `README.en.md`: keep it in step when those change |
 | Index of live channels, M3U lists, `/status` | `docs/servidor.md` |
 | VPN, port forwarding, the systemd service | `docs/vpn.md` |

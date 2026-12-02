@@ -94,6 +94,17 @@ Los cambios de cada versión están en [CHANGELOG.md](https://github.com/donmere
 - Sin port forwarding (ver [VPN](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md#peers-entrantes-por-la-vpn-port-forwarding-de-protonvpn)) no acepta conexiones entrantes. Muchos peers están detrás de NAT (dan timeout), así que en canales con pocos peers puede no encontrar a nadie que tenga vídeo aunque lo haya.
 - Validado en local contra el engine oficial 3.2.11 y probado en la red real con canales que funcionan.
 
+## Hoja de ruta
+
+Ideas, sin fechas, de lo que más falta a lo más especulativo. Si te interesa alguna, coméntalo en un [issue](https://github.com/donmerendolo/aceclient/issues).
+
+- **Abrir canales por infohash** (`/ace/getstream?infohash=`), como el engine. Hoy solo acepta content ids, aunque el filtro de listas ya conserva las entradas por infohash.
+- **Emitir un canal.** La mayoría de las piezas ya existen (el formato de los `.acelive`, las firmas, servir piezas a otros peers), y el laboratorio puede comprobar que un cliente oficial lo recibe. Lo que no se puede hacer es publicarlo en el buscador de Ace: se compartiría el `.acelive`.
+- **Salida HLS** (`/ace/manifest.m3u8`), para los reproductores y navegadores que no leen MPEG-TS por HTTP.
+- **PEX:** descubrir más peers con lo que se pasan entre ellos (el mensaje `PEERS`, 0x0c). Antes hay que descifrar su formato.
+- **VOD:** vídeos bajo demanda. Es lo más grande: piezas que se guardan en disco y se verifican de otra manera, y poder saltar a cualquier punto del vídeo.
+- **DHT:** encontrar peers sin trackers. Antes hay que averiguar si el engine la usa para canales en directo.
+
 ## Licencia
 
 [GPL-3.0-or-later](https://github.com/donmerendolo/aceclient/blob/main/LICENSE).

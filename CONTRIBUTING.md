@@ -42,9 +42,7 @@ Código en `src/aceclient/`:
 | `net.py` | dirección de salida (`vpn.source`) y HTTP/UDP para trackers, resolución e índice |
 | `bencode.py` | bencode |
 
-## Ideas pendientes
-
-- PEX: aprovechar el mensaje `PEERS` (0x0c) para descubrir más peers. Hace falta descifrar su formato binario.
+Lo que falta por hacer está en la [hoja de ruta](README.md#hoja-de-ruta).
 
 ## Publicar una versión
 

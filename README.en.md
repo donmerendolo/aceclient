@@ -71,6 +71,10 @@ To send all of aceclient's traffic through a WireGuard VPN, accept incoming peer
 - No DHT and no PEX.
 - Without port forwarding, peers behind NAT never reach you, so a channel with few peers may find none that has the video.
 
+## Roadmap
+
+No dates, from most wanted to most speculative: opening channels by infohash (`/ace/getstream?infohash=`), broadcasting a channel, HLS output, PEX, VOD, and DHT. Details in the [Spanish README](https://github.com/donmerendolo/aceclient/blob/main/README.md#hoja-de-ruta); tell us in an issue if one matters to you.
+
 ## Reporting a problem
 
 Bugs go to [GitHub issues](https://github.com/donmerendolo/aceclient/issues) with `aceclient --version` and the log from `-vv`. Security issues go through [`SECURITY.md`](https://github.com/donmerendolo/aceclient/blob/main/SECURITY.md), never a public issue. Changes in each version are in [`CHANGELOG.md`](https://github.com/donmerendolo/aceclient/blob/main/CHANGELOG.md).
