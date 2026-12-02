@@ -1,5 +1,10 @@
 # Contribuir
 
+- **Un fallo**: [ábrelo](https://github.com/donmerendolo/aceclient/issues/new?template=bug.yml) con `aceclient --version` y el log con `-vv`.
+- **Una idea o una pregunta**: también en un [issue](https://github.com/donmerendolo/aceclient/issues/new/choose).
+- **Un fallo de seguridad**: en privado, como dice [`SECURITY.md`](SECURITY.md).
+- **Código**: las pull requests son bienvenidas. Si el cambio es grande, abre antes un issue para hablarlo. Antes de mandarla, pasa los tests de abajo, añade un test si cambia lo que hace aceclient, y si es algo que se nota al usarlo, añade una línea en [`CHANGELOG.md`](CHANGELOG.md) y cambia la página de `docs/` que trate el tema. Todo tiene que seguir funcionando en Linux, macOS y Windows: el CI lo prueba en los tres. Al contribuir aceptas que tu código se publique bajo la [GPL-3.0-or-later](LICENSE).
+
 ## Desarrollo
 
 ```bash

@@ -2,9 +2,9 @@
 
 Cliente Ace Stream mínimo, solo para **live**. Su única dependencia es `cryptography`.
 
-> **Aviso.** aceclient es un proyecto independiente: no tiene relación con Ace Stream ni con sus autores, y no aloja, enlaza ni indexa ningún contenido. Solo habla el protocolo de Ace Stream. Quien lo usa es responsable de lo que ve y de lo que comparte: como cualquier cliente P2P, aceclient sube a otros peers lo que descarga (ver [Subida a otros peers](docs/subida.md)), y sin VPN tu IP queda a la vista de todos ellos.
+> **Aviso.** aceclient es un proyecto independiente: no tiene relación con Ace Stream ni con sus autores, y no aloja, enlaza ni indexa ningún contenido. Solo habla el protocolo de Ace Stream. Quien lo usa es responsable de lo que ve y de lo que comparte: como cualquier cliente P2P, aceclient sube a otros peers lo que descarga (ver [Subida a otros peers](https://github.com/donmerendolo/aceclient/blob/main/docs/subida.md)), y sin VPN tu IP queda a la vista de todos ellos.
 
-[English](README.en.md)
+[English](https://github.com/donmerendolo/aceclient/blob/main/README.en.md)
 
 ## Instalación
 
@@ -46,7 +46,7 @@ aceclient --http 6878
 - El `200 OK` se manda con el primer vídeo. Si el canal muere antes (ningún peer contesta tras la primera ronda de trackers, ningún vídeo en los primeros 20 s (`stream.start_deadline`), o 60 s sin vídeo una vez arrancado (`stream.dead_after`)), responde `503`, y Dispatcharr puede pasar al siguiente stream.
 - Por defecto solo escucha en `127.0.0.1`. Para que llegue desde otra máquina de la LAN o desde Docker (Dispatcharr), añade `--bind 0.0.0.0`.
 - Solo acepta content ids (40 hex, con o sin `acestream://`); cualquier otra cosa en `id=` recibe `400`. Así nadie que llegue al servidor puede hacerle abrir URLs o ficheros locales. Para un `.acelive` o una URL, arráncalo con él como canal fijo (`aceclient canal.acelive --http 6878`).
-- `--require-listed`: responde `503` al instante si el canal no está en el índice de canales vivos de Ace (ver [Servidor](docs/servidor.md#índice-de-canales-vivos-de-ace)), sin esperar a los peers. Los canales no publicados en el buscador de Ace también se rechazan, así que conviene comprobar antes los tuyos con `--check`.
+- `--require-listed`: responde `503` al instante si el canal no está en el índice de canales vivos de Ace (ver [Servidor](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#índice-de-canales-vivos-de-ace)), sin esperar a los peers. Los canales no publicados en el buscador de Ace también se rechazan, así que conviene comprobar antes los tuyos con `--check`.
 
 ## Configuración
 
@@ -62,22 +62,22 @@ El fichero se vuelve a leer cuando cambia (se mira cada segundo). Cada valor se 
 
 | Para | Lee |
 |---|---|
-| Servir listas M3U solo con canales vivos, el índice de Ace, la página `/status` | [Servidor](docs/servidor.md) |
-| Sacar todo por una VPN, aceptar peers entrantes, instalarlo como servicio aislado | [VPN y servicio](docs/vpn.md) |
-| Qué sube aceclient a otros peers y cómo limitarlo | [Subida](docs/subida.md) |
-| Entender por qué se para un canal | [Diagnóstico de parones](docs/parones.md) |
-| Cómo funciona por dentro: protocolo, ritmo, reparto de piezas | [Protocolo](docs/protocolo.md) |
-| Desarrollar, ejecutar los tests y el laboratorio | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| Avisar de un fallo de seguridad | [SECURITY.md](SECURITY.md) |
+| Servir listas M3U solo con canales vivos, el índice de Ace, la página `/status` | [Servidor](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md) |
+| Sacar todo por una VPN, aceptar peers entrantes, instalarlo como servicio aislado | [VPN y servicio](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md) |
+| Qué sube aceclient a otros peers y cómo limitarlo | [Subida](https://github.com/donmerendolo/aceclient/blob/main/docs/subida.md) |
+| Entender por qué se para un canal | [Diagnóstico de parones](https://github.com/donmerendolo/aceclient/blob/main/docs/parones.md) |
+| Cómo funciona por dentro: protocolo, ritmo, reparto de piezas | [Protocolo](https://github.com/donmerendolo/aceclient/blob/main/docs/protocolo.md) |
+| Desarrollar, ejecutar los tests y el laboratorio | [CONTRIBUTING.md](https://github.com/donmerendolo/aceclient/blob/main/CONTRIBUTING.md) |
+| Avisar de un fallo de seguridad | [SECURITY.md](https://github.com/donmerendolo/aceclient/blob/main/SECURITY.md) |
 
-Los cambios de cada versión están en [CHANGELOG.md](CHANGELOG.md).
+Los cambios de cada versión están en [CHANGELOG.md](https://github.com/donmerendolo/aceclient/blob/main/CHANGELOG.md).
 
 ## Límites
 
 - Sin DHT, sin PEX, sin transports HLS/DASH ni VOD.
-- Sin port forwarding (ver [VPN](docs/vpn.md#peers-entrantes-por-la-vpn-port-forwarding-de-protonvpn)) no acepta conexiones entrantes. Muchos peers están detrás de NAT (dan timeout), así que en canales con pocos peers puede no encontrar a nadie que tenga vídeo aunque lo haya.
+- Sin port forwarding (ver [VPN](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md#peers-entrantes-por-la-vpn-port-forwarding-de-protonvpn)) no acepta conexiones entrantes. Muchos peers están detrás de NAT (dan timeout), así que en canales con pocos peers puede no encontrar a nadie que tenga vídeo aunque lo haya.
 - Validado en local contra el engine oficial 3.2.11 y probado en la red real con canales que funcionan.
 
 ## Licencia
 
-[GPL-3.0-or-later](LICENSE).
+[GPL-3.0-or-later](https://github.com/donmerendolo/aceclient/blob/main/LICENSE).

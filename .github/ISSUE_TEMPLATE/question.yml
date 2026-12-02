@@ -1,0 +1,11 @@
+name: Pregunta / Question
+description: Una duda sobre cómo usar aceclient / Something about using aceclient
+labels: [question]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: Pregunta / Question
+      description: Qué intentas hacer y dónde te atascas. / What you are trying to do and where you are stuck.
+    validations:
+      required: true

@@ -4,7 +4,7 @@ A minimal Ace Stream client for **live** channels, without the official engine. 
 
 > **Disclaimer.** aceclient is an independent project, not affiliated with Ace Stream or its authors. It hosts, links and indexes no content: it only speaks the Ace Stream protocol. You are responsible for what you watch and share. Like any P2P client, aceclient uploads what it downloads to other peers, and without a VPN your IP is visible to all of them.
 
-The full documentation is in Spanish: [README](README.md) and [`docs/`](docs/). This page covers the essentials.
+The full documentation is in Spanish: [README](https://github.com/donmerendolo/aceclient/blob/main/README.md) and [`docs/`](https://github.com/donmerendolo/aceclient/tree/main/docs). This page covers the essentials.
 
 ## Install
 
@@ -37,7 +37,7 @@ aceclient --http 6878
 - The `200 OK` goes out with the first video. A channel that dies first answers `503`, so Dispatcharr can fail over to its next stream.
 - It listens on `127.0.0.1` only. Add `--bind 0.0.0.0` to reach it from your LAN or from Docker.
 - Only content ids are accepted in `id=`; anything else gets `400`.
-- `/ace/playlist/<name>.m3u` serves your M3U lists with only the channels Ace's index lists as live, and `/status` shows what every open channel and its peers are doing. See [`docs/servidor.md`](docs/servidor.md).
+- `/ace/playlist/<name>.m3u` serves your M3U lists with only the channels Ace's index lists as live, and `/status` shows what every open channel and its peers are doing. See [`docs/servidor.md`](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md).
 
 ## Configuration
 
@@ -45,9 +45,9 @@ aceclient --http 6878
 aceclient -c config.toml --http 6878
 ```
 
-[`config.example.toml`](config.example.toml) lists every setting with its default, and every one is optional. Command-line flags win over the file. The file is re-read when it changes, without a restart, except `server.port` and `server.bind`.
+[`config.example.toml`](https://github.com/donmerendolo/aceclient/blob/main/config.example.toml) lists every setting with its default, and every one is optional. Command-line flags win over the file. The file is re-read when it changes, without a restart, except `server.port` and `server.bind`.
 
-To send all of aceclient's traffic through a WireGuard VPN, accept incoming peers through a forwarded port, or run it as a sandboxed systemd service, see [`docs/vpn.md`](docs/vpn.md).
+To send all of aceclient's traffic through a WireGuard VPN, accept incoming peers through a forwarded port, or run it as a sandboxed systemd service, see [`docs/vpn.md`](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md).
 
 ## Limits
 
@@ -57,8 +57,8 @@ To send all of aceclient's traffic through a WireGuard VPN, accept incoming peer
 
 ## Reporting a problem
 
-Bugs go to [GitHub issues](https://github.com/donmerendolo/aceclient/issues) with `aceclient --version` and the log from `-vv`. Security issues go through [`SECURITY.md`](SECURITY.md), never a public issue. Changes in each version are in [`CHANGELOG.md`](CHANGELOG.md).
+Bugs go to [GitHub issues](https://github.com/donmerendolo/aceclient/issues) with `aceclient --version` and the log from `-vv`. Security issues go through [`SECURITY.md`](https://github.com/donmerendolo/aceclient/blob/main/SECURITY.md), never a public issue. Changes in each version are in [`CHANGELOG.md`](https://github.com/donmerendolo/aceclient/blob/main/CHANGELOG.md).
 
 ## License
 
-[GPL-3.0-or-later](LICENSE).
+[GPL-3.0-or-later](https://github.com/donmerendolo/aceclient/blob/main/LICENSE).
