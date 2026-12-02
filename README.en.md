@@ -6,7 +6,7 @@ A minimal Ace Stream client for **live** channels, without the official engine. 
 
 ## Highlights
 
-- **M3U lists with only the live channels.** Filters your lists against Ace's index and drops the dead channels, so Dispatcharr or your player never wastes time on them.
+- **M3U lists with only the live channels, according to Ace Stream's channel index.** Filters your lists against that index and drops the dead channels, so Dispatcharr or your player never wastes time on them.
 - **Downloads and uploads, like a real P2P client.** Shares what it downloads with other peers, who prefer to give to those who give back, with an optional speed limit.
 - **Accepts incoming connections.** With port forwarding through your VPN, peers behind NAT can reach you, and channels with few peers still find the video.
 - **A status page.** `/status` shows every open channel live: playing or stalled, its peers, download and upload, how old the video is, and its log.

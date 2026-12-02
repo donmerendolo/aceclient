@@ -8,7 +8,7 @@ Cliente Ace Stream mínimo, solo para **live**. Su única dependencia es `crypto
 
 ## Qué ofrece
 
-- **Listas M3U solo con los canales vivos.** Filtra tus listas con el índice de Ace y deja fuera los canales caídos, así que Dispatcharr o tu reproductor no pierden tiempo con ellos. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#listas-con-solo-los-canales-vivos-para-dispatcharr)
+- **Listas M3U solo con los canales vivos, según el índice de canales de Ace Stream.** Filtra tus listas con ese índice y deja fuera los canales caídos, así que Dispatcharr o tu reproductor no pierden tiempo con ellos. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#listas-con-solo-los-canales-vivos-para-dispatcharr)
 - **Baja y sube, como un cliente P2P de verdad.** Comparte lo que descarga con los demás peers, que a cambio prefieren dártelo a ti, con límite de velocidad si lo quieres. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/subida.md)
 - **Acepta conexiones entrantes.** Con port forwarding por la VPN, los peers que están detrás de NAT pueden llegar a ti, y encuentras vídeo en canales con pocos peers. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md#peers-entrantes-por-la-vpn-port-forwarding-de-protonvpn)
 - **Página de estado.** `/status` enseña en directo cada canal abierto: si se está reproduciendo o está parado, sus peers, cuánto bajas y subes, la edad del vídeo y su log. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#estado-de-los-canales-status)
