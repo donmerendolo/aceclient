@@ -10,7 +10,7 @@ sudo -v
 # reading root's checkout as your user: git refuses that unless told it's safe
 here() { git -c safe.directory="$DIR" -C "$DIR" "$@"; }
 
-# a private repo is installed from a local clone: bring that one up to date first
+# installed from a local clone (yours, not GitHub): bring that one up to date first
 origin=$(here remote get-url origin)
 if [ -d "$origin/.git" ]; then
 	git -C "$origin" pull --ff-only

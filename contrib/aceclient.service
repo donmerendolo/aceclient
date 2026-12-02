@@ -71,7 +71,8 @@ IPAddressDeny=10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 169.254.0.0/16 fc00::/7 fe
 # - your own WireGuard network, for devices away from home
 # - your DNS server if it is on the LAN (see /etc/resolv.conf; not needed if it
 #   says 127.0.0.53, i.e. systemd-resolved)
-IPAddressAllow=10.2.0.0/24 192.168.1.191 192.168.1.198 192.168.1.197 192.168.1.194 10.253.0.0/24
+# (an example: put your own machines' addresses here)
+IPAddressAllow=10.2.0.0/24 192.168.1.10 192.168.1.20 10.253.0.0/24
 
 [Install]
 WantedBy=multi-user.target
