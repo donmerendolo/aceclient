@@ -24,7 +24,7 @@ Desde la terminal, sin `-o` ni `|`, abre el primero que encuentre de `mpv`, `vlc
 
 Opciones: `--peer HOST:PORT` añade peers a mano, `-v`/`-vv` activa el log y `-c config.toml` carga la configuración (ver abajo).
 
-En Windows PowerShell (anterior a 7.4) el `|` entre programas corrompe datos binarios. Sin `|` no hay problema: aceclient abre el reproductor él mismo Si no está en el `PATH`, ponlo en el `config.toml`, donde las comillas no dan guerra: `player = '"C:\Program Files\mpv\mpv.exe" -'`.
+En Windows PowerShell (anterior a 7.4) el `|` entre programas corrompe datos binarios. Sin `|` no hay problema: aceclient abre el reproductor él mismo. Si no está en el `PATH`, ponlo en el `config.toml`, donde las comillas no dan guerra: `player = '"C:\Program Files\mpv\mpv.exe" -'`.
 
 ### Modo servidor (compatible con el engine: Dispatcharr, IPTV, etc.)
 
