@@ -8,9 +8,14 @@ The full documentation is in Spanish: [README](https://github.com/donmerendolo/a
 
 ## Install
 
+With [uv](https://docs.astral.sh/uv/), which installs Python if needed:
+
 ```bash
-uv tool install git+https://github.com/donmerendolo/aceclient
+uv tool install aceclient
 ```
+
+- **A binary**, nothing to install: download yours from the [latest release](https://github.com/donmerendolo/aceclient/releases/latest) (Linux x86_64 and arm64, Windows x86_64, macOS arm64). The macOS one is unsigned: run `xattr -d com.apple.quarantine aceclient-macos-arm64` once.
+- **Docker:** `ghcr.io/donmerendolo/aceclient`, for server mode, with or without a VPN in front ([`docs/docker.md`](https://github.com/donmerendolo/aceclient/blob/main/docs/docker.md)).
 
 ## Use
 

@@ -1,6 +1,6 @@
 # Cambios
 
-Los cambios de cada versión que se notan al usar aceclient. El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Semantic Versioning](https://semver.org/lang/es/).
+Los cambios de cada versión que se notan al usar aceclient. Una sección con versión y fecha es una versión publicada: ver [Publicar una versión](CONTRIBUTING.md#publicar-una-versión). El formato sigue [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/) y las versiones, [Semantic Versioning](https://semver.org/lang/es/).
 
 ## [Unreleased]
 
@@ -19,4 +19,4 @@ Primera versión pública.
 - Todo el tráfico por una VPN (`vpn.source`), peers entrantes por port forwarding NAT-PMP, y un servicio de systemd aislado en `contrib/`.
 - Subida a otros peers, como el motor oficial, con límite de velocidad (`upload`).
 - Diagnóstico de parones: cada parada dice cuánto duró y de quién fue la culpa.
-- Funciona en Linux, macOS y Windows.
+- Funciona en Linux, macOS y Windows, y se instala con `uv tool install aceclient`, como binario (Linux, Windows y macOS) o como imagen de Docker (`ghcr.io/donmerendolo/aceclient`).

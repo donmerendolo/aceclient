@@ -44,12 +44,17 @@ User docs are in Spanish; code, comments, log lines and `--help` are in English.
 | The same essentials, short, in English | `README.en.md`: keep it in step when those change |
 | Index of live channels, M3U lists, `/status` | `docs/servidor.md` |
 | VPN, port forwarding, the systemd service | `docs/vpn.md` |
+| The container image, gluetun, Docker against systemd | `docs/docker.md` |
 | Uploading to other peers | `docs/subida.md` |
 | Stalls and their causes | `docs/parones.md` |
 | Protocol, pace, piece scheduling, MYINFO: how it works inside | `docs/protocolo.md` |
 | Development, tests, the lab | `CONTRIBUTING.md` |
 
 Each topic has one page; others link to it instead of repeating it. User pages say what aceclient does, refuses and needs; how it works inside goes in `docs/protocolo.md`, and why a change was made goes in the commit message. Links in `README.md` and `README.en.md` are absolute GitHub URLs, because PyPI shows `README.md` and cannot follow relative ones.
+
+## Releases
+
+`CHANGELOG.md` is the release button: a `## [X.Y.Z] - YYYY-MM-DD` section reaching `main` publishes that version (`.github/workflows/release.yml`: PyPI, the GitHub release with binaries, the image on GHCR) once CI passes. Never add a version section unless the user asks for a release; when they do, move the `[Unreleased]` entries under it, set the same version in `pyproject.toml` (`uv version X.Y.Z`), and offer the lab first. A hand-started run of the Release workflow is a dry run: it builds and checks everything and publishes nothing.
 
 ## Changelog and commits
 

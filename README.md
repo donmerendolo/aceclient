@@ -8,11 +8,15 @@ Cliente Ace Stream mínimo, solo para **live**. Su única dependencia es `crypto
 
 ## Instalación
 
+Con [uv](https://docs.astral.sh/uv/), que instala Python si hace falta:
+
 ```bash
-uv tool install git+https://github.com/donmerendolo/aceclient   # comando `aceclient` global
-# o, desde un clon del repo:
-uv run aceclient ...
+uv tool install aceclient     # el comando `aceclient`; uv tool upgrade aceclient para actualizar
 ```
+
+- **Binario**, sin instalar nada: descarga el de tu sistema de la [última versión](https://github.com/donmerendolo/aceclient/releases/latest) (Linux x86_64 y arm64, Windows x86_64 y macOS arm64). En Linux, `chmod +x` y listo. En macOS no va firmado: la primera vez, `xattr -d com.apple.quarantine aceclient-macos-arm64`.
+- **Docker:** `ghcr.io/donmerendolo/aceclient`, para el modo servidor. Ver [Docker](https://github.com/donmerendolo/aceclient/blob/main/docs/docker.md).
+- **Lo último de `main`:** `uv tool install git+https://github.com/donmerendolo/aceclient`.
 
 ## Uso
 
@@ -63,6 +67,7 @@ El fichero se vuelve a leer cuando cambia (se mira cada segundo). Cada valor se 
 | Para | Lee |
 |---|---|
 | Servir listas M3U solo con canales vivos, el índice de Ace, la página `/status` | [Servidor](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md) |
+| Ejecutarlo en Docker, con o sin VPN (gluetun), y cómo de seguro es frente al servicio de systemd | [Docker](https://github.com/donmerendolo/aceclient/blob/main/docs/docker.md) |
 | Sacar todo por una VPN, aceptar peers entrantes, instalarlo como servicio aislado | [VPN y servicio](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md) |
 | Qué sube aceclient a otros peers y cómo limitarlo | [Subida](https://github.com/donmerendolo/aceclient/blob/main/docs/subida.md) |
 | Entender por qué se para un canal | [Diagnóstico de parones](https://github.com/donmerendolo/aceclient/blob/main/docs/parones.md) |

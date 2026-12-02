@@ -45,3 +45,15 @@ Código en `src/aceclient/`:
 ## Ideas pendientes
 
 - PEX: aprovechar el mensaje `PEERS` (0x0c) para descubrir más peers. Hace falta descifrar su formato binario.
+
+## Publicar una versión
+
+`CHANGELOG.md` decide qué se publica y cuándo. Para publicar la versión `X.Y.Z`:
+
+1. En `CHANGELOG.md`, cambia `## [Unreleased]` por `## [X.Y.Z] - AAAA-MM-DD` y deja encima un `## [Unreleased]` vacío.
+2. `uv version X.Y.Z`, para que `pyproject.toml` diga lo mismo (los tests lo comprueban).
+3. Haz commit y push a `main`.
+
+Cuando el CI pasa en ese commit, el workflow `Release` construye el paquete, los binarios y la imagen, comprueba que cada uno arranca y sirve `/status`, y entonces publica: PyPI, el tag `vX.Y.Z` y la release de GitHub con los binarios y sus `SHA256SUMS`, y la imagen en `ghcr.io/donmerendolo/aceclient` (`:X.Y.Z` y `:latest`). Un push sin sección nueva no publica nada.
+
+Si falla a medias, vuelve a lanzar el workflow: lo ya publicado no se repite. Lanzado a mano desde la pestaña Actions, construye y comprueba todo sin publicar nada: sirve para probarlo antes.
