@@ -6,6 +6,17 @@ Cliente Ace Stream mínimo, solo para **live**. Su única dependencia es `crypto
 
 [English](https://github.com/donmerendolo/aceclient/blob/main/README.en.md)
 
+## Qué ofrece
+
+- **Listas M3U solo con los canales vivos.** Filtra tus listas con el índice de Ace y deja fuera los canales caídos, así que Dispatcharr o tu reproductor no pierden tiempo con ellos. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#listas-con-solo-los-canales-vivos-para-dispatcharr)
+- **Baja y sube, como un cliente P2P de verdad.** Comparte lo que descarga con los demás peers, que a cambio prefieren dártelo a ti, con límite de velocidad si lo quieres. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/subida.md)
+- **Acepta conexiones entrantes.** Con port forwarding por la VPN, los peers que están detrás de NAT pueden llegar a ti, y encuentras vídeo en canales con pocos peers. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md#peers-entrantes-por-la-vpn-port-forwarding-de-protonvpn)
+- **Página de estado.** `/status` enseña en directo cada canal abierto: si se está reproduciendo o está parado, sus peers, cuánto bajas y subes, la edad del vídeo y su log. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#estado-de-los-canales-status)
+- **Logs que explican lo que pasa.** Cada parón dice cuánto duró y de quién fue la culpa (el emisor, los peers o la descarga), y cada canal que se cierra dice por qué. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/parones.md)
+- **Configuración que se aplica sin reiniciar.** Guarda los cambios del `config.toml` y aceclient los aplica sin cortar lo que estás viendo; solo el puerto y la dirección del servidor piden reiniciar. [Más](#configuración)
+
+Solo sirve para canales en directo: **no reproduce VOD** (vídeos bajo demanda).
+
 ## Instalación
 
 Con [uv](https://docs.astral.sh/uv/), que instala Python si hace falta:

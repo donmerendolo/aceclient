@@ -4,6 +4,17 @@ A minimal Ace Stream client for **live** channels, without the official engine. 
 
 > **Disclaimer.** aceclient is an independent project, not affiliated with Ace Stream or its authors. It hosts, links and indexes no content: it only speaks the Ace Stream protocol. You are responsible for what you watch and share. Like any P2P client, aceclient uploads what it downloads to other peers, and without a VPN your IP is visible to all of them.
 
+## Highlights
+
+- **M3U lists with only the live channels.** Filters your lists against Ace's index and drops the dead channels, so Dispatcharr or your player never wastes time on them.
+- **Downloads and uploads, like a real P2P client.** Shares what it downloads with other peers, who prefer to give to those who give back, with an optional speed limit.
+- **Accepts incoming connections.** With port forwarding through your VPN, peers behind NAT can reach you, and channels with few peers still find the video.
+- **A status page.** `/status` shows every open channel live: playing or stalled, its peers, download and upload, how old the video is, and its log.
+- **Logs that explain what happens.** Every stall says how long it lasted and whose fault it was (the emitter, the peers or the download), and every channel that closes says why.
+- **Configuration applied without a restart.** Save your changes to `config.toml` and aceclient applies them without cutting what you are watching; only the server's port and address need a restart.
+
+Live channels only: **no VOD** (video on demand).
+
 The full documentation is in Spanish: [README](https://github.com/donmerendolo/aceclient/blob/main/README.md) and [`docs/`](https://github.com/donmerendolo/aceclient/tree/main/docs). This page covers the essentials.
 
 ## Install
