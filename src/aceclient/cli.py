@@ -67,10 +67,11 @@ PLAYERS = ("mpv", "vlc", "ffplay")
 
 
 def player_cmd(player):
-    """The command that plays MPEG-TS from its stdin: --player as given, else the
-    first of PLAYERS installed, else None."""
+    """The command that plays MPEG-TS from its stdin: --player / stream.player as
+    given, else the first of PLAYERS installed, else None."""
     if player:
-        return shlex.split(player, posix=os.name != "nt")
+        # Windows parses a command line itself, quotes around paths with spaces included
+        return player if os.name == "nt" else shlex.split(player)
     found = next((p for p in PLAYERS if shutil.which(p)), None)
     return [found, "-"] if found else None
 
@@ -112,6 +113,8 @@ def overrides(args):
             s.server.port = args.http
         if args.bind is not None:
             s.server.bind = args.bind
+        if args.player is not None:
+            s.stream.player = args.player
         if args.require_listed:
             s.server.require_listed = True
         s.peers.extra = s.peers.extra + args.peer
@@ -144,7 +147,8 @@ def main():
         "--player",
         metavar="CMD",
         help="player that reads the stream from stdin, used when stdout is a terminal "
-        f"(default: the first of {', '.join(PLAYERS)} found, with '-')",
+        f"(default: stream.player, else the first of {', '.join(PLAYERS)} found, "
+        "with '-')",
     )
     ap.add_argument(
         "--http", type=int, metavar="PORT", help="serve the stream over HTTP instead"
@@ -215,7 +219,7 @@ def main():
         and args.output is None
         and sys.stdout.isatty()
     ):
-        args.player_cmd = player_cmd(args.player)
+        args.player_cmd = player_cmd(cfg.stream.player)
         if not args.player_cmd:
             ap.error(
                 f"no player found ({', '.join(PLAYERS)}): give one with --player, "

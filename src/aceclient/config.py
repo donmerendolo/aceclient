@@ -39,6 +39,9 @@ class Server:
 
 @dataclass
 class Stream:
+    # reads the stream from stdin, opened when stdout is a terminal (like --player);
+    # "": the first of mpv, vlc and ffplay found
+    player: str = ""
     start_behind: float = 8.0  # seconds behind the newest piece to start playing
     start_deadline: float = 20.0  # no video this long after opening: give up (503)
     dead_after: float = 60.0  # no video for this long once playing: channel is dead

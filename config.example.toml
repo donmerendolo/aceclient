@@ -26,6 +26,10 @@ status_fold_after = 60.0
 status_gone = 30.0
 
 [stream]
+# player opened when the output is a terminal (like --player); it reads the stream
+# from its stdin, usually with "-". "": the first of mpv, vlc and ffplay found.
+# E.g. "vlc --fullscreen -" or, on Windows, '"C:\Program Files\mpv\mpv.exe" -'
+player = ""
 # seconds behind the newest piece to start playing
 start_behind = 8.0
 # no video this long after opening: give up (503)
