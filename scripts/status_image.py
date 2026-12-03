@@ -22,7 +22,9 @@ from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
 PAGE = (ROOT / "src/aceclient/status.html").read_text("utf-8")
-SNAPSHOTS = json.loads((ROOT / "docs/img/status.json").read_text("utf-8"))
+DATA = (ROOT / "docs/img/status.json").read_text("utf-8")
+# the channel's name in each image's language (the log stays in English, as it does)
+NAMES = {"es": "Canal de ejemplo", "en": "Example channel"}
 URL = "http://aceclient.invalid/status"  # never reached: every request is answered here
 
 
@@ -34,8 +36,9 @@ def draw(browser, lang, scheme):
         locale={"es": "es-ES", "en": "en-US"}[lang],
         timezone_id="Europe/Madrid",
     )
-    answers = iter(SNAPSHOTS)
-    last = SNAPSHOTS[-1]
+    snapshots = json.loads(DATA.replace(NAMES["es"], NAMES[lang]))
+    answers = iter(snapshots)
+    last = snapshots[-1]
 
     def status(route):
         route.fulfill(json=next(answers, last))
@@ -43,9 +46,9 @@ def draw(browser, lang, scheme):
     page.route("**/status.json", status)
     page.route(URL, lambda r: r.fulfill(body=PAGE, content_type="text/html"))
     # the page's clock at the time of the first answer, then one refresh per answer
-    page.clock.install(time=SNAPSHOTS[0]["now"])
+    page.clock.install(time=snapshots[0]["now"])
     page.goto(URL)
-    for i, snap in enumerate(SNAPSHOTS):
+    for i, snap in enumerate(snapshots):
         if i:
             page.clock.run_for(int(snap["refresh"] * 1000))
         # drawn before the next refresh: its fetch is not on the page's clock
