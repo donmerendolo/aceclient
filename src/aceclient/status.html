@@ -10,6 +10,12 @@ try {
   const t = localStorage.getItem("theme");
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
 } catch (e) {}
+// the language: the one picked with the button, else the browser's if Spanish
+let lang = "en";
+try { lang = localStorage.getItem("lang") || ""; } catch (e) {}
+if (lang !== "en" && lang !== "es")
+  lang = (navigator.languages || [navigator.language]).some(l => /^es\b/i.test(l)) ? "es" : "en";
+document.documentElement.lang = lang;
 </script>
 <style>
 /* Nothing moves when the figures change: fixed slots shown even when empty,
@@ -36,10 +42,11 @@ header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 h1 { font-size: 18px; margin: 0; flex: 1; }
 .updated { font-size: 12px; color: var(--muted); }
 .updated.bad { color: var(--bad); }
-.theme { flex: none; width: 28px; height: 28px; padding: 0; display: grid;
+.theme, .lang { flex: none; width: 28px; height: 28px; padding: 0; display: grid;
   place-items: center; color: var(--muted); background: none;
   border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
-.theme:hover { color: var(--fg); }
+.theme:hover, .lang:hover { color: var(--fg); }
+.lang { width: auto; min-width: 28px; padding: 0 6px; font: 600 11px system-ui, sans-serif; }
 .theme svg { width: 16px; height: 16px; }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
   margin-bottom: 20px; }
@@ -70,7 +77,7 @@ h2 { font-size: 16px; font-weight: 600; margin: 0; min-width: 0; line-height: 1.
   color: var(--muted); background: none; border: 1px solid transparent; border-radius: 4px;
   cursor: copy; text-align: center; }
 .id:hover { border-color: var(--line); }
-.badge { flex: none; width: 5.5em; text-align: center; font-size: 12px; line-height: 20px;
+.badge { flex: none; width: 6.5em; text-align: center; font-size: 12px; line-height: 20px;
   border-radius: 11px; border: 1px solid; }
 .playing { color: var(--ok); } .stalled { color: var(--bad); }
 .starting, .buffering, .closed { color: var(--muted); }
@@ -118,8 +125,9 @@ time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: 
 <body>
 <main>
 <header><h1>aceclient</h1><span class="updated" id="updated"></span>
+<button class="lang" id="lang" type="button"></button>
 <button class="theme" id="theme" type="button"></button></header>
-<div id="channels"><p class="empty">loading...</p></div>
+<div id="channels"><p class="empty"></p></div>
 </main>
 <script>
 const el = (tag, cls, text) => {
@@ -127,6 +135,61 @@ const el = (tag, cls, text) => {
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
+};
+// every text the page writes itself; what comes from aceclient (stall causes,
+// why a channel ended, its log lines) stays in English, like its log
+const TEXT = {
+  en: {
+    loading: "loading...", copied: "copied",
+    copyId: id => "copy the content id: " + id, copyIdLabel: id => "copy content id " + id,
+    playing: "playing", stalled: "stalled", starting: "starting", buffering: "buffering",
+    closed: "closed", opened: "opened", viewers: "viewers", behind: "behind live",
+    down: "down", up: "up", pace: "pace", declared: "declared pace", peers: "peers",
+    connecting: "connecting", known: "known", repeating: "repeating", age: "video age",
+    noStall: "no stall", stopped: "stopped", notPlaying: "not playing",
+    noPeer: "no peer connected", peer: "peer", left: a => "left " + a + " ago",
+    emitter: "emitter", incoming: "incoming", choked: "choked", lagging: "time shift",
+    downCol: "down KB/s", got: "got MB", sent: "sent MB", pieces: "pieces",
+    pending: "pending", events: "events", eventsOf: n => "events of " + n,
+    noneYet: "none yet", noChannels: "no channels open",
+    hideEarlier: "hide the channels closed before this page was loaded",
+    showEarlier: n => "show " + n + " channel" + (n > 1 ? "s" : "") +
+      " closed before this page was loaded",
+    open: n => n + " open", stalledN: n => n + " stalled",
+    updated: t => "updated " + t, noAnswer: t => "no answer since " + t,
+    unreachable: "can't reach aceclient",
+    system: "system", light: "light", dark: "dark",
+    theme: n => "theme: " + n + " (click to change)", themeLabel: n => "theme: " + n + ", change",
+    langTitle: "language: English (click for Spanish)", langLabel: "language: English, change to Spanish",
+  },
+  es: {
+    loading: "cargando...", copied: "copiado",
+    copyId: id => "copiar el content id: " + id, copyIdLabel: id => "copiar el content id " + id,
+    playing: "en marcha", stalled: "parado", starting: "abriendo", buffering: "cargando",
+    closed: "cerrado", opened: "abierto", viewers: "espectadores", behind: "tras el directo",
+    down: "bajada", up: "subida", pace: "ritmo", declared: "ritmo declarado", peers: "peers",
+    connecting: "conectando", known: "conocidos", repeating: "repitiendo", age: "edad del vídeo",
+    noStall: "sin parones", stopped: "parado", notPlaying: "no se reproduce",
+    noPeer: "ningún peer conectado", peer: "peer", left: a => "se fue hace " + a,
+    emitter: "emisor", incoming: "entrante", choked: "choked", lagging: "en diferido",
+    downCol: "bajada KB/s", got: "recibido MB", sent: "enviado MB", pieces: "piezas",
+    pending: "pendientes", events: "eventos", eventsOf: n => "eventos de " + n,
+    noneYet: "ninguno todavía", noChannels: "ningún canal abierto",
+    hideEarlier: "ocultar los canales cerrados antes de cargar la página",
+    showEarlier: n => "mostrar " + (n > 1 ? "los " + n + " canales cerrados" : "el canal cerrado") +
+      " antes de cargar la página",
+    open: n => n + (n === 1 ? " abierto" : " abiertos"),
+    stalledN: n => n + (n === 1 ? " parado" : " parados"),
+    updated: t => "actualizado " + t, noAnswer: t => "sin respuesta desde " + t,
+    unreachable: "aceclient no responde",
+    system: "sistema", light: "claro", dark: "oscuro",
+    theme: n => "tema: " + n + " (pulsa para cambiarlo)", themeLabel: n => "tema: " + n + ", cambiar",
+    langTitle: "idioma: español (pulsa para inglés)", langLabel: "idioma: español, cambiar a inglés",
+  },
+};
+const T = (key, ...args) => {
+  const v = TEXT[lang][key];
+  return typeof v === "function" ? v(...args) : v;
 };
 const pad = n => String(n).padStart(2, "0");
 const clock = s => {  // always HH:MM:SS: a 12-hour clock changes width
@@ -159,7 +222,7 @@ function copy(text, button) {
   // navigator.clipboard only works over https or on localhost; this page is
   // usually opened over plain http on the LAN, where execCommand still does
   const done = () => {
-    button.textContent = "copied";
+    button.textContent = T("copied");
     setTimeout(() => { button.textContent = text.slice(0, 8); }, 1200);
   };
   if (navigator.clipboard && window.isSecureContext) {
@@ -181,8 +244,8 @@ function card(c) {
   const state = c.closed ? "closed" : c.state;
   const id = el("button", "id", c.id.slice(0, 8));
   id.type = "button";
-  id.title = "copy the content id: " + c.id;
-  id.setAttribute("aria-label", "copy content id " + c.id);
+  id.title = T("copyId", c.id);
+  id.setAttribute("aria-label", T("copyIdLabel", c.id));
   id.onclick = () => copy(c.id, id);
   // a hyphen is a place to break a line: keep arrows like "-->" whole
   const name = c.name.replace(/-(?=[->])/g, "-\u2060");
@@ -207,7 +270,7 @@ function card(c) {
   head.onclick = flip;  // anywhere on the header
   toggle.onclick = e => { e.stopPropagation(); flip(); };
   id.addEventListener("click", e => e.stopPropagation());  // copies, doesn't fold
-  head.append(toggle, id, el("span", "badge " + state, state));
+  head.append(toggle, id, el("span", "badge " + state, T(state)));
   box.append(head, body);
   box.body = body;
 
@@ -218,47 +281,47 @@ function card(c) {
     facts.append(f);
   };
   const live = !c.closed;
-  fact("opened", clock(c.opened));
-  fact(live ? "viewers" : "closed", live ? fmt(c.viewers ?? 0, 0) : clock(c.closed));
-  fact("behind live", live ? unit(c.behind_live, 0, "s") : DASH);
-  fact("down", live ? unit(kb(c.down), 0, "KB/s") : DASH);
-  fact("up", live ? unit(kb(c.up), 0, "KB/s") : DASH);
-  fact("pace", live ? unit(c.pace, 2, "s") : DASH);
-  fact("declared pace", live ? unit(c.declared_pace, 2, "s") : DASH);
-  fact("peers", live ? fmt(c.peers.length, 0) : DASH);
-  fact("connecting", live ? fmt(c.connecting, 0) : DASH);
-  fact("known", live ? fmt(c.known, 0) : DASH);
-  fact("repeating", live && c.repeating_for > 5 ? unit(c.repeating_for, 0, "s") : DASH);
-  fact("video age", live ? ago(c.video_age) : DASH);
+  fact(T("opened"), clock(c.opened));
+  fact(T(live ? "viewers" : "closed"), live ? fmt(c.viewers ?? 0, 0) : clock(c.closed));
+  fact(T("behind"), live ? unit(c.behind_live, 0, "s") : DASH);
+  fact(T("down"), live ? unit(kb(c.down), 0, "KB/s") : DASH);
+  fact(T("up"), live ? unit(kb(c.up), 0, "KB/s") : DASH);
+  fact(T("pace"), live ? unit(c.pace, 2, "s") : DASH);
+  fact(T("declared"), live ? unit(c.declared_pace, 2, "s") : DASH);
+  fact(T("peers"), live ? fmt(c.peers.length, 0) : DASH);
+  fact(T("connecting"), live ? fmt(c.connecting, 0) : DASH);
+  fact(T("known"), live ? fmt(c.known, 0) : DASH);
+  fact(T("repeating"), live && c.repeating_for > 5 ? unit(c.repeating_for, 0, "s") : DASH);
+  fact(T("age"), live ? ago(c.video_age) : DASH);
   body.append(facts);
 
   // always there, at least two lines: a stall or an end doesn't push the rest
-  let text = live ? "no stall" : "", bad = false;
+  let text = live ? T("noStall") : "", bad = false;
   if (c.end) { text = c.end; bad = true; }
-  else if (c.stall) { text = "stopped " + fmt(c.stall.for, 0) + " s: " + c.stall.cause; bad = true; }
-  else if (c.held) { text = "not playing: " + c.held; bad = true; }
+  else if (c.stall) { text = T("stopped") + " " + fmt(c.stall.for, 0) + " s: " + c.stall.cause; bad = true; }
+  else if (c.held) { text = T("notPlaying") + ": " + c.held; bad = true; }
   body.append(el("div", "line" + (bad ? " bad" : ""), text));
 
-  body.append(el("h3", "", "peers"));
+  body.append(el("h3", "", T("peers")));
   const peers = live ? rows(c) : [];
   const slot = el("div", "peers");
   body.append(slot);
   if (!peers.length) {
-    slot.append(el("p", "empty", live ? "no peer connected" : DASH));
+    slot.append(el("p", "empty", live ? T("noPeer") : DASH));
   } else {
     // [heading, class, value]; units go in the heading, not in every cell
     const cols = p => [
-      ["peer", "addr", p && p.addr],
-      ["", "tags", p && (p.gone != null ? "left " + ago(p.gone) + " ago"
-                       : [p.emitter && "emitter", p.incoming && "incoming",
-                          p.choked && "choked", p.lagging && "time shift"]
+      [T("peer"), "addr", p && p.addr],
+      ["", "tags", p && (p.gone != null ? T("left", ago(p.gone))
+                       : [p.emitter && T("emitter"), p.incoming && T("incoming"),
+                          p.choked && T("choked"), p.lagging && T("lagging")]
                          .filter(Boolean).join(", "))],
-      ["down KB/s", "num", p && (p.gone != null ? DASH : fmt(kb(p.rate), 0))],
-      ["got MB", "num", p && fmt(p.got / 1e6, 1)],
-      ["sent MB", "num", p && fmt(p.sent / 1e6, 1)],
-      ["pieces", "num", p && (p.gone != null ? DASH : fmt(p.pieces, 0))],
-      ["pending", "num", p && (p.gone != null ? DASH : fmt(p.pending, 0))],
-      ["video age", "num", p && (p.gone != null ? DASH : ago(p.age))],
+      [T("downCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.rate), 0))],
+      [T("got"), "num", p && fmt(p.got / 1e6, 1)],
+      [T("sent"), "num", p && fmt(p.sent / 1e6, 1)],
+      [T("pieces"), "num", p && (p.gone != null ? DASH : fmt(p.pieces, 0))],
+      [T("pending"), "num", p && (p.gone != null ? DASH : fmt(p.pending, 0))],
+      [T("age"), "num", p && (p.gone != null ? DASH : ago(p.age))],
     ];
     const t = el("table");
     const thead = el("thead"), hr = el("tr");
@@ -282,7 +345,7 @@ function card(c) {
     slot.append(t);
   }
 
-  body.append(el("h3", "", "events"));
+  body.append(el("h3", "", T("events")));
   const ul = el("ul");
   for (const e of c.events) {
     const li = el("li", e.level);
@@ -293,8 +356,8 @@ function card(c) {
   }
   const events = el("div", "events");
   events.tabIndex = 0;  // scrollable with the keyboard
-  events.setAttribute("aria-label", "events of " + c.name);
-  events.append(c.events.length ? ul : el("p", "empty", "none yet"));
+  events.setAttribute("aria-label", T("eventsOf", c.name));
+  events.append(c.events.length ? ul : el("p", "empty", T("noneYet")));
   events.onscroll = () => {
     scrolled[c.id] = {top: events.scrollTop,
       bottom: events.scrollTop + events.clientHeight >= events.scrollHeight - 4};
@@ -344,14 +407,33 @@ function theme(name) {
   const b = document.getElementById("theme");
   b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
     'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[name] + "</svg>";
-  b.title = "theme: " + name + " (click to change)";
-  b.setAttribute("aria-label", "theme: " + name + ", change");
+  b.title = T("theme", T(name));
+  b.setAttribute("aria-label", T("themeLabel", T(name)));
   try { localStorage.setItem("theme", name); } catch (e) {}
 }
 document.getElementById("theme").onclick = () => {
   const now = document.documentElement.dataset.theme || "system";
   theme(THEMES[(THEMES.indexOf(now) + 1) % THEMES.length]);
 };
+// the language button: English and Spanish; remembered like the theme
+function language() {
+  document.documentElement.lang = lang;
+  const b = document.getElementById("lang");
+  b.textContent = lang.toUpperCase();
+  b.title = T("langTitle");
+  b.setAttribute("aria-label", T("langLabel"));
+}
+document.getElementById("lang").onclick = () => {
+  lang = lang === "en" ? "es" : "en";
+  try { localStorage.setItem("lang", lang); } catch (e) {}
+  language();
+  theme(document.documentElement.dataset.theme || "system");
+  if (shown) render(shown);
+  else document.querySelector("#channels .empty").textContent = T("loading");
+  if (last) stamp();
+};
+language();
+document.querySelector("#channels .empty").textContent = T("loading");
 let saved = "system";
 try { saved = localStorage.getItem("theme") || "system"; } catch (e) {}
 theme(THEMES.includes(saved) ? saved : "system");
@@ -370,10 +452,9 @@ function render(s) {
   const old = s.channels.filter(c => c.closed && c.closed < since);
   const list = earlier ? s.channels : s.channels.filter(c => !old.includes(c));
   const boxes = list.map(card);
-  const shownBoxes = boxes.length ? [...boxes] : [el("p", "empty", "no channels open")];
+  const shownBoxes = boxes.length ? [...boxes] : [el("p", "empty", T("noChannels"))];
   if (old.length) {
-    const b = el("button", "earlier", earlier ? "hide the channels closed before this page was loaded"
-      : "show " + old.length + " channel" + (old.length > 1 ? "s" : "") + " closed before this page was loaded");
+    const b = el("button", "earlier", earlier ? T("hideEarlier") : T("showEarlier", old.length));
     b.type = "button";
     b.onclick = () => { earlier = !earlier; render(shown); };
     shownBoxes.push(b);
@@ -382,8 +463,14 @@ function render(s) {
   list.forEach((c, i) => place(c, boxes[i]));
   const open = s.channels.filter(c => !c.closed);
   const stalled = open.filter(c => c.state === "stalled").length;
-  document.title = "aceclient · " + open.length + " open" +
-    (stalled ? " · " + stalled + " stalled" : "");
+  document.title = "aceclient · " + T("open", open.length) +
+    (stalled ? " · " + T("stalledN", stalled) : "");
+}
+
+function stamp() {
+  const updated = document.getElementById("updated");
+  updated.textContent = updated.className === "updated" ? T("updated", clock(last))
+    : last ? T("noAnswer", clock(last)) : T("unreachable");
 }
 
 async function refresh() {
@@ -399,11 +486,11 @@ async function refresh() {
     if (String(window.getSelection())) return setTimeout(refresh, wait * 1000);
     render(s);
     updated.className = "updated";
-    updated.textContent = "updated " + clock(last);
+    stamp();
   } catch (e) {
     // keep what was shown, and say it may be out of date
     updated.className = "updated bad";
-    updated.textContent = last ? "no answer since " + clock(last) : "can't reach aceclient";
+    stamp();
   }
   setTimeout(refresh, wait * 1000);
 }

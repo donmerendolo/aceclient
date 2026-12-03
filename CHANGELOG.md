@@ -4,6 +4,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+### Añadido
+
+- La página `/status` en español, con un botón para cambiar entre español e inglés. Sale en español si tu navegador lo está.
+
 ## [0.1.0] - 2026-12-02
 
 Primera versión pública.
