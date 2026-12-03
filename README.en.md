@@ -56,6 +56,7 @@ aceclient --http 6878
 # http://127.0.0.1:6878/ace/getstream?id=<content_id>
 ```
 
+- Like the engine, `getstream` answers with a redirect (`302`) to a session's video URL, `/ace/r/<infohash>/<session>`; players and Dispatcharr follow it (with `curl`, add `-L`). `&format=json` gives the session's URLs instead, with its stats (`/ace/stat/...`) and a way to stop it (`/ace/cmd/...?method=stop`), for proxies made for the engine.
 - Each channel opens on demand and is shared by everyone watching it. It closes 30 s after the last viewer leaves (`server.idle_close`).
 - The `200 OK` goes out with the first video. A channel that dies first answers `503`, so Dispatcharr can fail over to its next stream.
 - It listens on `127.0.0.1` only. Add `--bind 0.0.0.0` to reach it from your LAN or from Docker.

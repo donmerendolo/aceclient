@@ -1,9 +1,11 @@
-"""Engine-like HTTP server: /ace/getstream?id=<content_id>."""
+"""Engine-like HTTP server: /ace/getstream?id=<content_id>, with the engine's
+playback sessions (docs/protocolo.md, "La API HTTP del engine")."""
 
 import asyncio
 import json
 import logging
 import re
+import secrets
 import time
 import urllib.error
 import urllib.parse
@@ -12,7 +14,7 @@ from . import status
 from .channel import Channel
 from .config import cfg
 from .playlist import playlist
-from .swarm import ChannelDead
+from .swarm import ChannelDead, Phase
 from .transport import content_id
 
 log = logging.getLogger("ace")
@@ -20,6 +22,21 @@ log = logging.getLogger("ace")
 STATUS_PATHS = ("/status", "/status.json", "/status/status.json")
 HEAD_TIMEOUT = 10.0  # seconds a client has to send its request line and headers
 OK_VIDEO = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
+MAX_SESSIONS = 256  # sessions kept; past it, the oldest one nobody reads goes
+MAX_PID = 64  # characters of a pid
+LIVE_WITHIN = 20  # seconds behind the live edge still counted as live (livepos)
+SESSION_PATH = re.compile(r"/ace/(r|stat|cmd)/([0-9a-f]{40})/([0-9a-f]{32})/?")
+
+
+class Session:
+    """A client's handle on a channel, as the engine hands them out: getstream
+    gives one, /ace/r plays it, /ace/stat describes it, /ace/cmd stops it. Unlike
+    the engine's, any number of them (and of readers) share a channel."""
+
+    def __init__(self, cid, infohash, pid):
+        self.id = secrets.token_hex(16)  # unguessable: it is all /ace/cmd asks for
+        self.cid, self.infohash, self.pid = cid, infohash, pid
+        self.readers = set()  # the Requests playing it: stop closes them
 
 
 class Request:
@@ -34,15 +51,29 @@ class Request:
         self.outcome = "error"
         self.cid = None  # the channel it asked for, once known
         self.level = logging.INFO  # of its log lines
+        self.host = None  # its Host header, for the URLs it is given
+        self.stopped = asyncio.Event()  # its session was stopped: hang up
 
     async def send(self, data):
         self.writer.write(data)
         await self.writer.drain()
 
-    async def status(self, line, outcome):
+    async def status(self, line, outcome, headers=b""):
         """Answer with an empty body, e.g. status(b"404 Not Found", "why")."""
         self.outcome = outcome
-        await self.send(b"HTTP/1.1 " + line + b"\r\nContent-Length: 0\r\n\r\n")
+        await self.send(
+            b"HTTP/1.1 " + line + b"\r\n" + headers + b"Content-Length: 0\r\n\r\n"
+        )
+
+    async def json(self, response, error=None):
+        """The engine's answer: {"response": ..., "error": ...}, always a 200."""
+        data = json.dumps({"response": response, "error": error}).encode()
+        self.sent, self.outcome = len(data), error or "json"
+        await self.send(
+            b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+            b"Cache-Control: no-store\r\nContent-Length: %d\r\n"
+            b"Connection: close\r\n\r\n" % len(data) + data
+        )
 
     async def head(self):
         """(method, split URL) of the request line."""
@@ -50,6 +81,14 @@ class Request:
         head = await asyncio.wait_for(self.reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT)
         request = head.decode(errors="replace")
         method, target = request.split()[:2]
+        self.host = next(
+            (
+                v.strip()
+                for k, _, v in (line.partition(":") for line in request.split("\r\n"))
+                if k.strip().lower() == "host"
+            ),
+            None,
+        )
         url = urllib.parse.urlsplit(target)
         if url.path.rstrip("/") in STATUS_PATHS:
             # the status page asks every few seconds: not news, out of the log
@@ -66,6 +105,7 @@ class Server:
         self.fixed = fixed
         self.channels = {}  # content_id -> task resolving to a Channel
         self.reapers = set()  # keeps close_if_idle tasks alive until they run
+        self.sessions = {}  # session id -> Session, oldest first
 
     async def handle(self, reader, writer):
         r = Request(reader, writer)
@@ -75,9 +115,11 @@ class Server:
                 return await self.playlist(r, method, url)
             if url.path.rstrip("/") in STATUS_PATHS:
                 return await self.status(r, method, url)
-            chan = self.fixed or await self.channel_for(r, url)
-            if chan:
-                await self.stream(r, method, chan)
+            if self.fixed:
+                return await self.stream(r, method, self.fixed)
+            if m := SESSION_PATH.fullmatch(url.path):
+                return await self.session(r, method, url, *m.groups())
+            await self.getstream(r, url)
         except (
             ConnectionError,
             OSError,
@@ -140,22 +182,115 @@ class Server:
             + (b"" if method == "HEAD" else data)
         )
 
-    async def channel_for(self, r, url):
-        """The channel the URL asks for, opened if need be; None if it was
-        answered with an error instead."""
+    async def getstream(self, r, url):
+        """/ace/getstream?id=<content_id>[&pid=...][&format=json]: a playback
+        session on that channel, opened if need be, given as a redirect to its
+        stream or, with format=json, as the engine's URLs for it."""
         q = urllib.parse.parse_qs(url.query)
+        as_json = q.get("format", [""])[0] == "json"
         given = (q.get("id") or q.get("content_id") or [None])[0] or next(
             iter(re.findall(r"[0-9a-fA-F]{40}", url.path)), None
         )
+        pid = q.get("pid", q.get("sid", [""]))[0]
         if not given:
+            if as_json:
+                return await r.json(None, "missing content descriptor")
             return await r.status(b"404 Not Found", "404, no content id in the URL")
         # only content ids: anything else would be fetched or opened as a URL or a
         # local file on behalf of whoever can reach this server
         cid = r.cid = content_id(given)
-        if not cid:
+        if not cid or len(pid) > MAX_PID:
+            if as_json:
+                return await r.json(None, "failed to load content")
+            what = f"not a content id: {given[:60]!r}" if not cid else "pid too long"
+            return await r.status(b"400 Bad Request", f"400, {what}")
+        try:
+            chan = await self.channel(cid)
+        except Exception as e:  # noqa: BLE001 - reported to the HTTP client
+            log.warning("cannot open %s: %s", cid, e)
+            if as_json:
+                return await r.json(None, "failed to load content")
+            dead = isinstance(e, ChannelDead)
             return await r.status(
-                b"400 Bad Request", f"400, not a content id: {given[:60]!r}"
+                b"503 Service Unavailable" if dead else b"502 Bad Gateway",
+                f"cannot open: {e}",
             )
+        s = self.session_for(cid, chan.t.infohash.hex(), pid)
+        base = f"http://{r.host or f'{cfg.server.bind}:{cfg.server.port}'}/ace"
+        where = f"{s.infohash}/{s.id}"
+        if as_json:
+            return await r.json(
+                {
+                    "infohash": s.infohash,
+                    "playback_session_id": s.id,
+                    "playback_url": f"{base}/r/{where}",
+                    "stat_url": f"{base}/stat/{where}",
+                    "command_url": f"{base}/cmd/{where}",
+                    "is_live": 1,
+                    "is_encrypted": 0,
+                    "client_session_id": -1,
+                }
+            )
+        await r.status(
+            b"302 Found",
+            f"302 to session {s.id[:8]}",
+            b"Location: /ace/r/%s\r\n" % where.encode(),
+        )
+
+    def session_for(self, cid, infohash, pid):
+        """The pid's session on that channel, or a new one: a pid that asks again
+        (the same player reconnecting) keeps its URLs, as with the engine."""
+        for s in self.sessions.values():
+            if s.cid == cid and s.pid == pid:
+                return s
+        if len(self.sessions) >= MAX_SESSIONS:
+            idle = next((k for k, s in self.sessions.items() if not s.readers), None)
+            self.sessions.pop(idle or next(iter(self.sessions)))
+        s = self.sessions[s.id] = Session(cid, infohash, pid)
+        return s
+
+    async def session(self, r, method, url, what, infohash, sid):
+        """/ace/r, /ace/stat and /ace/cmd of a session."""
+        s = self.sessions.get(sid)
+        if s is None or s.infohash != infohash:
+            if what == "r":
+                return await r.status(b"404 Not Found", "404, unknown session")
+            return await r.json(None, "unknown playback session id")
+        if what == "cmd":
+            method_ = urllib.parse.parse_qs(url.query).get("method", [""])[0]
+            if method_ != "stop":
+                return await r.json(None, f"unknown method: {method_[:40]}")
+            del self.sessions[sid]
+            for reader in s.readers:
+                reader.stopped.set()
+            log.info("session %s stopped", sid[:8])
+            return await r.json("ok")
+        task = self.channels.get(s.cid)
+        if what == "stat":
+            chan = (
+                task.result() if task and task.done() and not task.exception() else None
+            )
+            swarm = chan and chan.record.swarm
+            return await r.json(stat(swarm, s) if swarm else {})
+        r.cid = s.cid
+        try:
+            chan = await self.channel(s.cid)
+        except Exception as e:  # noqa: BLE001 - reported to the HTTP client
+            log.warning("cannot open %s: %s", s.cid, e)
+            dead = isinstance(e, ChannelDead)
+            return await r.status(
+                b"503 Service Unavailable" if dead else b"502 Bad Gateway",
+                f"cannot open: {e}",
+            )
+        s.readers.add(r)
+        try:
+            await self.stream(r, method, chan)
+        finally:
+            s.readers.discard(r)
+
+    async def channel(self, cid):
+        """The open channel of that content id, opened if need be (raises if it
+        can't be)."""
         old = self.channels.get(cid)
         if (
             old is None
@@ -168,15 +303,10 @@ class Server:
         task = self.channels[cid]
         try:
             return await asyncio.shield(task)
-        except Exception as e:  # noqa: BLE001 - reported to the HTTP client
+        except Exception:
             if self.channels.get(cid) is task:
                 del self.channels[cid]  # the next request tries again
-            log.warning("cannot open %s: %s", cid, e)
-            dead = isinstance(e, ChannelDead)
-            return await r.status(
-                b"503 Service Unavailable" if dead else b"502 Bad Gateway",
-                f"cannot open: {e}",
-            )
+            raise
 
     async def stream(self, r, method, chan):
         if method == "HEAD":
@@ -204,15 +334,22 @@ class Server:
         tasks = [
             asyncio.create_task(chan.out.consume(send_video)),
             asyncio.create_task(hung_up()),
+            asyncio.create_task(r.stopped.wait()),  # its session was stopped
         ]
         try:
             done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
         finally:
             for t in tasks:
                 t.cancel()
-        r.outcome = "client hung up" if tasks[1] in done else "stream ended"
+        r.outcome = (
+            "client hung up"
+            if tasks[1] in done
+            else "session stopped"
+            if tasks[2] in done
+            else "stream ended"
+        )
         if not answered:  # channel died before any video
-            if tasks[1] not in done:
+            if tasks[0] in done:
                 r.outcome = "503, no video"
             return await r.send(
                 b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"
@@ -232,6 +369,49 @@ class Server:
             log.warning("closing idle channel %s", cid)
             task.result().task.cancel()
             del self.channels[cid]
+            for sid in [k for k, s in self.sessions.items() if s.cid == cid]:
+                del self.sessions[sid]  # the engine's sessions end with their channel
+
+
+def stat(swarm, s):
+    """A session's /ace/stat, in the engine's names, units and types (livepos
+    holds numbers as strings, as the engine's does). The figures are the
+    channel's: every session on it shares them."""
+    now = time.monotonic()
+    st = swarm.status(now)
+    made, newest, nxt = swarm.pace.made, swarm.newest, swarm.pieces.next
+    d = {
+        "status": "dl" if swarm.phase in (Phase.PLAYING, Phase.STALLED) else "prebuf",
+        "peers": len(st["peers"]),
+        "speed_down": st["down"] // 1000,
+        "speed_up": st["up"] // 1000,
+        "downloaded": swarm.pieces.received,
+        "uploaded": swarm.upload.uploaded,
+        "total_progress": 0,
+        "infohash": s.infohash,
+        "playback_session_id": s.id,
+        "is_live": 1,
+        "is_encrypted": 0,
+        "client_session_id": -1,
+    }
+    pos = swarm.made_out  # when the source made what went out last
+    last = (made.get(newest) if newest is not None else None) or pos
+    if pos and last:
+        first = int(min(made.values(), default=pos))
+        d["livepos"] = {
+            k: str(v)
+            for k, v in {
+                "pos": int(pos),
+                "last": int(last),
+                "live_first": first,
+                "live_last": int(last),
+                "first_ts": first,
+                "last_ts": int(last),
+                "is_live": int(last - pos <= LIVE_WITHIN),
+                "buffer_pieces": max(0, newest + 1 - nxt) if nxt is not None else 0,
+            }.items()
+        }
+    return d
 
 
 async def serve_http(fixed=None):
