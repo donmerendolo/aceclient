@@ -90,8 +90,8 @@ class Request:
             None,
         )
         url = urllib.parse.urlsplit(target)
-        if url.path.rstrip("/") in STATUS_PATHS:
-            # the status page asks every few seconds: not news, out of the log
+        if url.path.rstrip("/") in STATUS_PATHS or url.path.startswith("/ace/stat/"):
+            # the status page, and proxies, ask every few seconds: not news
             self.level = logging.DEBUG
         log.log(self.level, "%s %s %s", self.client, method, target)
         return method, url
