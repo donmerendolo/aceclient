@@ -1,0 +1,426 @@
+[
+ {
+  "now": 1796233451.0,
+  "refresh": 4.0,
+  "fold_after": 60.0,
+  "gone_for": 30.0,
+  "channels": [
+   {
+    "id": "b9baef4d58f00a2abd20a590dfe093d40d3202d9",
+    "name": "Canal de ejemplo",
+    "opened": 1796233331.6,
+    "closed": null,
+    "end": null,
+    "idle_for": 0,
+    "events": [
+     {
+      "at": 1796233331.666,
+      "level": "WARNING",
+      "text": "Canal de ejemplo  content_id=b9baef4d58f00a2abd20a590dfe093d40d3202d9 infohash=0ff27dae3c406e8bae2356466a3a46885c62f475 piece=1048576 bitrate=902408 trackers=['udp://tracker.opentrackr.org:1337/announce', 'udp://open.stealth.si:80/announce']"
+     },
+     {
+      "at": 1796233331.67,
+      "level": "WARNING",
+      "text": "b9baef4d: listed in Ace's index: availability 1.00 (updated 14 min ago), bitrate 902 KB/s, categories amateur"
+     },
+     {
+      "at": 1796233331.947,
+      "level": "INFO",
+      "text": "connected to 198.18.142.83:8443"
+     },
+     {
+      "at": 1796233331.95,
+      "level": "INFO",
+      "text": "starting at piece 10195928 (newest 10195945)"
+     },
+     {
+      "at": 1796233331.978,
+      "level": "INFO",
+      "text": "b9baef4d: trackers: 2 of 2 answered, 18 peers listed (17 new)"
+     },
+     {
+      "at": 1796233332.242,
+      "level": "INFO",
+      "text": "peer 198.18.142.83:8443 is the emitter"
+     },
+     {
+      "at": 1796233341.204,
+      "level": "INFO",
+      "text": "connected to 100.88.213.19:9000 (incoming)"
+     },
+     {
+      "at": 1796233361.789,
+      "level": "INFO",
+      "text": "b9baef4d: out 1011 KB/s, 2 peers (1 unchoked, 1 incoming)"
+     },
+     {
+      "at": 1796233380.942,
+      "level": "INFO",
+      "text": "connected to 192.0.0.47:51820 (incoming)"
+     },
+     {
+      "at": 1796233391.86,
+      "level": "INFO",
+      "text": "b9baef4d: out 488 KB/s, live 488 KB/s, 0s behind the live edge, 3 peers (2 unchoked, 2 incoming)"
+     },
+     {
+      "at": 1796233392.14,
+      "level": "INFO",
+      "text": "b9baef4d: trackers: 2 of 2 answered, 18 peers listed (1 new)"
+     },
+     {
+      "at": 1796233402.308,
+      "level": "INFO",
+      "text": "connected to 203.0.113.45:45942 (incoming)"
+     },
+     {
+      "at": 1796233404.373,
+      "level": "INFO",
+      "text": "peer 203.0.113.45:45942: ConnectionResetError(104, 'Connection reset by peer') after 2s connected; choked=False pieces=0 msgs=[0x01x1, 0x02x1, 0x06x89, 0x0bx2, 0x14x1]"
+     }
+    ],
+    "state": "playing",
+    "behind_live": 0,
+    "down": 419000,
+    "up": 265000,
+    "pace": 2.19,
+    "declared_pace": 1.16,
+    "connecting": 0,
+    "known": 20,
+    "video_age": 4,
+    "held": null,
+    "stall": null,
+    "viewers": 1,
+    "repeating_for": 0,
+    "peers": [
+     {
+      "addr": "198.18.142.83:8443",
+      "emitter": true,
+      "incoming": false,
+      "choked": false,
+      "lagging": false,
+      "rate": 2097000,
+      "got": 52400000.0,
+      "sent": 0,
+      "pieces": 11,
+      "pending": 0,
+      "age": 4
+     },
+     {
+      "addr": "100.88.213.19:9000",
+      "emitter": false,
+      "incoming": true,
+      "choked": true,
+      "lagging": false,
+      "rate": null,
+      "got": 0,
+      "sent": 0,
+      "pieces": 0,
+      "pending": 0,
+      "age": null
+     },
+     {
+      "addr": "192.0.0.47:51820",
+      "emitter": false,
+      "incoming": true,
+      "choked": false,
+      "lagging": false,
+      "rate": null,
+      "got": 0,
+      "sent": 6600000.0,
+      "pieces": 0,
+      "pending": 0,
+      "age": null
+     },
+     {
+      "addr": "240.52.191.104:7443",
+      "emitter": false,
+      "incoming": false,
+      "choked": false,
+      "lagging": false,
+      "rate": null,
+      "got": 0,
+      "sent": 0,
+      "pieces": 0,
+      "pending": 0,
+      "age": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "now": 1796233455.0,
+  "refresh": 4.0,
+  "fold_after": 60.0,
+  "gone_for": 30.0,
+  "channels": [
+   {
+    "id": "b9baef4d58f00a2abd20a590dfe093d40d3202d9",
+    "name": "Canal de ejemplo",
+    "opened": 1796233331.6,
+    "closed": null,
+    "end": null,
+    "idle_for": 0,
+    "events": [
+     {
+      "at": 1796233331.666,
+      "level": "WARNING",
+      "text": "Canal de ejemplo  content_id=b9baef4d58f00a2abd20a590dfe093d40d3202d9 infohash=0ff27dae3c406e8bae2356466a3a46885c62f475 piece=1048576 bitrate=902408 trackers=['udp://tracker.opentrackr.org:1337/announce', 'udp://open.stealth.si:80/announce']"
+     },
+     {
+      "at": 1796233331.67,
+      "level": "WARNING",
+      "text": "b9baef4d: listed in Ace's index: availability 1.00 (updated 14 min ago), bitrate 902 KB/s, categories amateur"
+     },
+     {
+      "at": 1796233331.947,
+      "level": "INFO",
+      "text": "connected to 198.18.142.83:8443"
+     },
+     {
+      "at": 1796233331.95,
+      "level": "INFO",
+      "text": "starting at piece 10195928 (newest 10195945)"
+     },
+     {
+      "at": 1796233331.978,
+      "level": "INFO",
+      "text": "b9baef4d: trackers: 2 of 2 answered, 18 peers listed (17 new)"
+     },
+     {
+      "at": 1796233332.242,
+      "level": "INFO",
+      "text": "peer 198.18.142.83:8443 is the emitter"
+     },
+     {
+      "at": 1796233341.204,
+      "level": "INFO",
+      "text": "connected to 100.88.213.19:9000 (incoming)"
+     },
+     {
+      "at": 1796233361.789,
+      "level": "INFO",
+      "text": "b9baef4d: out 1011 KB/s, 2 peers (1 unchoked, 1 incoming)"
+     },
+     {
+      "at": 1796233380.942,
+      "level": "INFO",
+      "text": "connected to 192.0.0.47:51820 (incoming)"
+     },
+     {
+      "at": 1796233391.86,
+      "level": "INFO",
+      "text": "b9baef4d: out 488 KB/s, live 488 KB/s, 0s behind the live edge, 3 peers (2 unchoked, 2 incoming)"
+     },
+     {
+      "at": 1796233392.14,
+      "level": "INFO",
+      "text": "b9baef4d: trackers: 2 of 2 answered, 18 peers listed (1 new)"
+     },
+     {
+      "at": 1796233402.308,
+      "level": "INFO",
+      "text": "connected to 203.0.113.45:45942 (incoming)"
+     },
+     {
+      "at": 1796233404.373,
+      "level": "INFO",
+      "text": "peer 203.0.113.45:45942: ConnectionResetError(104, 'Connection reset by peer') after 2s connected; choked=False pieces=0 msgs=[0x01x1, 0x02x1, 0x06x89, 0x0bx2, 0x14x1]"
+     }
+    ],
+    "state": "playing",
+    "behind_live": 0,
+    "down": 419000,
+    "up": 265000,
+    "pace": 2.19,
+    "declared_pace": 1.16,
+    "connecting": 0,
+    "known": 20,
+    "video_age": 4,
+    "held": null,
+    "stall": null,
+    "viewers": 1,
+    "repeating_for": 0,
+    "peers": [
+     {
+      "addr": "198.18.142.83:8443",
+      "emitter": true,
+      "incoming": false,
+      "choked": false,
+      "lagging": false,
+      "rate": 2097000,
+      "got": 52400000.0,
+      "sent": 0,
+      "pieces": 11,
+      "pending": 0,
+      "age": 4
+     },
+     {
+      "addr": "100.88.213.19:9000",
+      "emitter": false,
+      "incoming": true,
+      "choked": true,
+      "lagging": false,
+      "rate": null,
+      "got": 0,
+      "sent": 0,
+      "pieces": 0,
+      "pending": 0,
+      "age": null
+     },
+     {
+      "addr": "192.0.0.47:51820",
+      "emitter": false,
+      "incoming": true,
+      "choked": false,
+      "lagging": false,
+      "rate": null,
+      "got": 0,
+      "sent": 6600000.0,
+      "pieces": 0,
+      "pending": 0,
+      "age": null
+     }
+    ]
+   }
+  ]
+ },
+ {
+  "now": 1796233459.0,
+  "refresh": 4.0,
+  "fold_after": 60.0,
+  "gone_for": 30.0,
+  "channels": [
+   {
+    "id": "b9baef4d58f00a2abd20a590dfe093d40d3202d9",
+    "name": "Canal de ejemplo",
+    "opened": 1796233331.6,
+    "closed": null,
+    "end": null,
+    "idle_for": 0,
+    "events": [
+     {
+      "at": 1796233331.666,
+      "level": "WARNING",
+      "text": "Canal de ejemplo  content_id=b9baef4d58f00a2abd20a590dfe093d40d3202d9 infohash=0ff27dae3c406e8bae2356466a3a46885c62f475 piece=1048576 bitrate=902408 trackers=['udp://tracker.opentrackr.org:1337/announce', 'udp://open.stealth.si:80/announce']"
+     },
+     {
+      "at": 1796233331.67,
+      "level": "WARNING",
+      "text": "b9baef4d: listed in Ace's index: availability 1.00 (updated 14 min ago), bitrate 902 KB/s, categories amateur"
+     },
+     {
+      "at": 1796233331.947,
+      "level": "INFO",
+      "text": "connected to 198.18.142.83:8443"
+     },
+     {
+      "at": 1796233331.95,
+      "level": "INFO",
+      "text": "starting at piece 10195928 (newest 10195945)"
+     },
+     {
+      "at": 1796233331.978,
+      "level": "INFO",
+      "text": "b9baef4d: trackers: 2 of 2 answered, 18 peers listed (17 new)"
+     },
+     {
+      "at": 1796233332.242,
+      "level": "INFO",
+      "text": "peer 198.18.142.83:8443 is the emitter"
+     },
+     {
+      "at": 1796233341.204,
+      "level": "INFO",
+      "text": "connected to 100.88.213.19:9000 (incoming)"
+     },
+     {
+      "at": 1796233361.789,
+      "level": "INFO",
+      "text": "b9baef4d: out 1011 KB/s, 2 peers (1 unchoked, 1 incoming)"
+     },
+     {
+      "at": 1796233380.942,
+      "level": "INFO",
+      "text": "connected to 192.0.0.47:51820 (incoming)"
+     },
+     {
+      "at": 1796233391.86,
+      "level": "INFO",
+      "text": "b9baef4d: out 488 KB/s, live 488 KB/s, 0s behind the live edge, 3 peers (2 unchoked, 2 incoming)"
+     },
+     {
+      "at": 1796233392.14,
+      "level": "INFO",
+      "text": "b9baef4d: trackers: 2 of 2 answered, 18 peers listed (1 new)"
+     },
+     {
+      "at": 1796233402.308,
+      "level": "INFO",
+      "text": "connected to 203.0.113.45:45942 (incoming)"
+     },
+     {
+      "at": 1796233404.373,
+      "level": "INFO",
+      "text": "peer 203.0.113.45:45942: ConnectionResetError(104, 'Connection reset by peer') after 2s connected; choked=False pieces=0 msgs=[0x01x1, 0x02x1, 0x06x89, 0x0bx2, 0x14x1]"
+     }
+    ],
+    "state": "playing",
+    "behind_live": 0,
+    "down": 419000,
+    "up": 265000,
+    "pace": 2.19,
+    "declared_pace": 1.16,
+    "connecting": 0,
+    "known": 20,
+    "video_age": 4,
+    "held": null,
+    "stall": null,
+    "viewers": 1,
+    "repeating_for": 0,
+    "peers": [
+     {
+      "addr": "198.18.142.83:8443",
+      "emitter": true,
+      "incoming": false,
+      "choked": false,
+      "lagging": false,
+      "rate": 2097000,
+      "got": 52400000.0,
+      "sent": 0,
+      "pieces": 11,
+      "pending": 0,
+      "age": 4
+     },
+     {
+      "addr": "100.88.213.19:9000",
+      "emitter": false,
+      "incoming": true,
+      "choked": true,
+      "lagging": false,
+      "rate": null,
+      "got": 0,
+      "sent": 0,
+      "pieces": 0,
+      "pending": 0,
+      "age": null
+     },
+     {
+      "addr": "192.0.0.47:51820",
+      "emitter": false,
+      "incoming": true,
+      "choked": false,
+      "lagging": false,
+      "rate": null,
+      "got": 0,
+      "sent": 6600000.0,
+      "pieces": 0,
+      "pending": 0,
+      "age": null
+     }
+    ]
+   }
+  ]
+ }
+]

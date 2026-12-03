@@ -2,8 +2,8 @@
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-dark.png">
-    <img src="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-light.png" width="100%" alt="La página /status de aceclient: un canal reproduciéndose, sus peers y su log">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-es-dark.png">
+    <img src="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-es-light.png" width="100%" alt="La página /status de aceclient: un canal reproduciéndose, sus peers y su log">
   </picture>
 </p>
 

@@ -42,6 +42,13 @@ Código en `src/aceclient/`:
 | `net.py` | dirección de salida (`vpn.source`) y HTTP/UDP para trackers, resolución e índice |
 | `bencode.py` | bencode |
 
+Las imágenes de `/status` del principio de los READMEs (`docs/img/status-*.png`, en español e inglés, tema claro y oscuro) salen de la página real (`status.html`) con datos inventados (`docs/img/status.json`). Si cambias la página, vuelve a generarlas:
+
+```bash
+uv run --with playwright==1.63.0 playwright install chromium   # solo la primera vez
+uv run scripts/status_image.py
+```
+
 Lo que falta por hacer está en la [hoja de ruta](README.md#hoja-de-ruta).
 
 ## Publicar una versión
