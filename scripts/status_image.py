@@ -4,7 +4,8 @@
 # ///
 """Draws the /status images at the top of the READMEs, from the real page
 (src/aceclient/status.html) and invented data (docs/img/status.json), so they
-follow every change to the page:
+follow every change to the page (and checks that switching its language moves
+nothing):
 
     uv run scripts/status_image.py
 
@@ -57,8 +58,20 @@ def draw(browser, lang, scheme):
     page.add_style_tag(content="section:last-of-type { margin-bottom: 0; }")
     out = ROOT / f"docs/img/status-{lang}-{scheme}.png"
     page.locator("main").screenshot(path=out)
+    # while here: switching language must not move a single cell or figure
+    before = boxes(page)
+    page.click("#lang")
+    assert boxes(page) == before, "switching language moves things on /status"
     page.close()
     print(out.relative_to(ROOT))
+
+
+def boxes(page):
+    return page.eval_on_selector_all(
+        "th, td, .fact, .badge",
+        "es => es.map(e => { const r = e.getBoundingClientRect();"
+        " return [r.left, r.top, r.width, r.height]; })",
+    )
 
 
 with sync_playwright() as p:

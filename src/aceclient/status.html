@@ -102,6 +102,10 @@ td, th { padding: 3px 8px 3px 0; vertical-align: baseline; }
 td { border-top: 1px solid var(--line); }
 tr.gone { opacity: .5; }
 .num { text-align: right; white-space: nowrap; }
+.both { display: inline-grid; }
+.both > * { grid-area: 1 / 1; }
+.both > .off { visibility: hidden; }
+.num .both { justify-items: end; }
 .addr { font-family: ui-monospace, monospace; overflow-wrap: break-word; }
 /* narrow screens: each peer becomes a small block, figures labelled in a grid */
 @media (max-width: 640px) {
@@ -111,7 +115,7 @@ tr.gone { opacity: .5; }
     padding: 6px 0; border-top: 1px solid var(--line); }
   td { border: none; padding: 0; }
   td.addr, td.tags { grid-column: 1 / -1; }
-  td.tags:empty { display: none; }
+  td.tags:has(.both > :not(.off):empty) { display: none; }
   td.num { text-align: left; }
   td.num::before { content: attr(data-label); display: block; font-size: 11px;
     color: var(--muted); }
@@ -190,10 +194,22 @@ const TEXT = {
     langTitle: "idioma: español (pulsa para inglés)", langLabel: "idioma: español, cambiar a inglés",
   },
 };
-const T = (key, ...args) => {
-  const v = TEXT[lang][key];
+const In = l => (key, ...args) => {
+  const v = TEXT[l][key];
   return typeof v === "function" ? v(...args) : v;
 };
+const T = (...a) => In(lang)(...a);
+// a text in every language, stacked in one place and only the current one
+// shown: as wide as the longest, so switching language moves nothing
+function both(text) {
+  const s = el("span", "both");
+  for (const l in TEXT) {
+    const x = el("span", l === lang ? "" : "off", text(In(l)));
+    if (l !== lang) x.setAttribute("aria-hidden", "true");
+    s.append(x);
+  }
+  return s;
+}
 // each state's shape, in its color (currentColor), 12x12
 const SHAPE = {
   playing: '<path d="M3 1.5v9l7.5-4.5z" fill="currentColor"/>',
@@ -323,33 +339,37 @@ function card(c) {
   if (!peers.length) {
     slot.append(el("p", "empty", live ? T("noPeer") : DASH));
   } else {
-    // [heading, class, value]; units go in the heading, not in every cell
-    const cols = p => [
-      [T("peer"), "addr", p && p.addr],
-      ["", "tags", p && (p.gone != null ? T("left", ago(p.gone))
-                       : [p.emitter && T("emitter"), p.incoming && T("incoming"),
-                          p.choked && T("choked"), p.lagging && T("lagging")]
+    // [heading, class, value] in the language of t; units go in the heading,
+    // not in every cell
+    const cols = (p, t) => [
+      [t("peer"), "addr", p && p.addr],
+      ["", "tags", p && (p.gone != null ? t("left", ago(p.gone))
+                       : [p.emitter && t("emitter"), p.incoming && t("incoming"),
+                          p.choked && t("choked"), p.lagging && t("lagging")]
                          .filter(Boolean).join(", "))],
-      [T("downCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.rate), 0))],
-      [T("got"), "num", p && fmt(p.got / 1e6, 1)],
-      [T("sent"), "num", p && fmt(p.sent / 1e6, 1)],
-      [T("pieces"), "num", p && (p.gone != null ? DASH : fmt(p.pieces, 0))],
-      [T("pending"), "num", p && (p.gone != null ? DASH : fmt(p.pending, 0))],
-      [T("age"), "num", p && (p.gone != null ? DASH : ago(p.age))],
+      [t("downCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.rate), 0))],
+      [t("got"), "num", p && fmt(p.got / 1e6, 1)],
+      [t("sent"), "num", p && fmt(p.sent / 1e6, 1)],
+      [t("pieces"), "num", p && (p.gone != null ? DASH : fmt(p.pieces, 0))],
+      [t("pending"), "num", p && (p.gone != null ? DASH : fmt(p.pending, 0))],
+      [t("age"), "num", p && (p.gone != null ? DASH : ago(p.age))],
     ];
     const t = el("table");
     const thead = el("thead"), hr = el("tr");
-    for (const [h, cls] of cols(null)) {
-      const th = el("th", cls === "num" ? "num" : "", h);
+    cols(null, T).forEach(([, cls], i) => {
+      const th = el("th", cls === "num" ? "num" : "");
+      th.append(both(t => cols(null, t)[i][0]));
       th.scope = "col";
       hr.append(th);
-    }
+    });
     thead.append(hr);
     const tbody = el("tbody");
     for (const p of peers) {
       const r = el("tr", p.gone != null ? "gone" : "");
-      for (const [h, cls, v] of cols(p)) {
-        const td = el("td", cls, v);
+      for (const [h, cls, v] of cols(p, T)) {
+        // the tags are words: in every language, like the headings
+        const td = el("td", cls, cls === "tags" ? undefined : v);
+        if (cls === "tags") td.append(both(t => cols(p, t)[1][2]));
         if (h) td.dataset.label = h;
         r.append(td);
       }
