@@ -6,7 +6,12 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Añadido
 
+- Las sesiones del engine, para proxies hechos para él: `pid` y `format=json` en `getstream`, las estadísticas de cada sesión (`/ace/stat/...`) y pararla (`/ace/cmd/...?method=stop`). A diferencia del engine, un cliente nuevo no corta a los que ya están viendo el canal.
 - La página `/status` en español, con un botón para cambiar entre español e inglés. Sale en español si tu navegador lo está.
+
+### Cambiado
+
+- `/ace/getstream` responde, como el engine, con una redirección (`302`) a la URL de vídeo de una sesión (`/ace/r/<infohash>/<sesión>`). Dispatcharr y los reproductores la siguen solos; con `curl` hace falta `-L`.
 
 ### Corregido
 
