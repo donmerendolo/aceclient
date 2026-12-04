@@ -3,9 +3,19 @@ import hashlib
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 from aceclient import transport
-from aceclient.transport import UnknownContentId, content_id, resolve_content_id
+from aceclient.bencode import bencode
+from aceclient.transport import (
+    TRANSPORT_IV,
+    TRANSPORT_KEY,
+    TRANSPORT_MAGIC,
+    Transport,
+    UnknownContentId,
+    content_id,
+    resolve_content_id,
+)
 
 CID = "0123456789abcdef0123456789abcdef01234567"  # made up
 
@@ -71,3 +81,64 @@ def test_transport_kept_after_first_resolution(monkeypatch, tmp_path):
     assert transport.transport_for(CID) == raw
     assert calls == [CID]
     assert (tmp_path / "transports" / f"{CID}.acelive").read_bytes() == raw
+
+
+# Made-up transports (no real channel), and the infohash the engine 3.2.11
+# itself gives each: its TransportDescriptorBT, called inside a running engine
+# (docs/protocolo.md, "Transport file")
+SYNTHETIC = {
+    b"name": b"Test channel",
+    b"authmethod": b"RSA",
+    # a key made for this test, nobody's
+    b"pubkey": bytes.fromhex(
+        "30819f300d06092a864886f70d010101050003818d0030818902818100badd32"
+        "5221e154af31c15685757c8f12ecccdf2792e3f5f8c0cd4ba4e7f342c277739e"
+        "8ba4eaefe9c866470b081b856aef2a3df8b79ddb93a2d2d5b6de09c59b205fac"
+        "3c1699e9f9636d2337b88af573c43a82331a04cc116ff6580016e123bff8ab58"
+        "ae7e4d1413e00531cdd607d9cb1cedc9077723f74b1d177672e9533539020301"
+        "0001"
+    ),
+    b"piece_length": 1048576,
+    b"chunk_length": 16384,
+    b"bitrate": 500000,
+    b"trackers": [[b"udp://tracker.example:6969/announce"]],
+    b"quality": 0,
+    b"categories": [b"sport"],
+    b"allow_public_trackers": 1,
+}
+PROVIDER = {
+    b"provider_key": b"0123456789abcdef0123456789abcdef",
+    b"provider_sid": b"s" * 64,
+    b"permanent": 1,
+}
+EVERY_KEY = {
+    **PROVIDER,
+    b"premium": 1,
+    b"commerce": 1,
+    b"sharing": 1,
+    b"private": 1,
+    b"license": b"lic",
+    b"made_up": 1,  # a key the engine doesn't know: left out
+}
+
+
+def encrypted(m):
+    """A transport file holding m, as the engine writes them."""
+    plain = bencode(m)
+    n = 16 - len(plain) % 16
+    enc = Cipher(algorithms.AES(TRANSPORT_KEY), modes.CBC(TRANSPORT_IV)).encryptor()
+    return TRANSPORT_MAGIC + enc.update(plain + bytes([n]) * n) + enc.finalize()
+
+
+@pytest.mark.parametrize(
+    "extra, engine",
+    [
+        ({}, "cd9b6219c7ef04acb155a2d0da5253335026306b"),
+        # a provider's permanent channel: provider_sid counts, permanent doesn't
+        (PROVIDER, "0a1d817f62515685b56e3e462acf9bea572ed5eb"),
+        # every optional key at once: their order
+        (EVERY_KEY, "296f3be31a543e6dd8f5770de2d97012e0a5ffca"),
+    ],
+)
+def test_infohash_is_the_engines(extra, engine):
+    assert Transport(encrypted({**SYNTHETIC, **extra})).infohash.hex() == engine

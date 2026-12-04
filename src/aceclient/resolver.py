@@ -69,10 +69,16 @@ class Resolver:
         except (OSError, ValueError) as e:
             log.warning("ignoring the id cache %s: %r", path, e)
             return
+        used = 0
         for cid, infohash in saved.items():
-            self.infohashes.setdefault(cid, (infohash, time.monotonic()))
-        self.saved = len(saved)
-        log.info("loaded %d resolved ids from %s", len(saved), path)
+            # an id whose transport file is kept is worked out from that file
+            # again, not taken from here: a fix to how infohashes are computed
+            # then reaches every id at once, with nothing to clear by hand
+            if not have_transport(cid):
+                self.infohashes.setdefault(cid, (infohash, time.monotonic()))
+                used += 1
+        self.saved = used  # so the next save writes what the files gave
+        log.info("loaded %d resolved ids from %s", used, path)
 
     def save_cache(self):
         """Write the resolved ids (unknown ones are retried after a restart anyway)."""
@@ -190,7 +196,7 @@ class Resolver:
         hit, infohash = self.cached(cid)
         if hit:
             return infohash
-        if time.monotonic() < self.down_until:
+        if time.monotonic() < self.down_until and not have_transport(cid):
             return None  # an outage: every id would just wait out the timeouts
         try:
             infohash = Transport(transport_for(cid)).infohash.hex()

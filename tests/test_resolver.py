@@ -5,7 +5,12 @@ import time
 from pathlib import Path
 
 from aceclient import resolver as res
-from aceclient.transport import ResolveFailed, UnknownContentId, retry_after
+from aceclient.transport import (
+    ResolveFailed,
+    Transport,
+    UnknownContentId,
+    retry_after,
+)
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 
@@ -301,3 +306,24 @@ def test_a_failure_while_filtering_lists_pauses_the_transport_files(monkeypatch)
     res.resolver.infohash_of(A)
     assert res.resolver.failures == 1
     assert res.resolver.down_until > time.monotonic()  # shared by both
+
+
+def test_kept_transports_win_over_cached_infohashes(monkeypatch, tmp_path):
+    """An infohash cached by an older version (one computed another way) is
+    worked out again from the kept transport file, even during an outage; an id
+    without one keeps its cached infohash."""
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    raw = (Path(__file__).parent / "data" / "test.acelive").read_bytes()
+    (tmp_path / "transports").mkdir()
+    (tmp_path / "transports" / f"{A}.acelive").write_bytes(raw)
+    (tmp_path / "infohashes.json").write_text(
+        f'{{"{A}": "{"0" * 40}", "{B}": "{"1" * 40}"}}'
+    )
+    r = res.Resolver()
+    r.load_cache()
+    r.pause(3600)  # the servers are down: a kept file is still read
+    assert r.infohash_of(A) == Transport(raw).infohash.hex()
+    assert r.infohash_of(B) == "1" * 40
+    r.save_cache()  # and the cache file now holds the right one
+    assert A in (tmp_path / "infohashes.json").read_text()
+    assert "0" * 40 not in (tmp_path / "infohashes.json").read_text()

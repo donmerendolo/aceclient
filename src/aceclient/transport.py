@@ -29,7 +29,9 @@ ENGINE_VERSION, ENGINE_CODE = "3.2.11", 3021100
 TRANSPORT_MAGIC = b"AceStreamTransport\x00\x02"
 TRANSPORT_KEY = bytes.fromhex("a50c4e33a2f48cc50ce275c9ff3a31bf")
 TRANSPORT_IV = bytes.fromhex("74e9cdd6391bcbd565f99503313329a3")
-# infohash = sha1(bencode([[k, v], ...])) over these keys, in this order, when present
+# infohash = sha1(bencode([[k, v], ...])) over these keys, in this order, when present;
+# any other key (trackers, permanent, quality, categories...) is left out. Checked
+# against the engine's own code (docs/protocolo.md, "Transport file")
 INFOHASH_KEYS = (
     b"name",
     b"authmethod",
@@ -40,6 +42,7 @@ INFOHASH_KEYS = (
     b"premium",
     b"commerce",
     b"provider_key",
+    b"provider_sid",
     b"sharing",
     b"private",
     b"license",
