@@ -4,6 +4,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+### Seguridad
+
+- aceclient ya no conecta a las direcciones basura que dan algunos trackers. Antes conectaba, por ejemplo, a `0.0.0.0`, que en Linux es la propia máquina. Ahora descarta también los puertos por debajo de 1024, el multicast y el broadcast. Y si el tracker está en internet, descarta las direcciones de la propia máquina y de la red local, así un tracker no puede hacer que aceclient llame a tus servicios locales.
+
 ## [0.2.0] - 2026-12-04
 
 ### Añadido

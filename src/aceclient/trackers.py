@@ -1,5 +1,6 @@
 """BitTorrent tracker announces (HTTP compact and UDP BEP 15). Blocking: run in a thread."""
 
+import ipaddress
 import random
 import socket
 import struct
@@ -12,7 +13,41 @@ from .net import http_get, udp_socket
 
 def announce(url, infohash, peer_id, port):
     fn = announce_udp if url.startswith("udp:") else announce_http
-    return fn(url, infohash, peer_id, port)
+    peers = fn(url, infohash, peer_id, port)
+    host = urllib.parse.urlsplit(url).hostname
+    return usable(peers, ipaddress.ip_address(socket.getaddrinfo(host, None)[0][4][0]))
+
+
+def scope(ip):
+    """0 this machine, 1 a private network (LAN, CGNAT, link-local...), 2 the internet."""
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return 0 if ip.is_loopback else 2 if ip.is_global else 1
+
+
+def usable(peers, tracker):
+    """The peers worth dialling. Never an address that is no peer's (0.0.0.0, which
+    Linux takes as this machine, port 0, broadcast, multicast, a host name), nor a
+    privileged port (a tracker could aim every client at someone's SSH or web
+    server), nor one more local than the tracker: a public tracker listing
+    127.0.0.1 or 192.168.x.x would have us dial this machine or the LAN, while a
+    tracker on them (the lab's, one on the LAN) may."""
+    out = []
+    for host, port in peers:
+        try:
+            ip = ipaddress.ip_address(host)
+        except ValueError:
+            continue
+        v4 = getattr(ip, "ipv4_mapped", None) or ip
+        if (
+            isinstance(port, int)
+            and 1024 <= port <= 65535
+            # is_reserved: 240.0.0.0/4, 255.255.255.255 included
+            and not (v4.is_unspecified or v4.is_multicast or v4.is_reserved)
+            and not (v4.version == 4 and v4.packed[0] == 0)  # 0.0.0.0/8
+            and scope(ip) >= scope(tracker)
+        ):
+            out.append((host, port))
+    return out
 
 
 def announce_http(url, infohash, peer_id, port):
@@ -34,7 +69,7 @@ def announce_http(url, infohash, peer_id, port):
     )
     peers = d.get(b"peers", b"")
     if isinstance(peers, list):
-        return [(p[b"ip"].decode(), p[b"port"]) for p in peers]
+        return [(p[b"ip"].decode(errors="replace"), p[b"port"]) for p in peers]
     return [
         (
             socket.inet_ntoa(peers[i : i + 4]),
