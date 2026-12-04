@@ -8,6 +8,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - PEX: aceclient conecta también a los peers que le pasan los demás peers, no solo a los de los trackers, y los prueba primero, porque alguien está conectado a ellos en ese momento. Los trackers dan muchas direcciones que ya no contestan, así que en los canales con pocos peers alcanzables debería encontrar vídeo antes.
 
+### Corregido
+
+- En `/status`, la página ya no se desplaza hacia un lado cuando aparece la barra de scroll (al desplegar canales), ni el log de un canal cuando se llena.
+
 ## [0.2.1] - 2026-12-04
 
 ### Cambiado
