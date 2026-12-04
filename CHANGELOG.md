@@ -8,7 +8,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Cambiado
 
-- El filtro de listas viene desactivado (`[playlists] filter = false`): el índice de canales vivos de Ace deja fuera canales que sí están emitiendo, a veces todos los de un proveedor, y el filtro los quitaba. Las listas se sirven enteras hasta que haya una forma mejor de saber qué canales están vivos. Si lo tenías puesto a mano en tu `config.toml`, sigue como lo tengas.
+- El filtro de listas viene desactivado (`[playlists] filter = false`): el índice de canales vivos de Ace deja fuera canales que sí están emitiendo, a veces todos los de un proveedor, y el filtro los quitaba. Las listas se sirven enteras hasta que haya una forma mejor de saber qué canales están vivos ([#10](https://github.com/donmerendolo/aceclient/issues/10)). Si lo tenías puesto a mano en tu `config.toml`, sigue como lo tengas.
 
 ### Seguridad
 

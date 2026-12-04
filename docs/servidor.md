@@ -14,7 +14,7 @@ aceclient --check <content_id> [<content_id> ...]   # lo mismo que sale en el lo
 
 aceclient puede servir tu lista M3U de canales Ace filtrada: solo con los que están en el índice de canales vivos de Ace en ese momento. Así Dispatcharr solo ve streams que funcionan, en vez de probarlos uno a uno.
 
-> **Desactivado por defecto.** El índice de Ace no trae todos los canales vivos: faltan canales que están emitiendo, a veces todos los de un proveedor, y el filtro los quitaría también. Hasta que haya una forma mejor de saber qué canales están vivos, las listas se sirven enteras. Para filtrar igualmente: `[playlists] filter = true`.
+> **Desactivado por defecto.** El índice de Ace no trae todos los canales vivos: faltan canales que están emitiendo, a veces todos los de un proveedor, y el filtro los quitaría también. Hasta que haya una forma mejor de saber qué canales están vivos, las listas se sirven enteras. Para filtrar igualmente: `[playlists] filter = true`. Ver el [#10](https://github.com/donmerendolo/aceclient/issues/10).
 
 ```toml
 [playlists.sources]
