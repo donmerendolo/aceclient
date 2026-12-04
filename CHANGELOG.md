@@ -8,6 +8,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - La página `/status` en español, con un botón para cambiar entre español e inglés. Sale en español si tu navegador lo está.
 
+### Corregido
+
+- Los canales permanentes de proveedor (sus transports llevan `provider_sid`) se daban por muertos: aceclient calculaba mal su infohash, así que no encontraba peers y no los veía en el índice de Ace, y el filtro de listas los quitaba. Al actualizar, la infohash de cada content id con transport guardado se vuelve a calcular sola.
+
 ## [0.1.0] - 2026-12-02
 
 Primera versión pública.

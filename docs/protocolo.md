@@ -18,7 +18,9 @@ Lo he sacado instrumentando el engine oficial (`live.so`, `Transport.so`, `CoreA
 
 - `b"AceStreamTransport\x00\x02"` seguido de `AES-128-CBC(bencode(dict))` con clave e IV fijos (están en el código) y padding PKCS#7.
 - Claves: `name, authmethod (RSA), pubkey (DER), piece_length, chunk_length, bitrate, trackers, ...`
-- `infohash = sha1(bencode([[k, v], ...]))` sobre `name, authmethod, pubkey, piece_length, chunk_length, bitrate` y, si están presentes, `premium, commerce, provider_key, sharing, private, license`, en ese orden. Los trackers no entran en el hash.
+- `infohash = sha1(bencode([[k, v], ...]))` sobre `name, authmethod, pubkey, piece_length, chunk_length, bitrate` y, si están presentes, `premium, commerce, provider_key, provider_sid, sharing, private, license`, en ese orden. Ninguna otra clave entra: ni los trackers, ni `permanent`, `quality`, `categories`, `allow_public_trackers`, `meta_trackers` o `startup_nodes`, ni una inventada.
+  - Comprobado con el código del propio engine 3.2.11: arrancado como en el laboratorio, con un hilo dentro del proceso que llama a su `TransportDescriptorBT(0, dict)` con el diccionario del transport (el manejador HTTP rechaza los transports que no vienen de Ace, esa clase no). De todos los órdenes posibles de las siete claves opcionales, solo ese da las mismas infohashes que el engine en transports reales y en otros con todas las claves a la vez. Los tests (`test_transport.py`) llevan canales inventados con la infohash que dio el engine para cada uno.
+  - `provider_sid` (64 bytes) lo llevan los canales permanentes de proveedor, siempre con `provider_key` y `permanent`: unos 105 de los 2.673 transports de una instalación real. Hasta la 0.1.0 faltaba en la lista, así que esos canales se buscaban con otra infohash: 0 peers en los trackers y fuera del índice de Ace, como si estuvieran muertos. En esa instalación, los 99 que emitían en ese momento estaban en el índice solo con la infohash corregida.
 
 ### Trackers
 
