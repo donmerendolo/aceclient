@@ -192,7 +192,9 @@ class Playlists:
     # "http://127.0.0.1:10000/{name}.m3u". Only names of letters, digits, "_"
     # and "-" (up to 64): nothing else of the URL can be changed through it
     pattern: str = ""
-    filter: bool = True  # false: serve the lists as they are, inactive channels too
+    # true: only the channels in Ace's index. Off by default: the index leaves out
+    # some live channels (whole providers), so it would drop them
+    filter: bool = False
     workers: int = 8  # content ids resolved in parallel the first time
     # seconds before asking again about an id no server knew (or that isn't a
     # live stream); twice as long after each such answer, up to unknown_max_wait.

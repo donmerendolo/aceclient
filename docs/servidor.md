@@ -14,6 +14,8 @@ aceclient --check <content_id> [<content_id> ...]   # lo mismo que sale en el lo
 
 aceclient puede servir tu lista M3U de canales Ace filtrada: solo con los que están en el índice de canales vivos de Ace en ese momento. Así Dispatcharr solo ve streams que funcionan, en vez de probarlos uno a uno.
 
+> **Desactivado por defecto.** El índice de Ace no trae todos los canales vivos: faltan canales que están emitiendo, a veces todos los de un proveedor, y el filtro los quitaría también. Hasta que haya una forma mejor de saber qué canales están vivos, las listas se sirven enteras. Para filtrar igualmente: `[playlists] filter = true`.
+
 ```toml
 [playlists.sources]
 lista = "https://example.org/lista.m3u"   # o la ruta de un fichero local
@@ -40,7 +42,7 @@ Con eso, `/ace/playlist/ipfs.m3u` sirve `http://127.0.0.1:10000/ipfs.m3u`, filtr
 - El índice de Ace se descarga una sola vez para todas las listas (y los canales que se abren), como mucho cada 5 min (`index.ttl`). Las listas se vuelven a filtrar solas cada 10 min.
 - Cada content id se resuelve una sola vez aunque esté en varias listas o se filtren varias a la vez, y nunca hay más de `playlists.workers` peticiones a la vez en total. Si los servidores de resolución no responden, se deja de intentar durante 60 s (el doble tras cada fallo seguido, hasta 15 min; ver abajo) en vez de esperar sus timeouts id por id; esos ids se reintentan en la siguiente pasada.
 - Además, en segundo plano se descarga el fichero de transporte de cada id de las listas, no solo de los canales que se abren (`/var/lib/aceclient/transports`, lo que lee `contrib/sources.py`). Va de uno en uno, cada `playlists.transport_every` s (2). Si fallan los servidores, no se les pide nada (ni para las listas ni para estos ficheros) durante `playlists.outage_backoff` (60 s), el doble tras cada fallo seguido, hasta `playlists.outage_max_wait` (900 s); cuando vuelven a responder, la espera empieza de nuevo. Si un servidor contesta 429/503 con `Retry-After`, se espera lo que pide, y esa pausa vale también para la resolución de las listas. Se desactiva con `playlists.keep_transports = false`. Las listas se repasan cada `playlists.refresh_every` s (600).
-- Con `[playlists] filter = false` se sirven tal cual, con los canales inactivos incluidos, sin consultar el índice ni resolver ids. Se puede cambiar en caliente.
+- Con `[playlists] filter = false` (lo que viene por defecto) se sirven tal cual, con los canales inactivos incluidos, sin consultar el índice. Se puede cambiar en caliente.
 - Cada entrada se identifica por su content id (`acestream://<id>`, `...getstream?id=<id>` o `content_id=<id>`) o por su infohash (`infohash=<infohash>`).
 - El índice solo trae infohashes, así que cada content id se resuelve una vez a su infohash (la misma petición que al abrir el canal). No hay forma de evitarlo: los dos son SHA-1 del transport file, así que uno no se puede sacar del otro sin el fichero, y la API pública de Ace no da content ids.
   - La primera vez cuesta una petición por id. Si un id no existe, cuesta dos: con dos servidores que no lo conocen basta, porque son espejos.

@@ -4,6 +4,12 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-04
+
+### Cambiado
+
+- El filtro de listas viene desactivado (`[playlists] filter = false`): el índice de canales vivos de Ace deja fuera canales que sí están emitiendo, a veces todos los de un proveedor, y el filtro los quitaba. Las listas se sirven enteras hasta que haya una forma mejor de saber qué canales están vivos. Si lo tenías puesto a mano en tu `config.toml`, sigue como lo tengas.
+
 ### Seguridad
 
 - aceclient ya no conecta a las direcciones basura que dan algunos trackers. Antes conectaba, por ejemplo, a `0.0.0.0`, que en Linux es la propia máquina. Ahora descarta también los puertos por debajo de 1024, el multicast y el broadcast. Y si el tracker está en internet, descarta las direcciones de la propia máquina y de la red local, así un tracker no puede hacer que aceclient llame a tus servicios locales.

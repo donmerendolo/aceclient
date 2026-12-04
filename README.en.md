@@ -13,7 +13,7 @@ A minimal Ace Stream client for **live** channels, without the official engine. 
 
 ## Highlights
 
-- **M3U lists with only the live channels, according to Ace Stream's channel index.** Filters your lists against that index and drops the dead channels, so Dispatcharr or your player never wastes time on them.
+- **M3U lists with only the live channels, according to Ace Stream's channel index.** Filters your lists against that index and drops the dead channels, so Dispatcharr or your player never wastes time on them. **Not working well for now, so it is off by default:** the index leaves out channels that are live, and the filter would drop them too.
 - **Downloads and uploads, like a real P2P client.** Shares what it downloads with other peers, who prefer to give to those who give back, with an optional speed limit.
 - **Accepts incoming connections.** With port forwarding through your VPN, peers behind NAT can reach you, and channels with few peers still find the video.
 - **A status page.** `/status` shows every open channel live: playing or stalled, its peers, download and upload, how old the video is, and its log.
@@ -61,7 +61,7 @@ aceclient --http 6878
 - The `200 OK` goes out with the first video. A channel that dies first answers `503`, so Dispatcharr can fail over to its next stream.
 - It listens on `127.0.0.1` only. Add `--bind 0.0.0.0` to reach it from your LAN or from Docker.
 - Only content ids are accepted in `id=`; anything else gets `400`.
-- `/ace/playlist/<name>.m3u` serves your M3U lists with only the channels Ace's index lists as live, and `/status` shows what every open channel and its peers are doing. See [`docs/servidor.md`](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md).
+- `/ace/playlist/<name>.m3u` serves your M3U lists (with `[playlists] filter = true`, only the channels Ace's index lists as live), and `/status` shows what every open channel and its peers are doing. See [`docs/servidor.md`](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md).
 
 ## Configuration
 
@@ -77,11 +77,12 @@ To send all of aceclient's traffic through a WireGuard VPN, accept incoming peer
 
 - Live channels only: no VOD, no HLS/DASH transports.
 - No DHT and no PEX.
+- Ace's index of live channels leaves some out, at times a whole provider's: that is why the list filter and `--require-listed` are off by default, and `--check` can call a working channel dead.
 - Without port forwarding, peers behind NAT never reach you, so a channel with few peers may find none that has the video.
 
 ## Roadmap
 
-No dates, from most wanted to most speculative: opening channels by infohash (`/ace/getstream?infohash=`), broadcasting a channel, HLS output, PEX, VOD, and DHT. Details in the [Spanish README](https://github.com/donmerendolo/aceclient/blob/main/README.md#hoja-de-ruta); tell us in an issue if one matters to you.
+No dates, from most wanted to most speculative: a list filter that doesn't rely on Ace's index alone, opening channels by infohash (`/ace/getstream?infohash=`), broadcasting a channel, HLS output, PEX, VOD, and DHT. Details in the [Spanish README](https://github.com/donmerendolo/aceclient/blob/main/README.md#hoja-de-ruta); tell us in an issue if one matters to you.
 
 ## Reporting a problem
 

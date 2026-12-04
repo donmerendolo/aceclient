@@ -204,8 +204,9 @@ mapping_lifetime = 60
 mapping_retry = 15.0
 
 [playlists]
-# false: serve the lists unchanged, inactive channels included
-filter = true
+# true: only the channels in Ace's index of live channels. Off by default: the
+# index leaves out some live channels, and the filter would drop them
+filter = false
 # content ids resolved in parallel the first time a list is filtered
 workers = 8
 # seconds before asking again about an id no server knew (or that isn't a

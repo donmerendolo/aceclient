@@ -15,7 +15,7 @@ Cliente Ace Stream mínimo, solo para **live**. Su única dependencia es `crypto
 
 ## Qué ofrece
 
-- **Listas M3U solo con los canales vivos, según el índice de canales de Ace Stream.** Filtra tus listas con ese índice y deja fuera los canales caídos, así que Dispatcharr o tu reproductor no pierden tiempo con ellos. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#listas-con-solo-los-canales-vivos-para-dispatcharr)
+- **Listas M3U solo con los canales vivos, según el índice de canales de Ace Stream.** Filtra tus listas con ese índice y deja fuera los canales caídos, así que Dispatcharr o tu reproductor no pierden tiempo con ellos. **Ahora mismo no funciona bien y viene desactivado:** el índice deja fuera canales que sí están emitiendo, así que el filtro también los quitaría. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#listas-con-solo-los-canales-vivos-para-dispatcharr)
 - **Baja y sube, como un cliente P2P de verdad.** Comparte lo que descarga con los demás peers, que a cambio prefieren dártelo a ti, con límite de velocidad si lo quieres. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/subida.md)
 - **Acepta conexiones entrantes.** Con port forwarding por la VPN, los peers que están detrás de NAT pueden llegar a ti, y encuentras vídeo en canales con pocos peers. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md#peers-entrantes-por-la-vpn-port-forwarding-de-protonvpn)
 - **Página de estado.** `/status` enseña en directo cada canal abierto: si se está reproduciendo o está parado, sus peers, cuánto bajas y subes, la antigüedad del vídeo y su log. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#estado-de-los-canales-status)
@@ -100,12 +100,14 @@ Los cambios de cada versión están en [CHANGELOG.md](https://github.com/donmere
 
 - Sin DHT, sin PEX, sin transports HLS/DASH ni VOD.
 - Sin port forwarding (ver [VPN](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md#peers-entrantes-por-la-vpn-port-forwarding-de-protonvpn)) no acepta conexiones entrantes. Muchos peers están detrás de NAT (dan timeout), así que en canales con pocos peers puede no encontrar a nadie que tenga vídeo aunque lo haya.
+- El índice de canales vivos de Ace no los trae todos: faltan canales que están emitiendo, a veces los de un proveedor entero. Por eso el filtro de listas y `--require-listed` vienen desactivados, y `--check` puede dar por muerto un canal que funciona.
 - Validado en local contra el engine oficial 3.2.11 y probado en la red real con canales que funcionan.
 
 ## Hoja de ruta
 
 Ideas, sin fechas, de lo que más falta a lo más especulativo. Si te interesa alguna, coméntalo en un [issue](https://github.com/donmerendolo/aceclient/issues).
 
+- **Un filtro de listas que no dependa solo del índice de Ace.** Lo que no está en el índice no se sabe si está muerto: se podría comprobar preguntando a los peers del canal.
 - **Abrir canales por infohash** (`/ace/getstream?infohash=`), como el engine. Hoy solo acepta content ids, aunque el filtro de listas ya conserva las entradas por infohash. Los servidores de Ace no resuelven un infohash, así que habría que pedirles el `.acelive` a los propios peers, como parece hacer el engine.
 - **Emitir un canal.** La mayoría de las piezas ya existen (el formato de los `.acelive`, las firmas, servir piezas a otros peers), y el laboratorio puede comprobar que un cliente oficial lo recibe. Lo que no se puede hacer es publicarlo en el buscador de Ace: se compartiría el `.acelive`.
 - **Salida HLS** (`/ace/manifest.m3u8`), para los reproductores y navegadores que no leen MPEG-TS por HTTP.
