@@ -4,6 +4,7 @@ import asyncio
 import collections
 import logging
 import math
+import socket
 import struct
 import time
 
@@ -32,6 +33,26 @@ NOT_INTERESTED, CANCEL = 3, 8
 CLOSE = 0x0D  # peer is hanging up; payload may say why
 MYINFO = 0x0B  # bencoded stats, sent about once a second
 LOST = 0x0A  # peer dropped a piece from its window (same payload as HAVE)
+PEERS = 0x0C  # the peers it is connected to (PEX), about once a minute
+
+
+def pex_peers(m):
+    """(host, port, peer id) of each peer in a PEERS message: the ones its sender
+    is connected to, us included. The layout was measured against the official
+    engine (docs/protocolo.md); a message that doesn't fit it gives nothing."""
+    if len(m) < 16 or m[0] != 5:
+        return []
+    (count,), (size,) = struct.unpack(">H", m[1:3]), struct.unpack(">I", m[7:11])
+    if size < 59 or len(m) != 16 + count * size:
+        return []
+    return [
+        (
+            socket.inet_ntoa(m[i + 11 : i + 15]),
+            int.from_bytes(m[i + 15 : i + 17]),
+            m[i + 39 : i + 59],
+        )
+        for i in range(16, len(m), size)
+    ]
 
 
 class Duplicate(ConnectionError):
@@ -252,6 +273,9 @@ class Peer:
                 hs = None
             if isinstance(hs, dict) and isinstance(hs.get(b"lsp"), int):
                 self.info.setdefault(b"r", hs[b"lsp"])
+            return False
+        if k == PEERS:
+            self.swarm.peers.from_pex(self.addr, pex_peers(m[1:]))
             return False
         if k == CLOSE:
             self.closed_with = m[1:300]

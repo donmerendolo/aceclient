@@ -44,10 +44,12 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 | 0x07 | PIECE | `u64 pieza, f64 timestamp, u16 chunk, datos` |
 | 0x22 / 0x23 | PING / PONG | `u32 seq, u32 n`; el PONG repite esos 8 bytes y añade `n` bytes de relleno (medida de ancho de banda) |
 | 0x0b | MYINFO | dict bencode con claves de una letra, cada segundo; tras el primero solo van las que cambian. Ver la tabla de abajo. aceclient manda el suyo imitando al cliente oficial, usa `u` para reconocer al emisor y `r` para ver si un peer sabe de piezas más nuevas que las que nos ha anunciado |
-| 0x0c, 0x24 | PEERS, BROADCAST_V2 | se ignoran |
+| 0x0c | PEERS (PEX) | los peers a los que está conectado quien lo manda, nosotros incluidos, más o menos cada minuto. Ver abajo |
+| 0x24 | BROADCAST_V2 | se ignora |
 
 - aceclient manda el mismo EXTEND que el engine oficial como descargador: `ace_metadata_version`, `lsp`, `m` (`ut_metadata`), `mi` (estadísticas), `nt`, `p`, `platform`, `pv`, `stream_statuses`, `ts`, `tt`, `v` y `yourip` (la IP del otro peer tal como la vemos).
 - Firma del EXTEND: el dict incluye `node_id` (clave pública Ed25519) y `signature`. Primero se pone `signature = 64 bytes a cero` y se hace el bencode. La firma es `ed25519(sha256(bencode))`, y se sustituye en el bencode en el lugar del placeholder. Con `{m, v, pv}` más la firma basta.
+- PEERS, medido en el laboratorio contra el engine 3.2.11: una cabecera de 16 bytes (`u8 5`, `u16` número de peers, `u32 17`, `u32` tamaño de cada entrada, 108, 4 bytes que cambian en cada mensaje y un `0`) y luego una entrada por peer. En cada entrada, `[11:15]` es su IPv4, `[15:17]` su puerto, `[17]` el tipo de nodo (2 el emisor, 1 los demás) y `[39:59]` su peer id; el resto parecen sus piezas y estadísticas. aceclient usa solo la dirección. Quita la suya (por el peer id) y las que no pasarían el filtro de los trackers, tomando como referencia la dirección de quien lo manda: un peer en internet no puede mandarnos a la red local. Guarda como mucho 1000 peers aprendidos así, y los prueba antes que los de los trackers, porque alguien está conectado a ellos ahora. Un mensaje que no encaja con este formato se ignora. aceclient no manda PEERS.
 - Pieza = `piece_length` bytes, que son `contenido TS (piece_length - 96)` + firma RSA-768 PKCS#1 v1.5 de `sha1(contenido)`. Concatenando los contenidos en orden sale el MPEG-TS continuo; la salida arranca en el primer paquete TS alineado.
 
 ## La API HTTP del engine

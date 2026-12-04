@@ -33,3 +33,23 @@ def test_good_peers_remembered_and_tried_first(monkeypatch, tmp_path):
     assert ("192.0.2.9", 40000) not in Swarm(
         T, [], None
     ).peers.known  # incoming: ephemeral port
+
+
+def test_pex_peers_are_filtered_and_tried_first():
+    s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
+    s.known.add(("8.8.4.4", 8621))  # from a tracker
+    me = s.peer_id
+    s.from_pex(
+        ("1.1.1.1", 8621),
+        [
+            ("8.8.8.8", 8621, b"x" * 20),
+            ("9.9.9.9", 8621, me),  # us, as the sender sees us
+            ("192.168.1.10", 8621, b"y" * 20),  # its LAN, not ours
+            ("0.0.0.0", 8621, b"z" * 20),
+        ],
+    )
+    assert s.pexed == {("8.8.8.8", 8621)}
+    dialled = []
+    s.connect, s.spawn = (lambda addr: addr), dialled.append
+    s.dial(1e9)
+    assert dialled[0] == ("8.8.8.8", 8621)

@@ -4,6 +4,7 @@ dialling them, retrying the silent ones less and less, and remembering the good.
 import asyncio
 import concurrent.futures
 import contextvars
+import ipaddress
 import json
 import logging
 import random
@@ -13,9 +14,11 @@ import time
 from .config import cfg, state_path, write_atomic
 from .listen import listener
 from .peer import Duplicate
-from .trackers import announce
+from .trackers import announce, usable
 
 log = logging.getLogger("ace")
+
+MAX_PEXED = 1000  # peers known through PEX at most: they come from anyone
 
 _announce_pool = None
 
@@ -81,6 +84,7 @@ class Connections:
         self.rounds = 0  # completed tracker rounds
         self.trackers_ok = 0  # trackers that answered in the last round
         self.answered = set()  # peers that ever completed a handshake (real ones)
+        self.pexed = set()  # peers other peers said they are connected to
         # the channel's context (see status.py): incoming peers are accepted from
         # the listener's task, and must still log as this channel's
         self.context = contextvars.copy_context()
@@ -98,6 +102,8 @@ class Connections:
             for a in self.known - set(self.connected)
             if now - self.failed.get(a, -1e9) > self.retry_wait(a)
         ]
+        # peers others are connected to first: most a tracker lists are long gone
+        idle.sort(key=lambda a: a not in self.pexed)
         established = self.established()
         slots = min(
             cfg.peers.max_peers - established,
@@ -206,6 +212,23 @@ class Connections:
             return cfg.peers.rejoin_every
         n = self.fails.get(addr, 1)
         return min(cfg.peers.retry_after * 2 ** (n - 1), cfg.peers.max_retry_wait)
+
+    def from_pex(self, sender, peers):
+        """The peers another peer is connected to (PEERS). Filtered as a tracker's
+        are, with the sender's address in the tracker's place."""
+        try:
+            ref = ipaddress.ip_address(sender[0])
+        except ValueError:
+            return
+        addrs = usable([(h, p) for h, p, pid in peers if pid != self.peer_id], ref)
+        new = [
+            a for a in dict.fromkeys(addrs) if a not in self.known and not self.is_us(a)
+        ]
+        new = new[: max(0, MAX_PEXED - len(self.pexed))]
+        self.known.update(new)
+        self.pexed.update(new)
+        if new:
+            log.debug("peer %s:%d: %d new peers through PEX", *sender, len(new))
 
     async def announce(self, url):
         """Peers from one tracker, or None if it failed."""

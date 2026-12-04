@@ -98,7 +98,7 @@ Los cambios de cada versión están en [CHANGELOG.md](https://github.com/donmere
 
 ## Límites
 
-- Sin DHT, sin PEX, sin transports HLS/DASH ni VOD.
+- Sin DHT, sin transports HLS/DASH ni VOD.
 - Sin port forwarding (ver [VPN](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md#peers-entrantes-por-la-vpn-port-forwarding-de-protonvpn)) no acepta conexiones entrantes. Muchos peers están detrás de NAT (dan timeout), así que en canales con pocos peers puede no encontrar a nadie que tenga vídeo aunque lo haya.
 - El índice de canales vivos de Ace no los trae todos: faltan canales que están emitiendo, a veces los de un proveedor entero. Por eso el filtro de listas y `--require-listed` vienen desactivados, y `--check` puede dar por muerto un canal que funciona.
 - Validado en local contra el engine oficial 3.2.11 y probado en la red real con canales que funcionan.
@@ -111,7 +111,6 @@ Ideas, sin fechas, de lo que más falta a lo más especulativo. Si te interesa a
 - **Abrir canales por infohash** (`/ace/getstream?infohash=`), como el engine. Hoy solo acepta content ids, aunque el filtro de listas ya conserva las entradas por infohash. Los servidores de Ace no resuelven un infohash, así que habría que pedirles el `.acelive` a los propios peers, como parece hacer el engine.
 - **Emitir un canal.** La mayoría de las piezas ya existen (el formato de los `.acelive`, las firmas, servir piezas a otros peers), y el laboratorio puede comprobar que un cliente oficial lo recibe. Lo que no se puede hacer es publicarlo en el buscador de Ace: se compartiría el `.acelive`.
 - **Salida HLS** (`/ace/manifest.m3u8`), para los reproductores y navegadores que no leen MPEG-TS por HTTP.
-- **PEX:** descubrir más peers con lo que se pasan entre ellos (el mensaje `PEERS`, 0x0c). Antes hay que descifrar su formato.
 - **VOD:** vídeos bajo demanda. Es lo más grande: piezas que se guardan en disco y se verifican de otra manera, y poder saltar a cualquier punto del vídeo.
 - **DHT:** encontrar peers sin trackers. Antes hay que averiguar si el engine la usa para canales en directo.
 

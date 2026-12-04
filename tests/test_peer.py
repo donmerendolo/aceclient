@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from aceclient.config import cfg
-from aceclient.peer import BITFIELD, HAVE, PING, Peer
+from aceclient.peer import BITFIELD, HAVE, PING, Peer, pex_peers
 
 
 def peer(bitrate=100_000):
@@ -120,3 +120,30 @@ def test_an_idle_peer_keeps_its_speed_and_a_mute_one_is_slow():
     q.pending[7] = 200.0
     assert q.rate(202.0) is None  # just asked: unknown yet
     assert q.rate(200.0 + cfg.peers.rate_window + 1) == 0.0  # asked, and nothing
+
+
+# a PEERS message from the official engine in the lab: connected to the emitter
+# (port 7764) and to an aceclient (port 22966)
+PEERS_MSG = bytes.fromhex(
+    "050002000000110000006c4f1f304100012c9800002c99000000007f0000011e"
+    "54020000019801000000000000000000000000000000135233302d2d2d2d2d2d"
+    "352e6647316b7777347a4bffffffffffffffffffffffff000000000000001300"
+    "00000000000013000000000000001302002e192cffffffff2d2d2d2d00000000"
+    "0000002a7800007f00000159b60100000194ff00000000000000000000000000"
+    "0000135233302d2d2d2d2d2d694e4a556c37443068566d00000000ffffffffff"
+    "ffffff00000000000000130000000000000014000000000000001302002e192c"
+    "ffffffff2d2d2d2d"
+)
+
+
+def test_pex_message_decodes():
+    got = pex_peers(PEERS_MSG)
+    assert [(h, p) for h, p, _ in got] == [("127.0.0.1", 7764), ("127.0.0.1", 22966)]
+    assert got[1][2] == b"R30------iNJUl7D0hVm"
+
+
+def test_malformed_pex_messages_give_nothing():
+    assert pex_peers(PEERS_MSG[:-1]) == []
+    assert pex_peers(b"\x06" + PEERS_MSG[1:]) == []
+    assert pex_peers(PEERS_MSG[:16]) == []  # says two peers, carries none
+    assert pex_peers(b"") == []

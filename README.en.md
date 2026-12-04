@@ -76,13 +76,13 @@ To send all of aceclient's traffic through a WireGuard VPN, accept incoming peer
 ## Limits
 
 - Live channels only: no VOD, no HLS/DASH transports.
-- No DHT and no PEX.
+- No DHT.
 - Ace's index of live channels leaves some out, at times a whole provider's: that is why the list filter and `--require-listed` are off by default, and `--check` can call a working channel dead.
 - Without port forwarding, peers behind NAT never reach you, so a channel with few peers may find none that has the video.
 
 ## Roadmap
 
-No dates, from most wanted to most speculative: a list filter that doesn't rely on Ace's index alone, opening channels by infohash (`/ace/getstream?infohash=`), broadcasting a channel, HLS output, PEX, VOD, and DHT. Details in the [Spanish README](https://github.com/donmerendolo/aceclient/blob/main/README.md#hoja-de-ruta); tell us in an issue if one matters to you.
+No dates, from most wanted to most speculative: a list filter that doesn't rely on Ace's index alone, opening channels by infohash (`/ace/getstream?infohash=`), broadcasting a channel, HLS output, VOD, and DHT. Details in the [Spanish README](https://github.com/donmerendolo/aceclient/blob/main/README.md#hoja-de-ruta); tell us in an issue if one matters to you.
 
 ## Reporting a problem
 
