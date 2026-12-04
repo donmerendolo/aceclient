@@ -53,6 +53,35 @@ Con eso, `/ace/playlist/ipfs.m3u` sirve `http://127.0.0.1:10000/ipfs.m3u`, filtr
 - Al arrancar, y luego cada 10 min, aceclient filtra todas las listas por su cuenta. Así los content ids ya están resueltos cuando Dispatcharr pide la lista, y responde al momento. En el log sale `playlist lista: N of M Ace channels live`.
 - Con el servicio de `contrib/` (aislado de la LAN), una lista servida desde la propia VM ponla como `http://127.0.0.1:PUERTO/...` (localhost no está bloqueado). Si está en otra máquina de la LAN, añade esa IP a `IPAddressAllow`.
 
+## API de sesiones (como el engine)
+
+Para proxies y programas hechos para el engine oficial, que abren un canal, siguen cómo va y deciden cuándo cambiar de fuente. Funciona igual que la del engine, con las diferencias del final. Lo medido del engine, en [Protocolo](protocolo.md#la-api-http-del-engine).
+
+- `GET /ace/getstream?id=<content_id>` (o `content_id=`) abre el canal si hace falta y da una **sesión**: responde `302` a su URL de vídeo, `/ace/r/<infohash>/<sesión>`.
+- `&pid=<cliente>` identifica al cliente: el mismo `pid` en el mismo canal recibe la misma sesión (un reproductor que reconecta conserva sus URLs); otro `pid`, una nueva. Sin `pid`, todos comparten una por canal. Hasta 64 caracteres.
+- `&format=json` devuelve las URLs en vez de redirigir:
+
+  ```json
+  {"response": {"infohash": "...", "playback_session_id": "...",
+                "playback_url": "http://<host>/ace/r/<infohash>/<sesión>",
+                "stat_url": "http://<host>/ace/stat/<infohash>/<sesión>",
+                "command_url": "http://<host>/ace/cmd/<infohash>/<sesión>",
+                "is_live": 1, "is_encrypted": 0, "client_session_id": -1},
+   "error": null}
+  ```
+
+- `GET /ace/stat/<infohash>/<sesión>` da cómo va el canal de esa sesión: `status` (`prebuf` hasta que sale vídeo, `dl` después; como en el engine, sigue en `dl` durante un parón), `peers`, `speed_down` y `speed_up` (KB/s), `downloaded` y `uploaded` (bytes, del canal desde que se abrió) y `livepos`: `pos` (cuándo hizo el emisor lo último que ha salido hacia los espectadores, en hora Unix), `last` (cuándo hizo la pieza más nueva que se conoce), `is_live` (`"1"` si `pos` va a menos de 20 s de `last`) y `buffer_pieces` (piezas entre lo que sale y el directo), todos como texto, igual que el engine. Un parón se ve en que `pos` y `downloaded` no avanzan. Para personas está [`/status`](#estado-de-los-canales-status).
+- `GET /ace/cmd/<infohash>/<sesión>?method=stop` cierra la sesión y corta a quien la esté leyendo; el canal sigue si otros lo ven, y si no, se cierra a los `server.idle_close` s, como siempre.
+- Los errores de la API llegan como en el engine, con `200` y `{"response": null, "error": "..."}`: `missing content descriptor` (sin content id), `failed to load content` (no es un content id o no se pudo abrir) y `unknown playback session id`. La URL de vídeo de una sesión que no existe da `404`, y `getstream` sin `format=json` mantiene sus códigos (`400`, `502`, `503`) para que Dispatcharr sepa cuándo cambiar de fuente.
+
+Diferencias con el engine, a propósito:
+
+- **Varios clientes a la vez.** El engine tiene una sola sesión por canal: un `pid` nuevo la sustituye, y si ya hay alguien leyendo, el nuevo recibe 0 bytes. Aquí cada `pid` tiene su sesión y todos ven el canal a la vez.
+- **Sesiones imposibles de adivinar.** En el engine la URL de una sesión solo depende del `pid` (sin `pid`, es la misma en cualquier máquina), así que cualquiera que llegue al servidor puede pararla. Aquí son aleatorias.
+- **`stat` comprueba la sesión.** El engine responde con los datos del canal a cualquier id de sesión.
+- **Una redirección**, no dos (el engine pasa además por `/content/...`).
+- Solo los campos con sentido en aceclient: no hay `disk_cache_stats`, `network_monitor_*` ni `selected_*`.
+
 ## Estado de los canales (`/status`)
 
 Con el servidor HTTP activo, `http://<máquina>:<puerto>/status` muestra los canales abiertos y los últimos cerrados, y se actualiza solo cada `server.status_refresh` segundos (2). De cada canal enseña:

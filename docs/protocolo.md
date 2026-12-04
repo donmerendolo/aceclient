@@ -48,6 +48,21 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 - Firma del EXTEND: el dict incluye `node_id` (clave pública Ed25519) y `signature`. Primero se pone `signature = 64 bytes a cero` y se hace el bencode. La firma es `ed25519(sha256(bencode))`, y se sustituye en el bencode en el lugar del placeholder. Con `{m, v, pv}` más la firma basta.
 - Pieza = `piece_length` bytes, que son `contenido TS (piece_length - 96)` + firma RSA-768 PKCS#1 v1.5 de `sha1(contenido)`. Concatenando los contenidos en orden sale el MPEG-TS continuo; la salida arranca en el primer paquete TS alineado.
 
+## La API HTTP del engine
+
+Lo que hace el engine 3.2.11 con `getstream`, `/ace/stat` y `/ace/cmd`, medido en el laboratorio (el engine como cliente, en `127.0.0.1`, frente a su propio emisor; el manejador HTTP del engine no se puede decompilar). La [documentación de Ace](https://docs.acestream.net/developers/api-reference/) solo da los nombres de los parámetros y un ejemplo; lo que aceclient imita está en [Servidor](servidor.md#api-de-sesiones-como-el-engine).
+
+- `getstream` sin `format` responde `302` a `/ace/r/<infohash>/<hash>`, que redirige otra vez (`302`) a `/content/<infohash>/<número aleatorio>`, el vídeo. Con `format=json`, `200` y `{"response": {infohash, playback_session_id, playback_url, stat_url, command_url, is_live: 1, is_encrypted: 0, client_session_id: -1}, "error": null}`. `HEAD` da `501`.
+- El `<hash>` de las URLs depende solo del `pid`: sin `pid` es siempre `f528764d624db129b32c21fbca0cb8d6`, el mismo que en el ejemplo de la documentación de Ace, con otro canal y otra máquina. `playback_session_id` es otro valor, que cambia con cada sesión.
+- **Una sesión por canal.** El mismo `pid` recibe la misma sesión; otro `pid` crea una que sustituye a la anterior (un `stop` a la vieja responde `unknown playback session id`). **Un lector por canal:** con uno leyendo, otro cliente (con otro `pid` o sin él) recibe 0 bytes y se corta; el primero sigue.
+- `/ace/stat` es en realidad **por canal**: con un hash de sesión inventado y el infohash de un canal abierto devuelve sus datos; con un infohash desconocido, `unknown playback session id`. Antes de que nadie lea, `{"response": {}, "error": null}`.
+- `status` fue siempre `dl`, también con el emisor congelado 30 s (`prebuf` no apareció: el emisor estaba en la misma máquina). Un parón solo se nota en que `downloaded` no crece, `speed_down` baja poco a poco (es una media) y `livepos.pos` no avanza.
+- `speed_down` y `speed_up` en KB/s, enteros; `downloaded` y `uploaded` en bytes, acumulados del canal (no de la sesión).
+- `livepos`, todo como texto: `pos` es la hora Unix (del emisor) de lo último que salió hacia el lector, y se para cuando nadie lee; `last` y `live_last`, la del directo; `live_first` y `first_ts`, 1800 s antes (su ventana); `is_live` pasa a `"0"` cuando `pos` queda entre 14 y 22 s por detrás de `last`; `buffer_pieces` siempre `"15"`.
+- `/ace/cmd/...?method=stop` responde `{"response": "ok", "error": null}` según la documentación; con una sesión desconocida (o un `method` desconocido sobre ella), `{"response": null, "error": "unknown playback session id"}`.
+- Errores: siempre `200` con `{"response": null, "error": ...}` en JSON: `missing content descriptor` (sin `id`, `content_id`, `infohash` ni `url`) o `failed to load content` (no se pudo cargar). Sin `format=json`, `500` con `failed to load content`.
+- Sin lectores, el engine siguió descargando el canal más de 2 minutos.
+
 ## Ritmo del emisor
 
 El bitrate que declara el canal suele no ser el real. aceclient mide el ritmo con la hora a la que el emisor hizo cada pieza (va en cada mensaje PIECE): tiempo entre piezas hechas en el último minuto de su reloj (`stream.pace_window`), y lo sigue midiendo todo el rato. Así una ráfaga (un emisor recuperando lo que se le atascó) y la pausa de antes se compensan, en vez de que la primera medida se quede para siempre. De ese ritmo salen cuántas piezas son `start_behind`, los umbrales de parón y los segundos de `peers.lagging`. Solo cuentan las piezas que pedimos y cuya firma es buena, y nunca una hora del futuro (la hora no va firmada): un peer no puede falsear el ritmo con un PIECE inventado. Si el emisor reinicia con otra numeración de piezas, el ritmo se vuelve a medir con la nueva.

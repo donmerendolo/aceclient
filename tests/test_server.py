@@ -1,4 +1,5 @@
 import asyncio
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -87,3 +88,192 @@ def test_only_a_channel_nobody_watches_is_closed(monkeypatch):
         return closed, set(s.channels)
 
     assert asyncio.run(run()) == ({"a"}, {"b"})
+
+
+# The engine's playback sessions (docs/protocolo.md, "La API HTTP del engine")
+
+CID = "c" * 40
+IH = bytes.fromhex("ab" * 20)
+
+
+async def ask(port, target):
+    """(status line, headers, body) of a GET."""
+    reader, writer = await connect(port)
+    writer.write(f"GET {target} HTTP/1.1\r\nHost: box:{port}\r\n\r\n".encode())
+    head = (await reader.readuntil(b"\r\n\r\n")).decode()
+    body = await reader.read()
+    writer.close()
+    first, *rest = head.split("\r\n")
+    headers = dict(h.split(": ", 1) for h in rest if h)
+    return first, headers, body
+
+
+@pytest.fixture
+def api(monkeypatch):
+    """A server whose channels are fakes: run(test) gives test the port."""
+    monkeypatch.setattr(cfg.server, "port", free_port())
+    monkeypatch.setattr(cfg.server, "bind", "127.0.0.1")
+    outs = []
+
+    async def fake_open(cid, *a):
+        out = Output()
+        outs.append(out)
+        return SimpleNamespace(
+            t=SimpleNamespace(infohash=IH),
+            out=out,
+            task=asyncio.create_task(asyncio.sleep(60)),
+            record=SimpleNamespace(swarm=None),
+        )
+
+    monkeypatch.setattr(server.Channel, "open", fake_open)
+
+    def run(test):
+        async def main():
+            task = asyncio.create_task(server.serve_http())
+            try:
+                return await asyncio.wait_for(test(cfg.server.port, outs), 5)
+            finally:
+                task.cancel()
+
+        return asyncio.run(main())
+
+    return run
+
+
+def test_getstream_redirects_to_a_session_kept_per_pid(api):
+    async def test(port, outs):
+        a1 = await ask(port, f"/ace/getstream?id={CID}&pid=a")
+        a2 = await ask(port, f"/ace/getstream?id={CID}&pid=a")
+        b = await ask(port, f"/ace/getstream?id={CID}&pid=b")
+        return a1, a2, b
+
+    a1, a2, b = api(test)
+    assert a1[0].startswith("HTTP/1.1 302")
+    assert a1[1]["Location"].startswith(f"/ace/r/{IH.hex()}/")
+    assert a1[1]["Location"] == a2[1]["Location"]  # the same player, again
+    assert b[1]["Location"] != a1[1]["Location"]  # another one: its own session
+
+
+def test_getstream_as_json_gives_the_engines_urls(api):
+    async def test(port, outs):
+        return await ask(port, f"/ace/getstream?content_id={CID}&format=json")
+
+    first, _, body = api(test)
+    d = json.loads(body)
+    assert first.startswith("HTTP/1.1 200") and d["error"] is None
+    r = d["response"]
+    sid = r["playback_session_id"]
+    assert len(sid) == 32 and r["infohash"] == IH.hex() and r["is_live"] == 1
+    for key, what in (
+        ("playback_url", "r"),
+        ("stat_url", "stat"),
+        ("command_url", "cmd"),
+    ):
+        assert r[key] == f"http://box:{cfg.server.port}/ace/{what}/{IH.hex()}/{sid}"
+
+
+@pytest.mark.parametrize(
+    "query, error",
+    [
+        ("format=json", "missing content descriptor"),
+        ("format=json&url=http://192.168.1.1/x.acelive", "missing content descriptor"),
+        ("format=json&id=/etc/passwd", "failed to load content"),
+        (f"format=json&id={CID}&pid=" + "x" * 65, "failed to load content"),
+    ],
+)
+def test_getstream_errors_as_json(api, query, error):
+    async def test(port, outs):
+        return await ask(port, f"/ace/getstream?{query}")
+
+    first, _, body = api(test)
+    assert first.startswith("HTTP/1.1 200")  # as the engine: the error is in the body
+    assert json.loads(body) == {"response": None, "error": error}
+
+
+def test_unknown_sessions_get_nothing(api):
+    async def test(port, outs):
+        made = json.loads((await ask(port, f"/ace/getstream?id={CID}&format=json"))[2])[
+            "response"
+        ]
+        other = "0" * 32
+        return [
+            await ask(port, f"/ace/stat/{IH.hex()}/{other}"),
+            await ask(port, f"/ace/cmd/{IH.hex()}/{other}?method=stop"),
+            # a real session under another infohash: not that session either
+            await ask(port, f"/ace/stat/{'0' * 40}/{made['playback_session_id']}"),
+            await ask(port, f"/ace/r/{IH.hex()}/{other}"),
+        ]
+
+    *api_answers, play = api(test)
+    for _, _, body in api_answers:
+        assert json.loads(body) == {
+            "response": None,
+            "error": "unknown playback session id",
+        }
+    assert play[0].startswith("HTTP/1.1 404")
+
+
+def test_stop_ends_the_sessions_readers_and_only_them(api):
+    async def test(port, outs):
+        urls = {}
+        for pid in ("a", "b"):
+            r = json.loads(
+                (await ask(port, f"/ace/getstream?id={CID}&pid={pid}&format=json"))[2]
+            )["response"]
+            urls[pid] = r
+        readers = {}
+        for pid, r in urls.items():
+            reader, writer = await connect(port)
+            path = r["playback_url"].split(str(port), 1)[1]
+            writer.write(f"GET {path} HTTP/1.1\r\n\r\n".encode())
+            readers[pid] = reader, writer  # the writer kept: its socket stays open
+        while len(outs[0].queues) < 2:  # noqa: ASYNC110 - both are watching
+            await asyncio.sleep(0.01)
+        stopped = await ask(
+            port, urls["a"]["command_url"].split(str(port), 1)[1] + "?method=stop"
+        )
+        a = await readers["a"][0].read()  # ends: its session was stopped
+        again = await ask(port, urls["a"]["stat_url"].split(str(port), 1)[1])
+        b_alive = len(outs[0].queues)
+        return stopped, a, again, b_alive
+
+    stopped, a, again, b_alive = api(test)
+    assert json.loads(stopped[2]) == {"response": "ok", "error": None}
+    assert a.startswith(b"HTTP/1.1 503")  # hung up on (no video had come yet)
+    assert json.loads(again[2])["error"] == "unknown playback session id"
+    assert b_alive == 1  # b goes on watching
+
+
+def test_stat_in_the_engines_names_and_types():
+    swarm = SimpleNamespace(
+        status=lambda now: {"peers": [{}, {}], "down": 690_500, "up": 1_999},
+        phase=server.Phase.PLAYING,
+        pace=SimpleNamespace(made={10: 1000.0, 11: 1001.0, 14: 1040.5}),
+        newest=14,
+        pieces=SimpleNamespace(next=12, received=5_000_000),
+        upload=SimpleNamespace(uploaded=7),
+        made_out=1001.2,
+    )
+    s = server.Session(CID, IH.hex(), "")
+    d = server.stat(swarm, s)
+    assert (d["status"], d["peers"], d["speed_down"], d["speed_up"]) == (
+        "dl",
+        2,
+        690,
+        1,
+    )
+    assert (d["downloaded"], d["uploaded"]) == (5_000_000, 7)
+    assert d["playback_session_id"] == s.id and d["infohash"] == IH.hex()
+    assert d["livepos"] == {
+        "pos": "1001",
+        "last": "1040",
+        "live_first": "1000",
+        "live_last": "1040",
+        "first_ts": "1000",
+        "last_ts": "1040",
+        "is_live": "0",  # 39 s behind
+        "buffer_pieces": "3",
+    }
+    swarm.phase, swarm.made_out = server.Phase.BUFFERING, None
+    d = server.stat(swarm, s)
+    assert d["status"] == "prebuf" and "livepos" not in d  # nothing out yet
