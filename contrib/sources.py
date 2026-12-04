@@ -1,8 +1,8 @@
 """Which channels come from which source.
 
 The name a channel has in its transport file is the one its publisher gave it
-when it started the stream (it usually carries their tag: "elcano.top",
-"shickat.online", "--> NEW ERA"...); the name in an M3U is whatever the list's
+when it started the stream (it usually carries their tag, such as a
+domain like "emisor.example" or a slogan); the name in an M3U is whatever the list's
 author chose. Given a listing of the lists on stdin (lines "<content id>  <name>",
 under "<list>: ..." headers, as `acemaster list -a` prints), this prints, per
 list, both names and the publisher's tag, and how many channels of each list

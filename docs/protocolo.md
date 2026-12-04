@@ -71,7 +71,7 @@ El bitrate que declara el canal suele no ser el real. aceclient mide el ritmo co
 
 ## De qué emisor sale cada canal
 
-El nombre que un canal tiene en su fichero de transporte es el que le puso quien lo emite al arrancar el stream, y suele llevar su marca (`elcano.top`, `shickat.online`, `--> NEW ERA`…); el de una lista M3U es el que eligió quien hizo la lista. `contrib/sources.py` compara los dos para los canales que aceclient ya ha resuelto (los de `/var/lib/aceclient/transports`), lista por lista, y cuenta de qué emisor salen los canales de cada una. Lee de la entrada un listado de las listas (líneas `<content id>  <nombre>` bajo cabeceras `<lista>: …`) y, si va también, el log, del que saca la dirección del emisor de cada canal:
+El nombre que un canal tiene en su fichero de transporte es el que le puso quien lo emite al arrancar el stream, y suele llevar su marca (un dominio como `emisor.example`, o un lema); el de una lista M3U es el que eligió quien hizo la lista. `contrib/sources.py` compara los dos para los canales que aceclient ya ha resuelto (los de `/var/lib/aceclient/transports`), lista por lista, y cuenta de qué emisor salen los canales de cada una. Lee de la entrada un listado de las listas (líneas `<content id>  <nombre>` bajo cabeceras `<lista>: …`) y, si va también, el log, del que saca la dirección del emisor de cada canal:
 
 ```bash
 /opt/aceclient/contrib/sources.sh
