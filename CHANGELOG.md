@@ -4,6 +4,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-04
+
 ### Añadido
 
 - Las sesiones del engine, para proxies hechos para él: `pid` y `format=json` en `getstream`, las estadísticas de cada sesión (`/ace/stat/...`) y pararla (`/ace/cmd/...?method=stop`). A diferencia del engine, un cliente nuevo no corta a los que ya están viendo el canal.
