@@ -28,7 +28,7 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 
 ### Wire protocol
 
-- Handshake: `\x11AceStreamProtocol` + 8 bytes a cero + infohash + peer_id (`R30------` + 11 caracteres). Cuando es el engine el que conecta, manda el peer_id solo después de recibir nuestro handshake.
+- Handshake: `\x11AceStreamProtocol` + 8 bytes a cero (el engine también los manda a cero) + infohash + peer_id (`R30------` + 11 caracteres). Cuando es el engine el que conecta, manda el peer_id solo después de recibir nuestro handshake.
 - Mensajes: `<u32 len><u8 id><payload>`.
 
 | id | mensaje | payload |
@@ -37,7 +37,7 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 | 0x02 / 0x03 | INTERESTED / NOT_INTERESTED | — |
 | 0x00 / 0x01 | CHOKE / UNCHOKE | — |
 | 0x08 | CANCEL | `u64 pieza, u16 chunk` |
-| 0x0a | LOST | `u64 pieza` (o varias): el peer la ha sacado de su ventana |
+| 0x0a | LOST | `u64 pieza` (o varias): el peer la ha sacado de su ventana. Supuesto, sin medir (ver [Sin comprobar](#sin-comprobar)) |
 | 0x05 | BITFIELD | `u64 primera_pieza, u32 n, bits (MSB primero)` |
 | 0x04 | HAVE | `u64 pieza` |
 | 0x06 | REQUEST | `u64 pieza, u16 chunk` |
@@ -45,12 +45,23 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 | 0x22 / 0x23 | PING / PONG | `u32 seq, u32 n`; el PONG repite esos 8 bytes y añade `n` bytes de relleno (medida de ancho de banda) |
 | 0x0b | MYINFO | dict bencode con claves de una letra, cada segundo; tras el primero solo van las que cambian. Ver la tabla de abajo. aceclient manda el suyo imitando al cliente oficial, usa `u` para reconocer al emisor y `r` para ver si un peer sabe de piezas más nuevas que las que nos ha anunciado |
 | 0x0c | PEERS (PEX) | los peers a los que está conectado quien lo manda, nosotros incluidos, más o menos cada minuto. Ver abajo |
-| 0x24 | BROADCAST_V2 | se ignora |
+| 0x24 | BROADCAST_V2 | aviso del emisor que se reenvía por todo el swarm, cada segundo. Ver abajo. Se ignora |
 
 - aceclient manda el mismo EXTEND que el engine oficial como descargador: `ace_metadata_version`, `lsp`, `m` (`ut_metadata`), `mi` (estadísticas), `nt`, `p`, `platform`, `pv`, `stream_statuses`, `ts`, `tt`, `v` y `yourip` (la IP del otro peer tal como la vemos).
 - Firma del EXTEND: el dict incluye `node_id` (clave pública Ed25519) y `signature`. Primero se pone `signature = 64 bytes a cero` y se hace el bencode. La firma es `ed25519(sha256(bencode))`, y se sustituye en el bencode en el lugar del placeholder. Con `{m, v, pv}` más la firma basta.
 - PEERS, medido en el laboratorio contra el engine 3.2.11: una cabecera de 16 bytes (`u8 5`, `u16` número de peers, `u32 17`, `u32` tamaño de cada entrada, 108, 4 bytes que cambian en cada mensaje y un `0`) y luego una entrada por peer. En cada entrada, `[11:15]` es su IPv4, `[15:17]` su puerto, `[17]` el tipo de nodo (2 el emisor, 1 los demás) y `[39:59]` su peer id; el resto parecen sus piezas y estadísticas. aceclient usa solo la dirección. Quita la suya (por el peer id) y las que no pasarían el filtro de los trackers, tomando como referencia la dirección de quien lo manda: un peer en internet no puede mandarnos a la red local. Guarda como mucho 1000 peers aprendidos así, y los prueba antes que los de los trackers, porque alguien está conectado a ellos ahora. Un mensaje que no encaja con este formato se ignora. aceclient no manda PEERS.
+- BROADCAST_V2, medido en el laboratorio: 75 bytes. `[5]` baja en 1 cada vez que un peer lo reenvía (0x40 desde el emisor, 0x3f reenviado por el cliente: un TTL), `[8:12]` y `[12:14]` son la IPv4 y el puerto del emisor, `[14:34]` su peer id, `[34:42]` la hora en ms, y al final va un bencode `{a: contador, b: hora Unix}`. No lleva firma, así que cualquier peer podría inventar uno. Lo mandan el emisor y quienes lo reenvían.
 - Pieza = `piece_length` bytes, que son `contenido TS (piece_length - 96)` + firma RSA-768 PKCS#1 v1.5 de `sha1(contenido)`. Concatenando los contenidos en orden sale el MPEG-TS continuo; la salida arranca en el primer paquete TS alineado.
+
+### Sin comprobar
+
+Lo que aceclient da por bueno sin haberlo medido del todo. El código de directo del engine (`live.so`) no se ha podido decompilar, así que todo esto sale de mirar lo que pasa por la red en el laboratorio, con un solo engine, el 3.2.11. Es la última versión para Linux en la web de Ace; las posteriores (como la 3.2.17) parecen ser para otros sistemas.
+
+- **LOST (`0x0a`):** que significa "he sacado esta pieza de mi ventana" es una suposición. En 200 s de laboratorio no llegó ninguno (la ventana es de 15 min). Si fuera otra cosa, aceclient dejaría de pedir a ese peer piezas que sí tiene: iría más lento, sin romperse.
+- **PEERS (`0x0c`):** se sabe dónde van la dirección y el peer id de cada entrada, no el resto (unos 80 bytes por entrada), ni el `5`, el `17` y los 4 bytes que cambian de la cabecera. De un peer que no escucha lista el puerto que anuncia, al que no se puede conectar. Las direcciones IPv6 no se han visto: si vienen en otro formato, el mensaje no encaja y se ignora entero. aceclient no manda PEERS porque no sabe rellenar el resto.
+- **BROADCAST_V2 (`0x24`):** no se sabe para qué lo usa el engine. Podría servir para llegar al emisor aunque los trackers no lo den, o para sincronizar relojes. Tampoco se sabe si el emisor trata peor a quien no lo reenvía.
+- **CLOSE (`0x0d`):** que su contenido dice por qué se cuelga sale de verlo en los logs.
+- **Versiones nuevas:** aceclient se presenta como un 3.2.11 (`v` del EXTEND, peer id `R30`). No se sabe si los engines más nuevos lo tratan distinto. Un usuario sin puertos abiertos vio que los emisores lo cortaban a los 10 s (`choked=True`) mientras un engine en la misma red bajaba sin problemas.
 
 ## La API HTTP del engine
 
