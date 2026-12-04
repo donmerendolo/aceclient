@@ -13,7 +13,8 @@ RUN UV_PROJECT_ENVIRONMENT=/opt/aceclient UV_PYTHON_DOWNLOADS=never \
 
 FROM python:3.13-alpine@sha256:9ef1a599f863231c3d91e941389bfdc4a2d6070557243d54df1a4e57015b960e
 # pip is not needed to run: one tool less in the image for an intruder to use
-RUN rm -rf /usr/local/lib/python3.13/site-packages/pip* /usr/local/bin/pip* \
+# (python3.*: whatever version the base image is, or a bump would keep pip)
+RUN rm -rf /usr/local/lib/python3.*/site-packages/pip* /usr/local/bin/pip* \
     && adduser -D -H -u 10001 aceclient \
     && install -d -o aceclient -g aceclient -m 700 /var/lib/aceclient
 COPY --from=build /opt/aceclient /opt/aceclient
