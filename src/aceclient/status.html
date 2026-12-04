@@ -35,6 +35,8 @@ document.documentElement.lang = lang;
   --muted: #a3a3a3; --card: #202020; --line: #353535; --ok: #4cc26b; --warn: #e3a33a;
   --bad: #ef6b6b; --focus: #7aa7ff; }
 * { box-sizing: border-box; }
+/* room for the scrollbar always: its appearing must not move the page */
+html { scrollbar-gutter: stable; }
 body { margin: 0; background: var(--bg); color: var(--fg);
   font: 14px/1.45 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
 main { max-width: 1000px; margin: 0 auto; padding: 16px; }
@@ -120,7 +122,7 @@ tr.gone { opacity: .5; }
   td.num::before { content: attr(data-label); display: block; font-size: 11px;
     color: var(--muted); }
 }
-.events { height: 16em; overflow-y: auto; border: 1px solid var(--line);
+.events { height: 16em; overflow-y: auto; scrollbar-gutter: stable; border: 1px solid var(--line);
   border-radius: 6px; padding: 0 8px; }
 ul { list-style: none; padding: 0; margin: 0; font-size: 12px; }
 li { padding: 2px 0; border-top: 1px solid var(--line); overflow-wrap: break-word; }
