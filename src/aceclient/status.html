@@ -98,8 +98,11 @@ h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 8px 0 2px; 
 .earlier { font: inherit; font-size: 12px; color: var(--muted); background: none;
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
 .earlier:hover { color: var(--fg); }
-table { border-collapse: collapse; font-size: 12px; width: 100%; }
+/* fixed widths (set by colWidths): what a cell says (a peer leaving, a figure
+   growing a digit) never moves the columns; the tags take what is left, and wrap */
+table { border-collapse: collapse; font-size: 12px; width: 100%; table-layout: fixed; }
 th { color: var(--muted); font-weight: 500; text-align: left; }
+th.addr { font-family: inherit; }
 td, th { padding: 3px 8px 3px 0; vertical-align: baseline; }
 td { border-top: 1px solid var(--line); }
 tr.gone { opacity: .5; }
@@ -110,7 +113,7 @@ tr.gone { opacity: .5; }
 .num .both { justify-items: end; }
 .addr { font-family: ui-monospace, monospace; overflow-wrap: break-word; }
 /* narrow screens: each peer becomes a small block, figures labelled in a grid */
-@media (max-width: 640px) {
+@media (max-width: 900px) {
   table, tbody, tr, td { display: block; }
   thead { display: none; }
   tr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 8px;
@@ -158,7 +161,7 @@ const TEXT = {
     noStall: "no stall", stopped: "stopped", notPlaying: "not playing",
     noPeer: "no peer connected", peer: "peer", left: a => "left " + a + " ago",
     emitter: "emitter", incoming: "incoming", choked: "choked", lagging: "time shift",
-    downCol: "down KB/s", got: "got MB", sent: "sent MB", pieces: "pieces",
+    downCol: "down KB/s", upCol: "up KB/s", got: "got MB", sent: "sent MB", pieces: "pieces",
     pending: "pending", events: "events", eventsOf: n => "events of " + n,
     noneYet: "none yet", noChannels: "no channels open",
     hideEarlier: "hide the channels closed before this page was loaded",
@@ -181,7 +184,7 @@ const TEXT = {
     noStall: "sin parones", stopped: "parado", notPlaying: "no se reproduce",
     noPeer: "ningún peer conectado", peer: "peer", left: a => "se fue hace " + a,
     emitter: "emisor", incoming: "entrante", choked: "choked", lagging: "atrasado",
-    downCol: "bajada KB/s", got: "recibido MB", sent: "enviado MB", pieces: "piezas",
+    downCol: "bajada KB/s", upCol: "subida KB/s", got: "recibido MB", sent: "enviado MB", pieces: "piezas",
     pending: "pendientes", events: "eventos", eventsOf: n => "eventos de " + n,
     noneYet: "ninguno todavía", noChannels: "ningún canal abierto",
     hideEarlier: "ocultar los canales cerrados antes de cargar la página",
@@ -201,6 +204,33 @@ const In = l => (key, ...args) => {
   return typeof v === "function" ? v(...args) : v;
 };
 const T = (...a) => In(lang)(...a);
+// the peers table's column widths in px, measured once with the page's fonts:
+// each column as wide as its heading in any language or its reasonable widest
+// value, whichever is wider (none for the tags: they take the rest). Rarer, wider
+// values wrap (an IPv6 address) or spill over, rather than move every column
+let colWidthsDone;
+function colWidths(cols) {
+  if (colWidthsDone) return colWidthsDone;
+  const t = el("table"), r = el("tr"), th = el("th"), td = el("td");
+  t.style.cssText = "position: absolute; visibility: hidden; table-layout: auto; width: auto";
+  r.append(th, td);
+  t.append(r);
+  document.body.append(t);
+  // with the cell's padding: a fixed layout's widths include it
+  const wide = (cell, cls, text) => {
+    const s = el("span", cls, text), css = getComputedStyle(cell);
+    s.style.whiteSpace = "nowrap";
+    cell.append(s);
+    const w = s.getBoundingClientRect().width;
+    s.remove();
+    return w + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight);
+  };
+  colWidthsDone = cols(null, T).map(([, cls, , worst], i) => worst == null ? 0 :
+    Math.ceil(Math.max(wide(td, cls, worst),
+                       ...Object.keys(TEXT).map(l => wide(th, "", cols(null, In(l))[i][0])))));
+  t.remove();
+  return colWidthsDone;
+}
 // a text in every language, stacked in one place and only the current one
 // shown: as wide as the longest, so switching language moves nothing
 function both(text) {
@@ -341,25 +371,28 @@ function card(c) {
   if (!peers.length) {
     slot.append(el("p", "empty", live ? T("noPeer") : DASH));
   } else {
-    // [heading, class, value] in the language of t; units go in the heading,
-    // not in every cell
+    // [heading, class, value, reasonable widest value] in the language of t;
+    // units go in the heading, not in every cell
     const cols = (p, t) => [
-      [t("peer"), "addr", p && p.addr],
+      [t("peer"), "addr", p && p.addr, "255.255.255.255:65535"],
       ["", "tags", p && (p.gone != null ? t("left", ago(p.gone))
                        : [p.emitter && t("emitter"), p.incoming && t("incoming"),
                           p.choked && t("choked"), p.lagging && t("lagging")]
                          .filter(Boolean).join(", "))],
-      [t("downCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.rate), 0))],
-      [t("got"), "num", p && fmt(p.got / 1e6, 1)],
-      [t("sent"), "num", p && fmt(p.sent / 1e6, 1)],
-      [t("pieces"), "num", p && (p.gone != null ? DASH : fmt(p.pieces, 0))],
-      [t("pending"), "num", p && (p.gone != null ? DASH : fmt(p.pending, 0))],
-      [t("age"), "num", p && (p.gone != null ? DASH : ago(p.age))],
+      [t("downCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.rate), 0)), fmt(99999, 0)],
+      [t("upCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.up), 0)), fmt(99999, 0)],
+      [t("got"), "num", p && fmt(p.got / 1e6, 1), fmt(99999.9, 1)],
+      [t("sent"), "num", p && fmt(p.sent / 1e6, 1), fmt(99999.9, 1)],
+      [t("pieces"), "num", p && (p.gone != null ? DASH : fmt(p.pieces, 0)), fmt(9999, 0)],
+      [t("pending"), "num", p && (p.gone != null ? DASH : fmt(p.pending, 0)), fmt(999, 0)],
+      [t("age"), "num", p && (p.gone != null ? DASH : ago(p.age)), ago(59 * 60)],
     ];
+    const widths = colWidths(cols);
     const t = el("table");
     const thead = el("thead"), hr = el("tr");
     cols(null, T).forEach(([, cls], i) => {
-      const th = el("th", cls === "num" ? "num" : "");
+      const th = el("th", cls === "tags" ? "" : cls);
+      if (widths[i]) th.style.width = widths[i] + "px";
       th.append(both(t => cols(null, t)[i][0]));
       th.scope = "col";
       hr.append(th);

@@ -40,6 +40,8 @@ class Uploads:
         if self.store and not cfg.upload.enabled:
             self.drop()
         self.rates.append((now, self.uploaded))
+        for p in self.connected.values():  # each peer's too, shown in /status
+            p.up_samples.append((now, p.uploaded))
         self.top_rate = max(self.top_rate, rate(self.rates))
 
     def rate(self):

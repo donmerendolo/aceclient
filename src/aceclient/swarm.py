@@ -603,6 +603,7 @@ class Swarm:
                     "choked": p.choked,
                     "lagging": p.lagging,
                     "rate": p.rate(now),
+                    "up": rate(p.up_samples),
                     "got": p.got_bytes,
                     "sent": p.uploaded,
                     "pieces": len(p.have),

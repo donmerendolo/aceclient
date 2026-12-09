@@ -85,3 +85,18 @@ def test_pieces_kept_to_serve_follow_the_pace():
     assert s.room() == math.ceil(cfg.upload.keep / 0.5)
     s.secs = lambda: 2.0
     assert s.room() == math.ceil(cfg.upload.keep / 2.0)
+
+
+def test_each_peers_upload_rate_is_sampled():
+    import collections
+
+    from aceclient.upload import rate
+
+    a, b = peer([]), peer([])
+    for p in (a, b):
+        p.uploaded, p.up_samples = 0, collections.deque(maxlen=6)
+    s = uploads(a, b)
+    for t in range(4):
+        a.uploaded = 1000 * t  # 1000 B/s; b sends nothing
+        s.sample(100.0 + t)
+    assert rate(a.up_samples) == 1000 and rate(b.up_samples) == 0

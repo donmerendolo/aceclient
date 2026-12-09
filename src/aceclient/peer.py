@@ -97,6 +97,7 @@ class Peer:
         self.uploads = collections.deque()  # (piece, chunk) it asked us for
         self.upload_ready = asyncio.Event()
         self.uploaded = 0  # bytes of chunks sent to it
+        self.up_samples = collections.deque(maxlen=6)  # (time, uploaded) once a second
         self.said_lagging = False  # logged that it lags
         self.lagging = False  # taken to be watching in time shift (see Swarm)
         self.deliveries = collections.deque()  # (time, bytes) of chunks it sent us

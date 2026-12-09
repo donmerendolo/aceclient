@@ -102,6 +102,7 @@
       "rate": 2097000,
       "got": 52400000.0,
       "sent": 0,
+      "up": 0,
       "pieces": 11,
       "pending": 0,
       "age": 4
@@ -115,6 +116,7 @@
       "rate": null,
       "got": 0,
       "sent": 0,
+      "up": 0,
       "pieces": 0,
       "pending": 0,
       "age": null
@@ -128,6 +130,7 @@
       "rate": null,
       "got": 0,
       "sent": 6600000.0,
+      "up": 180000,
       "pieces": 0,
       "pending": 0,
       "age": null
@@ -141,6 +144,7 @@
       "rate": null,
       "got": 0,
       "sent": 0,
+      "up": 0,
       "pieces": 0,
       "pending": 0,
       "age": null
@@ -252,6 +256,7 @@
       "rate": 2097000,
       "got": 52400000.0,
       "sent": 0,
+      "up": 0,
       "pieces": 11,
       "pending": 0,
       "age": 4
@@ -265,6 +270,7 @@
       "rate": null,
       "got": 0,
       "sent": 0,
+      "up": 0,
       "pieces": 0,
       "pending": 0,
       "age": null
@@ -278,6 +284,7 @@
       "rate": null,
       "got": 0,
       "sent": 6600000.0,
+      "up": 180000,
       "pieces": 0,
       "pending": 0,
       "age": null
@@ -389,6 +396,7 @@
       "rate": 2097000,
       "got": 52400000.0,
       "sent": 0,
+      "up": 0,
       "pieces": 11,
       "pending": 0,
       "age": 4
@@ -402,6 +410,7 @@
       "rate": null,
       "got": 0,
       "sent": 0,
+      "up": 0,
       "pieces": 0,
       "pending": 0,
       "age": null
@@ -415,6 +424,7 @@
       "rate": null,
       "got": 0,
       "sent": 6600000.0,
+      "up": 180000,
       "pieces": 0,
       "pending": 0,
       "age": null
