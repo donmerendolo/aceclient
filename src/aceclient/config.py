@@ -230,7 +230,7 @@ class Upload:
     slots: int = 4  # peers allowed to download from us at once
     max_rate: float = 0.0  # KB/s for all channels together; 0: no limit
     max_requests: int = 256  # chunk requests a peer may have queued with us
-    # who gets the slots, as the official engine: those sending us the most right
+    # who gets the slots, as BitTornado's choker (method 1): those sending us the most right
     # now (peers.rate_window), all slots but one; that one, and any left free, in
     # turn among the rest, moving on every optimistic_every seconds, so newcomers
     # get to show whether they give back. Slots are reconsidered every

@@ -30,9 +30,9 @@ CHOKE, UNCHOKE, INTERESTED, HAVE, BITFIELD, REQUEST, PIECE, EXTEND, PING, PONG =
     0x23,
 )
 NOT_INTERESTED, CANCEL = 3, 8
-CLOSE = 0x0D  # peer is hanging up; payload may say why
+CLOSE = 0x0D  # peer is hanging up (no payload)
 MYINFO = 0x0B  # bencoded stats, sent about once a second
-LOST = 0x0A  # peer dropped a piece from its window (same payload as HAVE)
+LOST = 0x0A  # peer hasn't (or no longer has) a piece: asked or announced before
 PEERS = 0x0C  # the peers it is connected to (PEX), about once a minute
 
 
@@ -72,6 +72,7 @@ class Peer:
         self.writer = None
         self.kicked = False  # we hung up to reconnect: see kick()
         self.info = {}  # its MYINFO stats; later messages only carry what changed
+        self.node_type = None  # from its extended handshake (nt): 2 is the emitter
         self.queue = (
             collections.deque()
         )  # (piece, chunk) assigned but not yet requested
@@ -81,9 +82,6 @@ class Peer:
         self.last_ping = -cfg.peers.min_ping_interval
         self.tcp_at = None  # when the TCP connection was up
         self.since = None  # when the handshake completed
-        self.closed_with = (
-            None  # payload of a CLOSE (0x0d) message, if the peer sent one
-        )
         # uploading: we choke everyone until it asks (INTERESTED) and gets a slot
         self.am_choking, self.wants = True, False
         self.uploads = collections.deque()  # (piece, chunk) it asked us for
@@ -111,8 +109,9 @@ class Peer:
 
     @property
     def is_emitter(self):
-        """The source node itself: only it sends u=1 in its MYINFO."""
-        return self.info.get(b"u") == 1
+        """The source node itself, as its extended handshake says (nt 2). Not MYINFO
+        u: support nodes (nt 3) send that too."""
+        return self.node_type == 2
 
     def rate(self, now):
         """Bytes per second it delivered over the last peers.rate_window seconds,
@@ -254,15 +253,12 @@ class Peer:
         k = m[0]
         self.seen[k] += 1
         if k == MYINFO and len(m) < 4096:
-            was = self.is_emitter
             try:
                 info = bdecode(m[1:])
             except (ValueError, IndexError, TypeError, RecursionError):
                 info = None
             if isinstance(info, dict):
                 self.info.update(info)
-            if self.is_emitter and not was:
-                log.info("peer %s:%d is the emitter", *self.addr)
             return False
         if k == EXTEND and len(m) > 2 and m[1] == 0 and len(m) < 1 << 16:
             # its handshake says the source's newest piece (lsp) before its first
@@ -273,13 +269,16 @@ class Peer:
                 hs = None
             if isinstance(hs, dict) and isinstance(hs.get(b"lsp"), int):
                 self.info.setdefault(b"r", hs[b"lsp"])
+            if isinstance(hs, dict) and isinstance(hs.get(b"nt"), int):
+                self.node_type = hs[b"nt"]
+                if self.is_emitter:
+                    log.info("peer %s:%d is the emitter", *self.addr)
             return False
         if k == PEERS:
             self.swarm.peers.from_pex(self.addr, pex_peers(m[1:]))
             return False
-        if k == CLOSE:
-            self.closed_with = m[1:300]
-            log.info("peer %s:%d sent CLOSE: %r", *self.addr, self.closed_with)
+        if k == CLOSE:  # its message ids, 0x0d among them, are logged when it goes
+            log.info("peer %s:%d is hanging up (CLOSE)", *self.addr)
         if k == PIECE:
             idx, ts, chunk = struct.unpack(">QdH", m[1:19])
             if math.isfinite(ts):  # shown in /status: how old what it gives is
@@ -313,9 +312,16 @@ class Peer:
             self.swarm.upload.rechoke()
         elif k == REQUEST and len(m) >= 11:
             idx, chunk = struct.unpack(">QH", m[1:11])
-            if (
-                not self.am_choking
-                and len(self.uploads) < cfg.upload.max_requests
+            if self.am_choking:
+                pass
+            elif self.swarm.upload.chunk(idx, 0) is None:
+                # as the engine: so it asks someone else now, not after its timeout.
+                # Not to one that floods us with requests and never reads the replies
+                w = self.writer
+                if w is None or w.transport.get_write_buffer_size() < 1 << 20:
+                    self.send(LOST, struct.pack(">Q", idx))
+            elif (
+                len(self.uploads) < cfg.upload.max_requests
                 and self.swarm.upload.chunk(idx, chunk) is not None
             ):
                 self.uploads.append((idx, chunk))

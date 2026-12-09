@@ -186,14 +186,13 @@ class Connections:
                 msgs = ", ".join(f"{k:#04x}x{n}" for k, n in sorted(peer.seen.items()))
                 log.info(
                     "peer %s:%d: %r after %.0fs connected; choked=%s pieces=%d "
-                    "msgs=[%s]%s",
+                    "msgs=[%s]",
                     *addr,
                     e,
                     time.monotonic() - peer.since,
                     peer.choked,
                     len(peer.have),
                     msgs,
-                    f" close={peer.closed_with!r}" if peer.closed_with else "",
                 )
             self.failed[addr] = time.monotonic()
         finally:

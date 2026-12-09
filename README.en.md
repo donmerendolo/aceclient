@@ -14,7 +14,7 @@ A minimal Ace Stream client for **live** channels, without the official engine. 
 ## Highlights
 
 - **M3U lists with only the live channels, according to Ace Stream's channel index.** Filters your lists against that index and drops the dead channels, so Dispatcharr or your player never wastes time on them. **Not working well for now, so it is off by default:** the index leaves out channels that are live, and the filter would drop them too ([#10](https://github.com/donmerendolo/aceclient/issues/10)).
-- **Downloads and uploads, like a real P2P client.** Shares what it downloads with other peers, who prefer to give to those who give back, with an optional speed limit.
+- **Downloads and uploads, like a real P2P client.** Shares what it downloads with other peers, who drop those who don't upload first, with an optional speed limit.
 - **Accepts incoming connections.** With port forwarding through your VPN, peers behind NAT can reach you, and channels with few peers still find the video.
 - **A status page.** `/status` shows every open channel live: playing or stalled, its peers, download and upload, how old the video is, and its log.
 - **Logs that explain what happens.** Every stall says how long it lasted and whose fault it was (the emitter, the peers or the download), and every channel that closes says why.
@@ -82,7 +82,7 @@ To send all of aceclient's traffic through a WireGuard VPN, accept incoming peer
 
 ## Roadmap
 
-No dates, from most wanted to most speculative: a list filter that doesn't rely on Ace's index alone, opening channels by infohash (`/ace/getstream?infohash=`), sending PEERS to other peers, reaching the emitter through its BROADCAST_V2 announcements, broadcasting a channel, HLS output, VOD, and DHT. Details in the [Spanish README](https://github.com/donmerendolo/aceclient/blob/main/README.md#hoja-de-ruta); tell us in an issue if one matters to you.
+No dates, from most wanted to most speculative: a list filter that doesn't rely on Ace's index alone, opening channels by infohash (`/ace/getstream?infohash=`), sending and asking for PEERS, broadcasting a channel, HLS output, VOD, and DHT. Details in the [Spanish README](https://github.com/donmerendolo/aceclient/blob/main/README.md#hoja-de-ruta); tell us in an issue if one matters to you.
 
 ## Reporting a problem
 

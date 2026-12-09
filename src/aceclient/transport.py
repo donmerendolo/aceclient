@@ -31,7 +31,8 @@ TRANSPORT_KEY = bytes.fromhex("a50c4e33a2f48cc50ce275c9ff3a31bf")
 TRANSPORT_IV = bytes.fromhex("74e9cdd6391bcbd565f99503313329a3")
 # infohash = sha1(bencode([[k, v], ...])) over these keys, in this order, when present;
 # any other key (trackers, permanent, quality, categories...) is left out. Checked
-# against the engine's own code (docs/protocolo.md, "Transport file")
+# against the engine's own code and its results (docs/protocolo.md, "Transport file").
+# The engine's list also has tns, but a tns key in the file doesn't change its result
 INFOHASH_KEYS = (
     b"name",
     b"authmethod",
@@ -43,6 +44,7 @@ INFOHASH_KEYS = (
     b"commerce",
     b"provider_key",
     b"provider_sid",
+    b"access",
     b"sharing",
     b"private",
     b"license",

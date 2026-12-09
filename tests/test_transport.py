@@ -120,6 +120,8 @@ EVERY_KEY = {
     b"license": b"lic",
     b"made_up": 1,  # a key the engine doesn't know: left out
 }
+# access counts (between provider_sid and sharing); tns in the file doesn't
+LATER_KEYS = {**EVERY_KEY, b"access": 1, b"tns": 1}
 
 
 def encrypted(m):
@@ -138,6 +140,9 @@ def encrypted(m):
         (PROVIDER, "0a1d817f62515685b56e3e462acf9bea572ed5eb"),
         # every optional key at once: their order
         (EVERY_KEY, "296f3be31a543e6dd8f5770de2d97012e0a5ffca"),
+        ({b"access": 1}, "47f605d35e47d6f9773d886282eff69a912a164a"),
+        ({b"tns": 1}, "cd9b6219c7ef04acb155a2d0da5253335026306b"),
+        (LATER_KEYS, "d63cd9e6ff471b16afad49eb106bb3dab98bdb97"),
     ],
 )
 def test_infohash_is_the_engines(extra, engine):

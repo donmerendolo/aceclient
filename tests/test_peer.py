@@ -72,22 +72,28 @@ def test_ping_flood_drops_the_peer():
         p.on_message(ping(1000, seq=2))
 
 
-def test_emitter_recognized_from_myinfo_updates():
+def test_emitter_recognized_from_its_handshake_not_myinfo():
     from aceclient.bencode import bencode
-    from aceclient.peer import MYINFO
+    from aceclient.peer import EXTEND, MYINFO
+
+    def hs(d):
+        return bytes([EXTEND, 0]) + bencode(d)
 
     p = peer()
-    p.on_message(bytes([MYINFO]) + bencode({b"a": 1, b"u": 1, b"h": 823}))
-    p.on_message(bytes([MYINFO]) + bencode({b"q": 1}))  # later: only what changed
+    p.on_message(hs({b"nt": 2, b"lsp": 5}))
     assert p.is_emitter
-    relay = peer()
-    relay.on_message(bytes([MYINFO]) + bencode({b"a": 0, b"h": 111}))
-    relay.on_message(bytes([MYINFO]) + b"garbage")
-    assert not relay.is_emitter
+    support = peer()  # a support node sends MYINFO u too: not the emitter
+    support.on_message(hs({b"nt": 3}))
+    support.on_message(bytes([MYINFO]) + bencode({b"a": 1, b"u": 1}))
+    assert not support.is_emitter
+    for junk in (hs({b"nt": b"2"}), hs({}), bytes([EXTEND, 0]) + b"garbage"):
+        q = peer()
+        q.on_message(junk)
+        assert not q.is_emitter
 
 
 def test_requests_are_served_only_when_unchoked_and_valid():
-    from aceclient.peer import REQUEST
+    from aceclient.peer import LOST, REQUEST
 
     p = peer()
     p.swarm.upload = SimpleNamespace(
@@ -98,8 +104,10 @@ def test_requests_are_served_only_when_unchoked_and_valid():
     assert not p.uploads  # choked: ignored
     p.am_choking = False
     p.on_message(req(7, 0))
-    p.on_message(req(8, 0))  # a piece we don't have
+    p.on_message(req(8, 0))  # a piece we don't have: LOST, so it asks elsewhere
+    p.on_message(req(7, 99))  # one we have, a chunk it doesn't have: ignored
     assert list(p.uploads) == [(7, 0)]
+    assert p.sent == [(LOST, struct.pack(">Q", 8))]
 
 
 def real_peer():

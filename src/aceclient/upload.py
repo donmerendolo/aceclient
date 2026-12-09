@@ -88,9 +88,9 @@ class Uploads:
         return ts, piece[chunk * self.t.chunk_len : (chunk + 1) * self.t.chunk_len]
 
     def rechoke(self):
-        """Who may download from us (upload.slots of the interested peers), as the
-        official engine (BitTornado's choker) does: the ones sending us the most
-        right now, all slots but one; that one, and any left over, to the rest in
+        """Who may download from us (upload.slots of the interested peers), as
+        BitTornado's choker does with its method 1 (the official engine defaults to
+        2: those taking the most from it): the ones sending us the most right now, all slots but one; that one, and any left over, to the rest in
         turn (optimistic unchoke), so a newcomer gets to show whether it gives
         back. Reconsidered every upload.rechoke_every seconds; in between, only a
         free slot is filled, so slots don't hop around and requests aren't lost."""

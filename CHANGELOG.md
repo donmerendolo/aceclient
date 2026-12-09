@@ -8,8 +8,14 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - PEX: aceclient conecta también a los peers que le pasan los demás peers, no solo a los de los trackers, y los prueba primero, porque alguien está conectado a ellos en ese momento. Los trackers dan muchas direcciones que ya no contestan, así que en los canales con pocos peers alcanzables debería encontrar vídeo antes.
 
+### Cambiado
+
+- Cuando un peer le pide una pieza que no tiene, aceclient se lo dice (LOST), como el engine oficial, y el peer la pide a otro enseguida en vez de esperar varios segundos.
+
 ### Corregido
 
+- Los canales cuyo `.acelive` lleva la clave `access` se buscaban con una infohash equivocada, así que parecían muertos: 0 peers y fuera del índice de Ace. No se ha visto ninguno, pero el engine la cuenta.
+- Un nodo de soporte de Ace (un repetidor suyo) podía tomarse por el emisor: en `/status`, en la causa de los parones y en cómo se reconecta tras uno. Ahora el emisor se reconoce por lo que él mismo dice al conectar.
 - En `/status`, la página ya no se desplaza hacia un lado cuando aparece la barra de scroll (al desplegar canales), ni el log de un canal cuando se llena.
 
 ## [0.2.1] - 2026-12-04
