@@ -10,6 +10,7 @@ import time
 from . import status
 from .config import cfg
 from .index import describe, live_index
+from .record import Recorder, wanted
 from .swarm import ChannelDead, Swarm
 from .transport import load_source
 from .ts import KeyframeFinder, Timeline
@@ -42,6 +43,7 @@ class Output:
         self.state = Watched.ALONE
         self.alone_since = time.monotonic()  # when it was last left ALONE
         self.recent = collections.deque()  # (when, data) sent in the last seconds
+        self.recorder = None  # the channel's recording, if any
         s = cfg.stream
         self.fresh, self.fresh_at = 0, None  # timeline.fresh, when it last grew
         self.timeline = Timeline(
@@ -57,6 +59,8 @@ class Output:
 
     def __call__(self, data):
         data, events = self.timeline.feed(data)
+        if self.recorder:
+            self.recorder.out(data)
         if self.timeline.fresh != self.fresh:
             self.fresh, self.fresh_at = self.timeline.fresh, time.monotonic()
         for event, secs in events:
@@ -225,6 +229,8 @@ class Channel:
         )
         log.warning("%s: %s", t.content_id[:8], describe(index, t.infohash))
         swarm = Swarm(t, parse_peers(cfg.peers.extra), self.out)
+        if wanted(t.content_id):
+            self.record.recorder = swarm.recorder = self.out.recorder = Recorder(t)
         self.out.secs = swarm.pace.secs
         self.record.swarm, self.record.out = swarm, self.out
         self.task = asyncio.create_task(swarm.run())

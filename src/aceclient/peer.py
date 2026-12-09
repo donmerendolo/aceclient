@@ -153,6 +153,8 @@ class Peer:
 
     def send(self, msg_id, payload=b""):
         self.writer.write(struct.pack(">IB", len(payload) + 1, msg_id) + payload)
+        if rec := getattr(self.swarm, "recorder", None):
+            rec.wire(self.addr, "out", bytes([msg_id]) + payload)
 
     async def run(self, incoming=None):
         """Outgoing: connect to self.addr. Incoming: (reader, writer, their header).
@@ -169,14 +171,18 @@ class Peer:
                 cfg.peers.connect_timeout,
             )
         self.tcp_at = time.monotonic()
+        rec = getattr(sw, "recorder", None)
         try:
-            self.writer.write(
+            ours = (
                 bytes([len(PROTOCOL)])
                 + PROTOCOL
                 + bytes(8)
                 + sw.t.infohash
                 + sw.peers.peer_id
             )
+            self.writer.write(ours)
+            if rec:
+                rec.wire(self.addr, "out", ours, kind="handshake")
             self.send(EXTEND, b"\x00" + sw.handshake(self.addr[0]))
             self.send(INTERESTED)
             if incoming:
@@ -187,6 +193,8 @@ class Peer:
                 hs = await asyncio.wait_for(
                     reader.readexactly(HANDSHAKE_LEN), cfg.peers.handshake_timeout
                 )
+            if rec:
+                rec.wire(self.addr, "in", hs, kind="handshake")
             if hs[1 : 1 + len(PROTOCOL)] != PROTOCOL or hs[26:46] != sw.t.infohash:
                 raise ConnectionError("bad handshake")
             self.peer_id = hs[46:66]
@@ -261,6 +269,8 @@ class Peer:
 
     def on_message(self, m):
         """Handle one message; returns True when the scheduler should run."""
+        if rec := getattr(self.swarm, "recorder", None):
+            rec.wire(self.addr, "in", m)
         k = m[0]
         self.seen[k] += 1
         if k == MYINFO and len(m) < 4096:

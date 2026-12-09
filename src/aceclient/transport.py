@@ -81,6 +81,7 @@ class Transport:
         plain = dec.update(raw[len(TRANSPORT_MAGIC) :]) + dec.finalize()
         m = bdecode(plain[: -plain[-1]])
         self.content_id = hashlib.sha1(raw).hexdigest()
+        self.raw = raw  # kept for a recording of the channel (record.py)
         self.infohash = hashlib.sha1(
             bencode([[k, m[k]] for k in INFOHASH_KEYS if k in m])
         ).digest()

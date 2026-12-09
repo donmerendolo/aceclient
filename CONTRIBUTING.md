@@ -38,6 +38,7 @@ Código en `src/aceclient/`:
 | `playlist.py` | listas M3U filtradas a los canales vivos |
 | `resolver.py` | resolución de los content ids de las listas, compartida entre todas: caché, pausas y transportes en segundo plano |
 | `status.py` | la página `/status`: los eventos y datos en vivo de cada canal |
+| `record.py` | grabar un canal para depurar (`log.record`): mensajes, piezas, salida y log |
 | `ts.py` | MPEG-TS: primer fotograma clave, repeticiones del emisor y saltos de tiempo |
 | `net.py` | dirección de salida (`vpn.source`) y HTTP/UDP para trackers, resolución e índice |
 | `bencode.py` | bencode |

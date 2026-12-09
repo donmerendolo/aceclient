@@ -30,3 +30,20 @@ Un peer cuyas piezas van más de 60 s (`peers.lagging`; vuelve a contar por deba
 Si **solo** hay peers atrasados (un canal apagado del que algunos peers aún guardan un trozo viejo), aceclient no lo reproduce: descarga el principio para ver qué es, pero no lo manda (`not playing: only peers in time shift (2), video made 23 h ago`) y espera a un peer en directo. Si aparece, empieza desde el directo; si no, a los 20 s (`stream.start_deadline`) responde 503 y Dispatcharr puede probar otra fuente. Igual con piezas que el emisor hizo hace más de 10 min (`stream.max_age`), según su hora y la nuestra, aunque nadie diga ir atrasado; `0` lo desactiva. Una vez reproduciendo, nunca cambia a una numeración de piezas en la que solo haya peers atrasados: mejor parado que vídeo viejo. `/status` enseña la antigüedad del vídeo que sale y la de lo que manda cada peer: así se ve si un peer reenvía la hora original del emisor o la cambia.
 
 Si un emisor solo reenvía lo que ya mandó (en bucle) durante más de `stream.dead_after` (60 s), el canal se da por muerto (`the stream has only repeated itself for 61s`): así Dispatcharr puede pasar a otra fuente del canal en vez de seguir con la misma.
+
+## Grabar un canal
+
+Cuando el log no basta para entender qué pasa en un canal, aceclient puede grabarlo entero. En el `config.toml` (se aplica sin reiniciar, a los canales que se abran desde entonces):
+
+```toml
+[log]
+record = ["e8cd9088"]   # content ids o su principio, como los muestra /status; o "all"
+record_minutes = 10.0   # se guardan los últimos 10 minutos de cada grabación
+```
+
+Al abrir el canal, el log avisa de dónde lo graba (`recording it in …`). Por defecto, en una carpeta `records` dentro del directorio de estado del servicio (`/var/lib/aceclient/records`), o en `aceclient-records` en el directorio actual si no hay; `log.record_dir` la cambia (con el servicio de `contrib/`, que solo puede escribir en su directorio de estado, otra carpeta necesita un `ReadWritePaths=` en el servicio). Cada vez que se abre el canal hay una carpeta, con:
+
+- `transport.acelive` (el fichero del canal) e `info.json` (la versión de aceclient y los ajustes en uso);
+- una carpeta por minuto, borrando las más viejas según llegan las nuevas, con `events.jsonl` (cada mensaje con cada peer en los dos sentidos, handshakes incluidos, de los PIECE solo la cabecera; cada pieza guardada; y cada línea del log del canal, también las de debug), `pieces.bin` (las piezas tal como llegaron, con su firma) y `out.ts` (exactamente lo que salió hacia el reproductor).
+
+Ocupa unas dos veces el bitrate del canal: unos 7 GB por hora en uno de 8 Mbit/s, así que con 10 minutos, poco más de 1 GB. Si el disco se llena, la grabación se para con un aviso y el canal sigue. `uv run python contrib/record_summary.py <carpeta>` resume una grabación minuto a minuto. Lleva las direcciones de los peers y el vídeo: compártela solo con quien la vaya a mirar, no en un issue público.

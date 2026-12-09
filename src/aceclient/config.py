@@ -244,6 +244,11 @@ class Upload:
 class Log:
     level: str = "warning"  # warning, info or debug
     status_every: float = 30.0  # seconds between a channel's status lines (info)
+    # channels to record for debugging, everything they do (docs/parones.md):
+    # content ids or their start ("e8cd9088"), or "all". Read when a channel opens
+    record: list[str] = field(default_factory=list)
+    record_dir: str = ""  # "": a records folder in the state directory, else here
+    record_minutes: float = 10.0  # what is kept: the last minutes of each recording
 
 
 @dataclass
@@ -395,7 +400,8 @@ def apply(new, started):
     # only shows log.level and up
     level = LEVELS[cfg.log.level]
     root = logging.getLogger()
-    root.setLevel(min(level, logging.INFO))
+    # and debug ones too while recording, for the recordings
+    root.setLevel(min(level, logging.DEBUG if cfg.log.record else logging.INFO))
     for h in root.handlers:
         if not getattr(h, "for_status", False):
             h.setLevel(level)

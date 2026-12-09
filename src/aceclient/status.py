@@ -23,10 +23,13 @@ class Record:
         self.opened, self.closed, self.end = time.time(), None, None
         self.events = collections.deque(maxlen=max(1, cfg.server.status_events))
         self.swarm = self.out = None  # set once they exist
+        self.recorder = None  # its recording (record.Recorder), if asked for
 
     def close(self, end):
         self.closed, self.end = time.time(), end
-        self.swarm = self.out = None  # their memory goes with them
+        if self.recorder:
+            self.recorder.close()
+        self.swarm = self.out = self.recorder = None  # their memory goes with them
         closed = sorted(
             (r for r in records.values() if r.closed), key=lambda r: r.closed
         )
@@ -70,16 +73,21 @@ def opened(t):
 
 
 class Capture(logging.Handler):
-    """Keeps each channel's log lines (info and up) with its Record."""
+    """Keeps each channel's log lines (info and up) with its Record, and all of
+    them in its recording, if it is being recorded."""
 
     for_status = True  # its level is not log.level (see config.apply)
 
     def emit(self, record):
-        if (r := current.get()) is not None:
+        if (r := current.get()) is None:
+            return
+        if record.levelno >= logging.INFO:
             r.events.append((record.created, record.levelname, record.getMessage()))
+        if r.recorder:
+            r.recorder.line(record)
 
 
-capture = Capture(logging.INFO)
+capture = Capture(logging.DEBUG)
 
 
 def view():

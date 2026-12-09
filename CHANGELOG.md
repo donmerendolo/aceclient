@@ -8,6 +8,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - PEX: aceclient conecta también a los peers que le pasan los demás peers, no solo a los de los trackers, y los prueba primero, porque alguien está conectado a ellos en ese momento. Les pide la lista nada más conectar, en vez de esperar hasta un minuto a que la manden. Los trackers dan muchas direcciones que ya no contestan, así que en los canales con pocos peers alcanzables debería encontrar vídeo antes.
 - En `/status`, cada peer muestra también lo que le estamos subiendo ahora (subida KB/s).
+- Grabar un canal para depurarlo (`[log] record`): sus mensajes con cada peer, las piezas, el vídeo que sale y su log completo, de los últimos minutos. Ver [Grabar un canal](docs/parones.md#grabar-un-canal).
 
 ### Cambiado
 

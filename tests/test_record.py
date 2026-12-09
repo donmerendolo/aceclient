@@ -1,0 +1,81 @@
+import json
+import logging
+import os
+from types import SimpleNamespace
+
+from aceclient import record
+from aceclient.config import cfg
+from aceclient.record import Recorder, wanted
+
+T = SimpleNamespace(
+    content_id="e8cd9088" + "0" * 32,
+    infohash=bytes(20),
+    name="Test channel",
+    raw=b"transport",
+)
+
+
+def test_which_channels_are_recorded(monkeypatch):
+    monkeypatch.setattr(cfg.log, "record", [])
+    assert not wanted(T.content_id)
+    monkeypatch.setattr(cfg.log, "record", ["E8CD9088"])  # as /status shows it
+    assert wanted(T.content_id) and not wanted("ff" + T.content_id[2:])
+    monkeypatch.setattr(cfg.log, "record", ["all"])
+    assert wanted("ff" * 20)
+
+
+def read(*path, mode="rb"):
+    with open(os.path.join(*path), mode) as f:
+        return f.read()
+
+
+def events(seg):
+    with open(os.path.join(seg, "events.jsonl")) as f:
+        return [json.loads(line) for line in f]
+
+
+def test_everything_goes_in_and_only_the_last_minutes_stay(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    monkeypatch.setattr(cfg.log, "record_minutes", 1.0)  # two segments kept
+    clock = [1_000_000.0]
+    monkeypatch.setattr(record.time, "time", lambda: clock[0])
+    r = Recorder(T)
+    assert read(r.dir, "transport.acelive") == b"transport"
+    assert json.loads(read(r.dir, "info.json"))["name"] == "Test channel"
+    for minute in range(4):
+        clock[0] = 1_000_000.0 + 61 * minute
+        piece_msg = bytes([0x07]) + bytes(18) + b"chunk data that isn't kept"
+        r.wire(("192.0.2.1", 8621), "in", piece_msg)
+        r.wire(("192.0.2.1", 8621), "out", b"\x13BitTorrent", kind="handshake")
+        r.piece(100 + minute, 5.0, b"P" * 10)
+        r.out(b"TS%d" % minute)
+        r.line(
+            logging.makeLogRecord(
+                {"levelname": "DEBUG", "msg": "a %s", "args": ("line",)}
+            )
+        )
+    r.close()
+    segs = sorted(p for p in os.listdir(r.dir) if p.startswith("seg-"))
+    assert len(segs) == 2  # the older two were deleted as new ones came
+    last = os.path.join(r.dir, segs[-1])
+    got = events(last)
+    msg, hs, piece, line = got
+    assert msg["id"] == 0x07 and msg["size"] == 45 and len(msg["hex"]) == 2 * 19
+    assert hs["kind"] == "handshake" and hs["id"] is None
+    assert piece["index"] == 103 and piece["offset"] == 0 and piece["len"] == 10
+    assert line == line | {"kind": "log", "level": "DEBUG", "text": "a line"}
+    assert read(last, "pieces.bin") == b"P" * 10
+    assert read(last, "out.ts") == b"TS3"
+
+
+def test_a_disk_error_ends_the_recording_not_the_channel(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    r = Recorder(T)
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(r, "segment", full)
+    r.out(b"x")  # no exception
+    assert r.broken
+    r.out(b"y")  # nothing more is tried

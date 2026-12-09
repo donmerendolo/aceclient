@@ -271,3 +271,14 @@ min_rate = 1.0
 level = "warning"
 # seconds between a channel's status lines (info level)
 status_every = 30.0
+# channels to record for debugging, everything they do: their messages with
+# each peer, the pieces, the video that went out and their log, debug lines
+# included (docs/parones.md). Content ids or their start (as /status shows
+# them, "e8cd9088"), or "all"; read when a channel opens. Takes a lot of disk:
+# about twice the channel's bitrate, for record_minutes
+record = []
+# where: "" is a "records" folder in the state directory (the service's), or
+# "aceclient-records" in the current one without it
+record_dir = ""
+# each recording keeps its last minutes, the older ones are deleted as it goes
+record_minutes = 10.0

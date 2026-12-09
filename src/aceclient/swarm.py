@@ -111,6 +111,7 @@ MOVES = {
 class Swarm:
     def __init__(self, transport, peers, out):
         self.t, self.out = transport, out
+        self.recorder = None  # the channel's recording, if any (record.py)
         self.node_key = (
             ed25519.Ed25519PrivateKey.generate()
         )  # our node_id, signs EXTEND
@@ -244,6 +245,8 @@ class Swarm:
     def got_piece(self, idx, piece, ts):
         """A piece we asked for came in whole and signed: kept to upload, and its
         stamp (when the source made it) measures the pace."""
+        if self.recorder:
+            self.recorder.piece(idx, ts, piece)
         self.upload.keep(idx, piece, ts)
         if self.pace.note(idx, ts):
             self.restart_further_back()
