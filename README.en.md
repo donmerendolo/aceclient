@@ -82,7 +82,7 @@ To send all of aceclient's traffic through a WireGuard VPN, accept incoming peer
 
 ## Roadmap
 
-No dates, from most wanted to most speculative: a list filter that doesn't rely on Ace's index alone, opening channels by infohash (`/ace/getstream?infohash=`), sending and asking for PEERS, broadcasting a channel, HLS output, VOD, and DHT. Details in the [Spanish README](https://github.com/donmerendolo/aceclient/blob/main/README.md#hoja-de-ruta); tell us in an issue if one matters to you.
+No dates, from most wanted to most speculative: a list filter that doesn't rely on Ace's index alone, opening channels by infohash (`/ace/getstream?infohash=`), sending PEERS to other peers, broadcasting a channel, HLS output, VOD, and DHT. Details in the [Spanish README](https://github.com/donmerendolo/aceclient/blob/main/README.md#hoja-de-ruta); tell us in an issue if one matters to you.
 
 ## Reporting a problem
 

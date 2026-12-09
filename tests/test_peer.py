@@ -144,10 +144,20 @@ PEERS_MSG = bytes.fromhex(
 )
 
 
+# another, from the official client: its CRC32 is past 2**31, stored the engine's way
+PEERS_HIGH_CRC = bytes.fromhex(
+    "050001000000110000006cbc090edb00000000000000002b5700007f000001e9"
+    "4a0100000191ff0000000000000000000000000000000f5233302d2d2d2d2d2d"
+    "544652504c7a774443514b00000000ffffffffffffffff000000000000000f00"
+    "00000000000010000000000000000f02002e192cffffffff2d2d2d2d"
+)
+
+
 def test_pex_message_decodes():
     got = pex_peers(PEERS_MSG)
     assert [(h, p) for h, p, _ in got] == [("127.0.0.1", 7764), ("127.0.0.1", 22966)]
     assert got[1][2] == b"R30------iNJUl7D0hVm"
+    assert [(h, p) for h, p, _ in pex_peers(PEERS_HIGH_CRC)] == [("127.0.0.1", 59722)]
 
 
 def test_malformed_pex_messages_give_nothing():
@@ -155,3 +165,18 @@ def test_malformed_pex_messages_give_nothing():
     assert pex_peers(b"\x06" + PEERS_MSG[1:]) == []
     assert pex_peers(PEERS_MSG[:16]) == []  # says two peers, carries none
     assert pex_peers(b"") == []
+    bad_crc = bytearray(PEERS_MSG)
+    bad_crc[-1] ^= 1  # last byte of the last entry, not one we read
+    assert pex_peers(bytes(bad_crc)) == []
+
+
+def test_peers_are_asked_for_only_from_engines_that_answer():
+    from aceclient.bencode import bencode
+    from aceclient.peer import EXTEND, GET_PEERS
+
+    new, old = peer(), peer()
+    new.on_message(bytes([EXTEND, 0]) + bencode({b"v": 3021100}))
+    old.on_message(bytes([EXTEND, 0]) + bencode({b"v": 3012500}))
+    new.on_message(bytes([EXTEND, 0]) + bencode({b"v": 3021100}))  # again: not twice
+    assert new.sent == [(GET_PEERS, struct.pack(">iibbb", 1, 50, 1, 1, 0))]
+    assert old.sent == []

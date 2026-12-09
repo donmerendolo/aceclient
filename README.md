@@ -109,7 +109,7 @@ Ideas, sin fechas, de lo que más falta a lo más especulativo. Si te interesa a
 
 - **Un filtro de listas que no dependa solo del índice de Ace** ([#10](https://github.com/donmerendolo/aceclient/issues/10)). Lo que no está en el índice no se sabe si está muerto: se podría comprobar preguntando a los peers del canal.
 - **Abrir canales por infohash** (`/ace/getstream?infohash=`), como el engine. Hoy solo acepta content ids, aunque el filtro de listas ya conserva las entradas por infohash. Los servidores de Ace no resuelven un infohash, así que habría que pedirles el `.acelive` a los propios peers, como sabe hacer el engine (`ut_metadata`).
-- **Mandar PEERS** a los demás peers, como el engine, y pedirlos con GET_PEERS en vez de esperar a que lleguen cada minuto. El formato ya se conoce entero ([Protocolo](https://github.com/donmerendolo/aceclient/blob/main/docs/protocolo.md#wire-protocol)).
+- **Mandar PEERS** a los demás peers, como el engine, y no solo pedirlos y recibirlos. El formato ya se conoce entero ([Protocolo](https://github.com/donmerendolo/aceclient/blob/main/docs/protocolo.md#wire-protocol)).
 - **Emitir un canal.** La mayoría de las piezas ya existen (el formato de los `.acelive`, las firmas, servir piezas a otros peers), y el laboratorio puede comprobar que un cliente oficial lo recibe. Lo que no se puede hacer es publicarlo en el buscador de Ace: se compartiría el `.acelive`.
 - **Salida HLS** (`/ace/manifest.m3u8`), para los reproductores y navegadores que no leen MPEG-TS por HTTP.
 - **VOD:** vídeos bajo demanda. Es lo más grande: piezas que se guardan en disco y se verifican de otra manera, y poder saltar a cualquier punto del vídeo.

@@ -1,6 +1,7 @@
 """One connection to a peer, speaking Ace's wire protocol."""
 
 import asyncio
+import binascii
 import collections
 import logging
 import math
@@ -34,16 +35,24 @@ CLOSE = 0x0D  # peer is hanging up (no payload)
 MYINFO = 0x0B  # bencoded stats, sent about once a second
 LOST = 0x0A  # peer hasn't (or no longer has) a piece: asked or announced before
 PEERS = 0x0C  # the peers it is connected to (PEX), about once a minute
+GET_PEERS = 0x26  # ask for a PEERS now: version 1, max count, use cache, external port, extended
+PEX_V5 = 3012599  # engine versions above this answer GET_PEERS (docs/protocolo.md)
 
 
 def pex_peers(m):
     """(host, port, peer id) of each peer in a PEERS message: the ones its sender
     is connected to, us included. The layout was measured against the official
-    engine (docs/protocolo.md); a message that doesn't fit it gives nothing."""
+    engine (docs/protocolo.md); a message that doesn't fit it, or whose CRC32 of
+    the entries doesn't match, gives nothing."""
     if len(m) < 16 or m[0] != 5:
         return []
     (count,), (size,) = struct.unpack(">H", m[1:3]), struct.unpack(">I", m[7:11])
     if size < 59 or len(m) != 16 + count * size:
+        return []
+    crc = binascii.crc32(m[16:])  # the engine stores one past 2**31 as 2**31 - crc
+    if struct.unpack(">I", m[11:15])[0] != (
+        crc if crc < 1 << 31 else (1 << 31) - crc
+    ) % (1 << 32):
         return []
     return [
         (
@@ -73,6 +82,7 @@ class Peer:
         self.kicked = False  # we hung up to reconnect: see kick()
         self.info = {}  # its MYINFO stats; later messages only carry what changed
         self.node_type = None  # from its extended handshake (nt): 2 is the emitter
+        self.asked_peers = False  # sent it GET_PEERS
         self.queue = (
             collections.deque()
         )  # (piece, chunk) assigned but not yet requested
@@ -269,6 +279,13 @@ class Peer:
                 hs = None
             if isinstance(hs, dict) and isinstance(hs.get(b"lsp"), int):
                 self.info.setdefault(b"r", hs[b"lsp"])
+            v = hs.get(b"v") if isinstance(hs, dict) else None
+            if isinstance(v, int) and v > PEX_V5 and not self.asked_peers:
+                # its peers now, not in up to a minute: as many as the engine asks for
+                # (50), its known peers too, with the ports they can be reached at.
+                # Once: a repeated handshake asks nothing more
+                self.asked_peers = True
+                self.send(GET_PEERS, struct.pack(">iibbb", 1, 50, 1, 1, 0))
             if isinstance(hs, dict) and isinstance(hs.get(b"nt"), int):
                 self.node_type = hs[b"nt"]
                 if self.is_emitter:
