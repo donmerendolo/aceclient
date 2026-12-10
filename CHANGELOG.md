@@ -8,14 +8,20 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - Cuando el emisor reenvía de golpe un trozo que ya mandó y luego sigue por donde iba, aceclient ya no descarga la repetición: calcula dónde sigue el vídeo nuevo y salta directamente allí. El reproductor ve el vídeo seguido, sin volver atrás y sin quedarse esperando, también con repeticiones largas, que antes pasaban tal cual. Ver [Parones](https://github.com/donmerendolo/aceclient/blob/main/docs/parones.md).
 - Recoger datos de los canales de las listas (`[collect]`, desactivado por defecto): el índice de Ace, las listas, lo que dicen los trackers y los peers, cuántos peers tiene cada canal cada 30 min (pedido en lote) y sondas a cada canal cada 4 h, que comprueban con una pieza que hay vídeo de verdad, en una base de datos SQLite. Es para aprender a distinguir los canales vivos de los muertos sin el índice. Ver [Recoger datos de los canales](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#recoger-datos-de-los-canales-collect).
+- Un aviso si, al saltarse una repetición del emisor, el vídeo sigue más adelante de donde iba (`after skipping the emitter's repeat, the video goes on …`): sería vídeo nuevo saltado con ella. No ha pasado en ninguna grabación.
 
 ### Cambiado
 
 - En `/status`, un canal se pliega en cuanto se cierra, en vez de un minuto después, y uno abierto ya no se pliega solo por quedarse sin espectadores. Si lo has plegado o desplegado tú, sigue como lo dejaste. `server.status_fold_after` ya no se usa: si lo tienes en tu `config.toml`, se ignora con un aviso.
+- Un peer que manda piezas con la firma mal se cuelga y no se le vuelve a llamar ni a aceptar en 10 min. Como los trozos de una pieza pueden venir de varios peers, cada uno se lleva una marca por cada pieza mala en la que participó, y se le cuelga al tener 2. Antes solo se olvidaba que ese peer tenía la pieza, y podía seguir mandando basura.
+- Con el emisor entre los peers, por dónde va el directo lo marcan sus piezas: lo que otro peer diga tener más allá no cuenta. Antes, con uno o dos peers, uno que anunciara piezas inexistentes decidía dónde empezar.
 
 ### Corregido
 
 - Cuando un emisor reiniciaba el reloj de su vídeo y volvía a pasar por marcas de tiempo ya enviadas, aceclient tomaba el vídeo nuevo por repetido: lo quitaba y acababa cerrando el canal (`the stream has only repeated itself`). Ahora una repetición tiene que tener las mismas marcas y los mismos bytes (`stream.repeat_match_bytes`, 184 por defecto; antes 0, solo las marcas). En una grabación de un canal real se dejaban fuera 64 s de vídeo nuevo; ahora, ninguno, y las repeticiones de verdad se siguen quitando.
+- Los emisores que mandan el vídeo a ráfagas (segmentos de unos 6 s de golpe) ya no salen como parados en cada pausa entre ráfagas. Las piezas de una misma ráfaga ya no cuentan como huecos, y al abrir el canal, mientras no se conoce su ritmo, solo cuenta como parón una pausa más larga que el colchón (`stream.start_behind`). En una grabación de 5 min, de 15 parones quedan los de verdad: el emisor congelado de 8 a 23 s.
+- Un parón con el emisor como único peer ya no se achaca a `stale peer connections … reconnecting found it …` cuando no se había reconectado nada: es `emitter`.
+- Ya no salen ráfagas de `socket.send() raised exception.` en el log cuando un peer corta la conexión justo cuando se le piden piezas.
 
 ## [0.3.0] - 2026-12-10
 
