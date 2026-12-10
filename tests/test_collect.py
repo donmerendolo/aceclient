@@ -19,6 +19,8 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(collect, "_store", None)
     monkeypatch.setattr(collect, "_broken", False)
     yield lambda q: collect.store().db.execute(q).fetchall()
+    if collect._store:
+        collect._store.db.close()
 
 
 def test_nothing_is_written_when_off(tmp_path, monkeypatch):

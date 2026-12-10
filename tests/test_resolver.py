@@ -81,7 +81,7 @@ def run_transports(monkeypatch, fake, listed):
 
     monkeypatch.setattr(cfg.playlists, "transport_every", 0.001)
     res.resolver.lists = {"l": {cid: f"Channel {cid[0]}" for cid in listed}}
-    res.resolver.failures, res.resolver.said, res.resolver.down_until = 0, None, 0.0
+    res.resolver.failures, res.resolver.said = 0, None
     fetched = set()
     monkeypatch.setattr(res, "have_transport", fetched.__contains__)
 

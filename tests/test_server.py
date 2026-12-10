@@ -236,6 +236,8 @@ def test_stop_ends_the_sessions_readers_and_only_them(api):
         a = await readers["a"][0].read()  # ends: its session was stopped
         again = await ask(port, urls["a"]["stat_url"].split(str(port), 1)[1])
         b_alive = len(outs[0].queues)
+        for _, w in readers.values():
+            w.close()
         return stopped, a, again, b_alive
 
     stopped, a, again, b_alive = api(test)
@@ -288,6 +290,14 @@ def test_shutting_down_with_a_viewer_leaves_no_task_behind(api, caplog):
         writer.write(f"GET {path} HTTP/1.1\r\n\r\n".encode())
         while not outs[0].queues:  # noqa: ASYNC110 - watching: then shut down
             await asyncio.sleep(0.01)
+
+        async def until_shutdown():  # the viewer hangs up only then
+            try:
+                await asyncio.Future()
+            finally:
+                writer.close()
+
+        test.viewer = asyncio.create_task(until_shutdown())
 
     api(test)
     gc.collect()  # a task left pending is reported when it is collected
