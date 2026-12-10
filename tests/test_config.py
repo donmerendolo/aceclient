@@ -21,3 +21,10 @@ def test_unknown_keys_are_still_errors():
 
     with pytest.raises(ValueError, match=r"unknown key peers\.windw"):
         parse({"peers": {"windw": 16}})
+
+
+def test_a_string_for_a_list_is_a_clear_error():
+    import pytest
+
+    with pytest.raises(ValueError, match=r"log\.record: expected list"):
+        parse({"log": {"record": "all"}})

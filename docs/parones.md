@@ -37,7 +37,7 @@ Cuando el log no basta para entender qué pasa en un canal, aceclient puede grab
 
 ```toml
 [log]
-record = ["e8cd9088"]   # content ids o su principio, como los muestra /status; o "all"
+record = ["e8cd9088"]   # content ids o su principio, como los muestra /status; o ["all"]
 record_minutes = 10.0   # se guardan los últimos 10 minutos de cada grabación
 ```
 

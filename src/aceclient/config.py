@@ -311,7 +311,11 @@ def coerce(value, tp, name):
     if get_origin(tp) is dict and isinstance(value, dict):
         k_tp, v_tp = get_args(tp)
         return {coerce(k, k_tp, name): coerce(v, v_tp, name) for k, v in value.items()}
-    if isinstance(value, tp) and not (tp is int and isinstance(value, bool)):
+    if (
+        get_origin(tp) is None
+        and isinstance(value, tp)
+        and not (tp is int and isinstance(value, bool))
+    ):
         return value
     raise ValueError(f"{name}: expected {getattr(tp, '__name__', tp)}, got {value!r}")
 

@@ -274,7 +274,7 @@ status_every = 30.0
 # channels to record for debugging, everything they do: their messages with
 # each peer, the pieces, the video that went out and their log, debug lines
 # included (docs/parones.md). Content ids or their start (as /status shows
-# them, "e8cd9088"), or "all"; read when a channel opens. Takes a lot of disk:
+# them: ["e8cd9088"]), or ["all"]; read when a channel opens. Takes a lot of disk:
 # about twice the channel's bitrate, for record_minutes
 record = []
 # where: "" is a "records" folder in the state directory (the service's), or
