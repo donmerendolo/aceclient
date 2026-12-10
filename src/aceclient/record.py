@@ -1,7 +1,7 @@
 """Recording a channel for debugging (log.record): everything it does, kept for
 its last log.record_minutes, in a folder of its own (docs/parones.md).
 
-    <dir>/<id>-<YYYYmmdd-HHMMSS>/
+    <dir>/<YYYYmmdd-HHMMSS> <name> <id>/
         transport.acelive   the channel's transport file
         info.json           aceclient's version, the channel, the settings in use
         seg-<HHMMSS>/       one per minute, the older ones deleted as new ones come:
@@ -20,6 +20,7 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import time
 from importlib.metadata import version
@@ -46,7 +47,11 @@ class Recorder:
     def __init__(self, t, now=None):
         now = time.time() if now is None else now
         stamp = time.strftime("%Y%m%d-%H%M%S", time.localtime(now))
-        self.dir = os.path.join(base_dir(), f"{t.content_id[:8]}-{stamp}")
+        # the name comes from the transport file: only safe characters, any OS
+        name = re.sub(r"[^\w .-]+", "_", t.name)[:40].strip(" .")
+        self.dir = os.path.join(
+            base_dir(), " ".join(filter(None, (stamp, name, t.content_id[:8])))
+        )
         self.keep = max(1, math.ceil(cfg.log.record_minutes * 60 / SEGMENT)) + 1
         self.segments, self.files, self.seg_start = [], None, None
         self.offset = 0  # bytes in this segment's pieces.bin

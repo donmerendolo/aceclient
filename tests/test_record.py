@@ -1,6 +1,7 @@
 import json
 import logging
 import os
+import re
 from types import SimpleNamespace
 
 from aceclient import record
@@ -79,3 +80,17 @@ def test_a_disk_error_ends_the_recording_not_the_channel(tmp_path, monkeypatch):
     r.out(b"x")  # no exception
     assert r.broken
     r.out(b"y")  # nothing more is tried
+
+
+def test_the_folder_says_the_channel_with_safe_characters(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    t = SimpleNamespace(**{**vars(T), "name": ' ../Canal: Ñ "HD" / 1. '})
+    r = Recorder(t, now=1_000_000.0)
+    name = os.path.basename(r.dir)
+    assert name.endswith(" _Canal_ Ñ _HD_ _ 1 e8cd9088")
+    assert os.path.dirname(r.dir) == str(tmp_path)
+    r.close()
+    t.name = ""
+    r = Recorder(t, now=1_000_000.0 + 1)
+    assert re.fullmatch(r"\d{8}-\d{6} e8cd9088", os.path.basename(r.dir))
+    r.close()
