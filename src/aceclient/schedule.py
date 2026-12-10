@@ -8,6 +8,8 @@ from .config import cfg
 
 log = logging.getLogger("ace")
 
+BAD_PIECES = 2  # pieces a peer is shown to have sent bad data in: hung up on
+
 
 class Pieces:
     """The pieces between the playhead and the live edge: requested of peers in
@@ -21,9 +23,10 @@ class Pieces:
         self.t, self.connected, self.secs, self.on_piece = t, connected, secs, on_piece
         self.ban = ban or (lambda peer: None)  # hang up on it and keep it away
         self.chunks, self.done = {}, {}  # idx -> {chunk: (data, peer)}, idx -> content
-        # IPs that sent part of a piece with a bad signature, with others: one
-        # of them sent bad data. Their chunks never share a piece again
-        self.suspects = set()
+        # pieces whose signature didn't check out, as they came ({chunk: (data,
+        # peer)}): kept until a good copy shows which chunks were wrong
+        self.bad_copies = {}
+        self.strikes = {}  # IP -> pieces it was shown to have sent bad data in
         self.next = None  # next piece to write out
         self.received = 0  # bytes of chunk data received
 
@@ -58,37 +61,48 @@ class Pieces:
             peer.slow = 0
             self.done[idx] = piece[: self.t.content_len]
             self.on_piece(idx, piece, ts)
+            if (bad := self.bad_copies.pop(idx, None)) is not None:
+                self.compare(idx, bad, piece)
         else:
-            self.bad_piece(idx, senders)
+            self.bad_piece(idx, parts, senders)
         return True
 
-    def bad_piece(self, idx, senders):
-        """A piece whose signature doesn't check out. All from one peer: that
-        one sent bad data, no doubt, and is hung up on and kept away. From
-        several, which one did can't be told: they all become suspects, whose
-        chunks never share a piece again (see mixes), so the next bad piece of
-        the one that did is its own alone. An honest one only loses that."""
+    def bad_piece(self, idx, parts, senders):
+        """A piece whose signature doesn't check out: dropped, and asked for again
+        (it is needed anyway). Its chunks may come from several peers, and the
+        signature only says the whole is wrong: its chunks are kept until a good
+        copy comes, and then the ones that differ name who sent them (compare)."""
         names = ", ".join("%s:%d" % p.addr for p in senders)  # noqa: UP031
         log.warning("bad signature on piece %d from %s", idx, names)
         for p in senders:
             p.have.discard(idx)
-        if len(senders) == 1:
-            (p,) = senders
+        self.bad_copies.setdefault(idx, parts)  # the first is enough to tell
+
+    def compare(self, idx, bad, good):
+        """A good copy of a piece that came bad: each peer that sent a chunk
+        that differs sent bad data, no guessing. Once is a warning; a second
+        piece, and it is hung up on and kept away (as BitTornado, inside the
+        official engine, hangs up on a peer once it has had a hand in a second
+        bad piece)."""
+        size = self.t.chunk_len
+        guilty = {
+            p
+            for c, (data, p) in bad.items()
+            if data != good[c * size : c * size + len(data)]
+        }
+        for p in guilty:
+            n = self.strikes[p.addr[0]] = self.strikes.get(p.addr[0], 0) + 1
             log.warning(
-                "%s: hanging up on %s:%d, it sent a piece with a bad signature",
+                "%s: %s:%d sent bad data in piece %d (%d piece%s so far)%s",
                 self.t.content_id[:8],
                 *p.addr,
+                idx,
+                n,
+                "" if n == 1 else "s",
+                ": hanging up on it" if n >= BAD_PIECES else "",
             )
-            self.ban(p)
-        else:
-            self.suspects |= {p.addr[0] for p in senders}
-
-    def mixes(self, i, peer, others=()):
-        """Whether piece i from `peer` would share it with another peer's chunks
-        (those already in, or `others` still sending) with a suspect among them."""
-        them = {p for _, p in self.chunks.get(i, {}).values()} | set(others)
-        them.discard(peer)
-        return bool(them) and any(p.addr[0] in self.suspects for p in (peer, *them))
+            if n >= BAD_PIECES:
+                self.ban(p)
 
     def window(self):
         """Pieces ahead of the playhead we request: the cushion viewers start with
@@ -99,7 +113,7 @@ class Pieces:
 
     def request_missing(self, peers, newest, now):
         window = self.window()
-        for d in (self.chunks, self.done):
+        for d in (self.chunks, self.done, self.bad_copies):
             for i in [i for i in d if i < self.next]:
                 del d[i]
         for p in peers:
@@ -175,24 +189,14 @@ class Pieces:
                         *holder.addr,
                         *best.addr,
                     )
-                    if self.mixes(i, best, holders):
-                        # a suspect: the whole piece moves to the other one
-                        self.chunks.pop(i, None)
-                        for h in holders:
-                            h.forget(i, cancel=True)
-                        best.request(i, first=True)
-                    else:
-                        best.request(i, missing, first=True)
+                    best.request(i, missing, first=True)
         busy = {i for p in peers for i in p.pending}
         for i in range(self.next, min(self.next + window, newest + 1)):
             if i in self.done or i in busy:
                 continue
             cands = [p for p in peers if can_give(p, i) and len(p.pending) < limit(p)]
             if cands:
-                p = min(cands, key=lambda p: (eta(p), len(p.pending)))
-                if self.mixes(i, p):  # what came in before: thrown away
-                    self.chunks.pop(i, None)
-                p.request(i)
+                min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
 
     def urgent_after(self, p, i):
         """How long piece i may take on peer p, by p's own standard, before it is

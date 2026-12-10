@@ -161,41 +161,36 @@ def bad_piece_setup():
     return s, p, q, banned
 
 
-def test_a_bad_piece_from_one_peer_alone_bans_it():
-    s, p, _, banned = bad_piece_setup()
-    p.pending[9] = 0.0
-    for c in range(3):
-        s.got_chunk(p, 9, c, b"xbad")
-    assert 9 not in s.done and banned == [p]
-
-
-def test_a_bad_piece_from_several_makes_suspects_who_never_share_a_piece_again():
+def test_a_good_copy_names_who_sent_the_bad_chunks():
     s, p, q, banned = bad_piece_setup()
-    # piece 8: two chunks from q, one from p: which one sent bad data can't be told
+    # piece 8: two chunks from q, one from p; the whole doesn't check out
     p.pending[8] = q.pending[8] = 0.0
     s.got_chunk(q, 8, 0, b"good")
     s.got_chunk(q, 8, 0, b"xbad")  # a second copy doesn't replace the first
     s.got_chunk(q, 8, 1, b"good")
     s.got_chunk(p, 8, 2, b"xbad")
-    assert 8 not in s.done and banned == []
-    assert s.suspects == {"10.0.0.1", "10.0.0.2"}
-    # piece 9 came in part from q, then went to p: q's chunks are thrown away
-    s.chunks[9] = {0: (b"good", q)}
-    assert s.mixes(9, p) and not s.mixes(9, q)
-    # so p's next bad piece is its own alone: no doubt left
-    p.pending[10] = 0.0
+    assert 8 not in s.done and banned == [] and s.strikes == {}
+    # asked again, all of it from q: good, and only p's chunk differs
+    q.pending[8] = 0.0
     for c in range(3):
-        s.got_chunk(p, 10, c, b"xbad")
-    assert banned == [p]
+        s.got_chunk(q, 8, c, b"good")
+    assert 8 in s.done and s.strikes == {"10.0.0.1": 1} and banned == []
+    # a second piece p is shown to have spoilt: hung up on
+    p.pending[9] = 0.0
+    for c in range(3):
+        s.got_chunk(p, 9, c, b"xbad" if c == 1 else b"good")
+    q.pending[9] = 0.0
+    for c in range(3):
+        s.got_chunk(q, 9, c, b"good")
+    assert s.strikes == {"10.0.0.1": 2} and banned == [p]
 
 
-def test_a_late_piece_of_a_suspect_moves_whole_to_another_peer():
-    s = pieces([], next_piece=100)
-    slow, fast = FakePeer("slow", 1.0), FakePeer("fast", 10_000_000.0)
-    s.connected.update({slow.addr: slow, fast.addr: fast})
-    s.suspects.add("slow")
-    slow.pending[100] = 0.0
-    s.chunks[100] = {c: (b"", slow) for c in range(5)}
-    s.request_missing([slow, fast], 129, now=30.0)
-    assert 100 not in slow.pending and 100 not in s.chunks
-    assert fast.asked[0] == (100, None)  # all of it, not the missing chunks
+def test_a_bad_piece_never_had_again_blames_nobody():
+    s, p, _, banned = bad_piece_setup()
+    s.next = 9
+    p.pending[9] = 0.0
+    for c in range(3):
+        s.got_chunk(p, 9, c, b"xbad")
+    s.next = 10  # skipped: no good copy to tell
+    s.request_missing([], 9, now=0.0)
+    assert s.bad_copies == {} and s.strikes == {} and banned == []
