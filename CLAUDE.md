@@ -19,7 +19,7 @@ All three must pass. CI runs the same on Linux, Windows and macOS: no POSIX-only
 
 ## The lab is the user's to start
 
-`lab/run.sh` downloads and runs the official Ace Stream engine (a closed binary) and takes about 10 minutes. Offer it when a change touches the wire protocol, piece scheduling, upload or the output stream, and say what it would prove; run it only when the user agrees. Run it in the background, without a pipe, and report each scenario's `PASS` / `FAIL`. Details in `lab/README.md`.
+`lab/run.sh` downloads and runs the official Ace Stream engine (a closed binary) and takes about 10 minutes. Offer it when a change touches the wire protocol, piece scheduling or upload, where only the official engine can show what it does, and before a release; say what it would prove. A change to the output stream is checked instead with a test and by replaying a real recording through it (ffmpeg should find no decoding errors the input didn't have): the lab's repeats come from our own generator, not from an emitter. Run it only when the user agrees. Run it in the background, without a pipe, and report each scenario's `PASS` / `FAIL`. Details in `lab/README.md`.
 
 ## Everything from outside is hostile
 
