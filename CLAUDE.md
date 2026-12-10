@@ -30,6 +30,10 @@ Peers, trackers, the `torrentstream` resolution servers, `.acelive` files, M3U l
 - The HTTP server only accepts content ids: it must never open a URL or a local file on a client's behalf.
 - Outgoing traffic leaves from `vpn.source` when it is set, through `net.py`; nothing may bypass it.
 
+## Evidence, not assumptions
+
+What peers, emitters and swarms do is measured, not assumed: on a recording (`[log] record`, see `docs/parones.md`), in the lab, or in the engine's decompiled code. A rule of thumb about them ("emitters re-encode what they re-send") has turned out wrong before. Where code rests on one that isn't measured yet, say so in its comment and in the docs, and prefer a check on the data itself (the same bytes, a signature) over one on what a peer says about it (a timestamp, a HAVE, its node type).
+
 ## Logging
 
 `log.warning` is what the user must see (the default level); `log.info` is a channel's story, also shown in its `/status` card; `log.debug` is the rest. A line says what happened in words a user understands, with the channel's id prefix (`t.content_id[:8]`) when it is about one channel.
