@@ -73,29 +73,23 @@ def test_same_id_resolved_once_across_lists(monkeypatch):
 
 
 def run_transports(monkeypatch, fake, listed):
-    """Run keep_transports over listed ids with a fake transport_for, which returns
-    True once the test has seen enough."""
+    """Run keep_transports over listed ids with a fake transport_for, until
+    fake.enough() says the test has seen enough. Asked here, in the event loop,
+    between steps: not from the thread the fake runs in, which would stop it
+    before keep_transports has handled what the fake returned or raised."""
     from aceclient.config import cfg
 
     monkeypatch.setattr(cfg.playlists, "transport_every", 0.001)
     res.resolver.lists = {"l": {cid: f"Channel {cid[0]}" for cid in listed}}
-    res.resolver.failures, res.resolver.said = 0, None
+    res.resolver.failures, res.resolver.said, res.resolver.down_until = 0, None, 0.0
     fetched = set()
     monkeypatch.setattr(res, "have_transport", fetched.__contains__)
 
     async def run():
-        done = asyncio.Event()
-
-        def call(cid):
-            try:
-                return fake(cid, fetched)
-            finally:
-                if fake.enough(fetched):
-                    done.set()
-
-        monkeypatch.setattr(res, "transport_for", call)
+        monkeypatch.setattr(res, "transport_for", lambda cid: fake(cid, fetched))
         task = asyncio.create_task(res.resolver.keep_transports())
-        await done.wait()
+        while not fake.enough():  # noqa: ASYNC110 - the loop's view of the outcome
+            await asyncio.sleep(0.001)
         task.cancel()
 
     asyncio.run(asyncio.wait_for(run(), 2))
@@ -113,7 +107,8 @@ def test_fetches_every_listed_transport(monkeypatch, caplog):
         fetched.add(cid)
         return raw
 
-    fake.enough = lambda fetched: len(asked) == 3
+    # C asked: A's and B's outcomes, asked one at a time before it, are handled
+    fake.enough = lambda: len(asked) == 3
     with caplog.at_level(logging.INFO, logger="ace"):
         run_transports(monkeypatch, fake, [A, B, C])
     assert asked == [A, B, C]  # in order, once each
@@ -133,7 +128,7 @@ def test_transports_back_off_as_asked(monkeypatch):
     def fake(cid, fetched):
         raise ResolveFailed("busy", retry_after=30.0)
 
-    fake.enough = lambda fetched: True
+    fake.enough = lambda: res.resolver.down_until > time.monotonic()
     run_transports(monkeypatch, fake, [A])
     # the server asked for 30s: neither the lists nor this ask before that
     assert res.resolver.down_until - time.monotonic() > 25
