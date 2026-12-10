@@ -282,12 +282,15 @@ record_minutes = 10.0
 
 [collect]
 # gather data on every channel in the lists, to learn to tell the live ones
-# from the dead without Ace's index (docs/servidor.md). Server mode only. Asks
-# each channel's trackers and listens to a few of its peers for some seconds,
-# never asking them for video; spread evenly over each round
+# from the dead without Ace's index (docs/servidor.md). Server mode only
 enabled = false
-# seconds a round over all the listed channels takes
-every = 1800.0
+# seconds between scrapes: each tracker asked how many peers each channel
+# has, many channels per request (counts only)
+scrape_every = 1800.0
+# seconds a round of probes takes: each channel in turn, spread evenly over
+# it, its trackers asked for peers and a few of these listened to for some
+# seconds, never asking them for video
+every = 14400.0
 # peers listened to per channel and round, and for how many seconds each
 peers = 5
 listen = 10.0

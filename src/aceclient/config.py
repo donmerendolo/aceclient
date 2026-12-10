@@ -253,7 +253,11 @@ class Collect:
     # gather data on every channel in the lists, to tell the live ones from the
     # dead (docs/servidor.md): server mode only
     enabled: bool = False
-    every: float = 1800.0  # seconds a round over all the listed channels takes
+    # seconds between scrapes: every listed channel's peer counts, in batches
+    scrape_every: float = 1800.0
+    # seconds a round of probes takes: each listed channel, in turn, its trackers
+    # asked for peers and a few of these listened to
+    every: float = 14400.0
     peers: int = 5  # peers listened to per channel and round
     listen: float = 10.0  # seconds each of them is listened to
     db: str = ""  # "": collect.sqlite in the state directory, else this file
@@ -393,8 +397,11 @@ def validate(s):
             "playlists.pattern must be an http(s) URL with {name} once, "
             "outside the host"
         )
-    if s.collect.every <= 0 or s.collect.listen <= 0 or s.collect.peers < 0:
-        raise ValueError("collect.every and listen must be > 0, peers >= 0")
+    c = s.collect
+    if min(c.every, c.scrape_every, c.listen) <= 0 or c.peers < 0:
+        raise ValueError(
+            "collect.every, scrape_every and listen must be > 0, peers >= 0"
+        )
     if bad := [p for p in s.peers.extra if not re.fullmatch(r".+:\d+", p)]:
         raise ValueError(f"peers must be HOST:PORT, got {bad}")
     return s

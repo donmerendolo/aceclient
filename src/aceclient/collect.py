@@ -7,6 +7,8 @@ Raw observations only, in an SQLite file; nothing here decides anything:
 - each transport file seen;
 - every tracker announce, by the open channels and by the probes: the peers as
   the tracker gave them, before any filtering;
+- scrapes: each tracker asked, in batches, how many peers each listed channel
+  has (counts only), every `scrape_every`;
 - every PEERS (PEX) message and every node type (EXTEND `nt`) a peer states;
 - each opened channel: when, how long until video, how it ended;
 - the probes: each listed channel, in turn, spread evenly over a round. Its
@@ -47,6 +49,8 @@ CREATE TABLE IF NOT EXISTS transports (
 CREATE TABLE IF NOT EXISTS announces (
     at REAL, infohash TEXT, source TEXT, tracker TEXT, secs REAL, error TEXT,
     peers TEXT);
+CREATE TABLE IF NOT EXISTS scrapes (
+    at REAL, tracker TEXT, secs REAL, error TEXT, asked TEXT, counts TEXT);
 CREATE TABLE IF NOT EXISTS pex (
     at REAL, infohash TEXT, source TEXT, sender TEXT, peers TEXT);
 CREATE TABLE IF NOT EXISTS nodes (
@@ -383,20 +387,82 @@ def quiet(record):
     return record.levelno >= logging.ERROR or not probing.get()
 
 
-async def run():
-    """Rounds over the listed channels whose transport file is kept, one channel
-    every `every / count` seconds: a steady trickle, not a burst."""
+def listed():
+    """The listed channels whose transport file is kept: nothing to resolve."""
     from .resolver import resolver
     from .transport import have_transport
 
+    return [c for c in resolver.listed() if have_transport(c)]
+
+
+async def run():
     log.addFilter(quiet)
+    await asyncio.gather(probes(), scrapes())
+
+
+async def scrapes():
+    """Every scrape_every: each tracker of the listed channels, its channels in
+    batches, one batch at a time; the trackers side by side."""
+    from .trackers import SCRAPE_BATCH, scrape
+    from .transport import load_source
+
+    def group():
+        by = {}
+        for cid in listed():
+            try:
+                t = load_source(cid)
+            except Exception:  # noqa: BLE001, S112 - a damaged copy: left out this time
+                continue
+            for url in dict.fromkeys(t.trackers + cfg.trackers.extra):
+                by.setdefault(url, {})[t.infohash] = None
+        return by
+
+    async def one(url, infohashes):
+        for i in range(0, len(infohashes), SCRAPE_BATCH):
+            batch, start, counts, error = (
+                infohashes[i : i + SCRAPE_BATCH],
+                time.time(),
+                None,
+                None,
+            )
+            try:
+                got = await asyncio.to_thread(scrape, url, batch)
+                counts = json.dumps({ih.hex(): list(n) for ih, n in got.items()})
+            except Exception as e:  # noqa: BLE001 - no answer is data too
+                error = repr(e)[:MAX_TEXT]
+            write(
+                lambda s, b=batch, st=start, c=counts, er=error: s.add(
+                    "scrapes",
+                    st,
+                    url,
+                    round(time.time() - st, 3),
+                    er,
+                    json.dumps([ih.hex() for ih in b]),
+                    c,
+                )
+            )
+            await asyncio.sleep(1)  # one packet a second to each tracker at most
+
+    while True:
+        start = time.monotonic()
+        if store() is not None:
+            by = await asyncio.to_thread(group)
+            await asyncio.gather(*(one(u, list(ihs)) for u, ihs in by.items()))
+        await asyncio.sleep(
+            max(1.0, start + cfg.collect.scrape_every - time.monotonic())
+        )
+
+
+async def probes():
+    """Rounds over the listed channels, one channel every `every / count`
+    seconds: a steady trickle, not a burst."""
     loop = asyncio.get_running_loop()
     tasks = set()
     while True:
         if store() is None:
             await asyncio.sleep(60)
             continue
-        cids = [c for c in resolver.listed() if have_transport(c)]
+        cids = await asyncio.to_thread(listed)
         random.shuffle(cids)
         start, every = loop.time(), cfg.collect.every
         for i, cid in enumerate(cids):

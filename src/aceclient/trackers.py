@@ -82,32 +82,47 @@ def announce_http(url, infohash, peer_id, port):
     ]
 
 
-def announce_udp(url, infohash, peer_id, port):
+def udp_call(s, url, header, body=b""):
+    """A BEP 15 round trip on s, retransmitted on loss: the answer."""
+    tid = random.getrandbits(32)
+    for timeout in cfg.trackers.timeouts:
+        s.settimeout(timeout)
+        s.send(header + struct.pack(">I", tid) + body)
+        try:
+            d = s.recv(4096)
+        except TimeoutError:
+            continue
+        if len(d) < 8:
+            continue
+        action, rtid = struct.unpack(">II", d[:8])
+        if rtid != tid:
+            continue
+        if action == 3:
+            raise ConnectionError(d[8:].decode(errors="replace"))
+        return d
+    raise TimeoutError(f"no answer from {url}")
+
+
+def udp_connect(url):
+    """(socket, family, connection id) for a udp:// tracker."""
     u = urllib.parse.urlsplit(url)
     if not u.port:
         raise ValueError(f"no port in {url}")
     s, family = udp_socket(u.hostname, u.port)
+    try:
+        d = udp_call(s, url, struct.pack(">QI", 0x41727101980, 0))
+        return s, family, struct.unpack(">Q", d[8:16])[0]
+    except BaseException:
+        s.close()
+        raise
+
+
+def announce_udp(url, infohash, peer_id, port):
+    s, family, conn = udp_connect(url)
     with s:
-
-        def call(header, body=b""):  # BEP 15 round trip, retransmitted on loss
-            tid = random.getrandbits(32)
-            for timeout in cfg.trackers.timeouts:
-                s.settimeout(timeout)
-                s.send(header + struct.pack(">I", tid) + body)
-                try:
-                    d = s.recv(4096)
-                except TimeoutError:
-                    continue
-                action, rtid = struct.unpack(">II", d[:8])
-                if rtid != tid:
-                    continue
-                if action == 3:
-                    raise ConnectionError(d[8:].decode(errors="replace"))
-                return d
-            raise TimeoutError(f"no answer from {url}")
-
-        conn = struct.unpack(">Q", call(struct.pack(">QI", 0x41727101980, 0))[8:16])[0]
-        d = call(
+        d = udp_call(
+            s,
+            url,
             struct.pack(">QI", conn, 1),
             struct.pack(
                 ">20s20sQQQIIIiH",
@@ -131,3 +146,43 @@ def announce_udp(url, infohash, peer_id, port):
             )
             for i in range(20, len(d) - step + 1, step)
         ]
+
+
+SCRAPE_BATCH = 74  # infohashes per UDP scrape: what fits in one packet (BEP 15)
+
+
+def scrape(url, infohashes):
+    """{infohash: (seeders, completed, leechers)} for up to SCRAPE_BATCH channels at
+    once: counts only, no peers. HTTP: the announce URL with "announce" made
+    "scrape", as trackers that scrape do (BEP 48)."""
+    infohashes = infohashes[:SCRAPE_BATCH]
+    if url.startswith("udp:"):
+        s, _, conn = udp_connect(url)
+        with s:
+            d = udp_call(s, url, struct.pack(">QI", conn, 2), b"".join(infohashes))
+        return {
+            ih: struct.unpack(">III", d[8 + 12 * i : 20 + 12 * i])
+            for i, ih in enumerate(infohashes)
+            if len(d) >= 20 + 12 * i
+        }
+    path = urllib.parse.urlsplit(url).path
+    if "/announce" not in path:
+        raise ValueError(f"no scrape URL for {url}")
+    head, _, tail = url.rpartition("/announce")
+    q = "&".join(
+        "info_hash=" + urllib.parse.quote_from_bytes(ih, safe="") for ih in infohashes
+    )
+    d = bdecode(
+        http_get(head + "/scrape" + tail + ("&" if "?" in tail else "?") + q, 15)
+    )
+    files = d.get(b"files") if isinstance(d, dict) else None
+    out = {}
+    for ih in infohashes:
+        f = files.get(ih) if isinstance(files, dict) else None
+        if isinstance(f, dict):
+            counts = tuple(
+                f.get(k) for k in (b"complete", b"downloaded", b"incomplete")
+            )
+            if all(isinstance(n, int) for n in counts):
+                out[ih] = counts
+    return out

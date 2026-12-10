@@ -62,9 +62,10 @@ Para aprender a distinguir los canales vivos de los muertos sin el índice de Ac
 ```toml
 [collect]
 enabled = true
-every = 1800.0  # segundos que tarda una vuelta por todos los canales de las listas
-peers = 5       # peers que se escuchan de cada canal en cada vuelta
-listen = 10.0   # segundos que se escucha a cada uno
+scrape_every = 1800.0  # cada cuánto se piden los recuentos de peers de todos los canales
+every = 14400.0        # segundos que tarda una vuelta de sondas por todos los canales
+peers = 5              # peers que se escuchan de cada canal en cada vuelta
+listen = 10.0          # segundos que se escucha a cada uno
 ```
 
 Solo funciona en modo servidor y con listas configuradas. Guarda:
@@ -72,9 +73,10 @@ Solo funciona en modo servidor y con listas configuradas. Guarda:
 - el índice de Ace cada vez que se descarga, y cada lista cada vez que se refresca (el texto entero, o nada si es igual que la vez anterior);
 - el fichero de transporte de cada canal;
 - cada anuncio a cada tracker, tanto de los canales abiertos como de las sondas: qué peers dio, tal cual, cuánto tardó o el error;
+- cada 30 min, cuántos peers tiene cada canal según cada uno de sus trackers (el *scrape*). Se piden muchos canales a la vez, unos 74 por petición y una petición por segundo a cada tracker como mucho: con 800 canales, unas 11 peticiones por tracker. Solo da recuentos, no direcciones. Si un tracker no lo admite, se guarda el error;
 - cada lista de peers que manda un peer (PEX) y el tipo de nodo que dice ser cada uno (emisor, cliente, nodo de soporte…), con su dirección;
 - cada canal que se abre: cuándo, cuánto tardó en dar vídeo y cómo terminó;
-- las sondas. En cada vuelta, canal a canal y repartidos por igual a lo largo de ella (con 800 canales y 30 min, uno cada 2 s y unos pocos a la vez), pregunta a sus trackers y escucha a unos pocos de los peers que dan durante unos segundos. Se conecta como siempre, pero no les pide vídeo. Guarda lo que dice cada uno: su saludo, qué piezas tiene, las piezas nuevas que anuncia, sus estadísticas y el aviso de la última pieza del emisor. Por canal son unos pocos KB.
+- las sondas. En cada vuelta, canal a canal y repartidos por igual a lo largo de ella (con 800 canales y 4 h, uno cada 18 s), pregunta a sus trackers y escucha a unos pocos de los peers que dan durante unos segundos. Se conecta como siempre, pero no les pide vídeo. Guarda lo que dice cada uno: su saludo, qué piezas tiene, las piezas nuevas que anuncia, sus estadísticas y el aviso de la última pieza del emisor. Por canal son unos pocos KB.
 
 Por defecto va a `collect.sqlite` en el directorio de estado del servicio (`/var/lib/aceclient/collect.sqlite`), o a `aceclient-collect.sqlite` en el directorio actual si no hay; `collect.db` lo cambia. Si el disco falla, deja de recoger con un aviso y aceclient sigue. Lleva las direcciones de los peers: compártela solo con quien la vaya a mirar, no en un issue público.
 

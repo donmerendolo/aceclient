@@ -6,7 +6,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Añadido
 
-- Recoger datos de los canales de las listas (`[collect]`, desactivado por defecto): el índice de Ace, las listas, lo que dicen los trackers y los peers, y sondas periódicas a cada canal, en una base de datos SQLite. Es para aprender a distinguir los canales vivos de los muertos sin el índice. Ver [Recoger datos de los canales](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#recoger-datos-de-los-canales-collect).
+- Recoger datos de los canales de las listas (`[collect]`, desactivado por defecto): el índice de Ace, las listas, lo que dicen los trackers y los peers, cuántos peers tiene cada canal cada 30 min (pedido en lote) y sondas a cada canal cada 4 h, en una base de datos SQLite. Es para aprender a distinguir los canales vivos de los muertos sin el índice. Ver [Recoger datos de los canales](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#recoger-datos-de-los-canales-collect).
 
 ### Cambiado
 
