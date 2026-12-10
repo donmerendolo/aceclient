@@ -161,3 +161,15 @@ def test_a_long_repeat_passes_on_when_its_rest_is_not_skipped():
     again = b"".join(pes_with_pts(110 + i / 25) for i in range(10))
     out, events = t.feed(again)
     assert out == again and events == [("repeat shown", 29.96)]
+
+
+def test_a_repeat_is_cut_out_with_the_packets_its_frames_start_with():
+    def frame(i):  # as a muxer sends it: PAT and audio, then the video
+        return PAT + pes(0x101, 0xC0, 100 + i / 25) + pes_with_pts(100 + i / 25)
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(frame(i) for i in range(50)))
+    repeat = b"".join(frame(i) for i in range(10, 40))
+    new = b"".join(frame(i) for i in range(50, 55))
+    out, events = t.feed(repeat + new)
+    assert out == new and [e for e, _ in events] == ["repeat"]

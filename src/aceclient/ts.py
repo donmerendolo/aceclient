@@ -239,27 +239,34 @@ class Timeline:
                 return buf[: -2 * PACKET], []
             self.synced = True
         out, kept_from, events = [], i, []
+        # where the frame starting now began: right after the last packet of the
+        # frame before (its PAT, PMT and audio come before its video starts), so
+        # a repeat is cut out whole, and what goes on starts whole
+        frame_from = i
         while i + PACKET <= len(buf):
             if buf[i] != 0x47:  # lost sync: find it again
                 if (j := sync_offset(buf, i)) is None:
                     break
                 if self.dropping is None:
                     out.append(buf[kept_from:i])
-                i = kept_from = j
+                i = kept_from = frame_from = j
                 continue
             pid = (buf[i + 1] & 0x1F) << 8 | buf[i + 2]
+            cut = frame_from
             if buf[i + 1] & 0x40:  # a PES starts here
                 found = pes_start(payload(buf[i : i + PACKET])[0], self.same)
                 was = self.dropping
                 if found and is_video(found[0]) and self.follow(pid, found[1], events):
                     events += self.frame(*found[1:])
                     if was is None and self.dropping is not None:
-                        out.append(buf[kept_from:i])
+                        out.append(buf[kept_from : max(kept_from, cut)])
                     elif was is not None and self.dropping is None:
-                        kept_from = i
+                        kept_from = cut
                 elif found and is_audio(found[0]) and self.apid in (None, pid):
                     self.apid = pid
                     events += self.sound(found[1])
+            if pid == self.pid:
+                frame_from = i + PACKET
             i += PACKET
         if self.dropping is None:
             out.append(buf[kept_from:i])
