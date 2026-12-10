@@ -143,3 +143,33 @@ def test_losing_to_a_bad_piece_is_not_being_slow():
         s.got_chunk(p, 8, c, b"xxxx")
     assert 8 not in s.done and 8 not in p.have
     assert other.slow == 0 and 8 not in other.pending  # asked again later
+
+
+def test_peers_with_a_hand_in_two_bad_pieces_are_banned():
+    from aceclient.peer import Peer
+
+    t = SimpleNamespace(
+        piece_len=12, chunk_len=4, n_chunks=3, content_len=8, content_id="ab" * 20
+    )
+    t.verify = lambda piece: b"bad" not in piece
+    swarm = SimpleNamespace(t=t)
+    p, q = Peer(swarm, ("p", 1)), Peer(swarm, ("q", 1))
+    banned = []
+    s = Pieces(t, {p.addr: p, q.addr: q}, lambda: 1.0, lambda *a: None, banned.append)
+    # piece 8: two chunks from q, one from p (which can't be told): a mark each
+    p.pending[8] = q.pending[8] = 0.0
+    s.got_chunk(q, 8, 0, b"good")
+    s.got_chunk(q, 8, 0, b"xbad")  # a second copy doesn't replace the first
+    s.got_chunk(q, 8, 1, b"good")
+    s.got_chunk(p, 8, 2, b"xbad")
+    assert 8 not in s.done and banned == []
+    # piece 9, from p alone, bad too: its second mark
+    p.pending[9] = 0.0
+    for c in range(3):
+        s.got_chunk(p, 9, c, b"xbad")
+    assert banned == [p]
+    # good pieces from q don't take its mark away, but one mark isn't a ban
+    q.pending[10] = 0.0
+    for c in range(3):
+        s.got_chunk(q, 10, c, b"good")
+    assert 10 in s.done and banned == [p]

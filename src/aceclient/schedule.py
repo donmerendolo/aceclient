@@ -8,6 +8,8 @@ from .config import cfg
 
 log = logging.getLogger("ace")
 
+BAD_PIECES = 2  # pieces with a bad signature a peer may have had a hand in
+
 
 class Pieces:
     """The pieces between the playhead and the live edge: requested of peers in
@@ -17,9 +19,11 @@ class Pieces:
     connected: the swarm's peers (shared, by address); secs: seconds per piece, as
     best known; on_piece(idx, piece, ts): called with every verified piece."""
 
-    def __init__(self, t, connected, secs, on_piece):
+    def __init__(self, t, connected, secs, on_piece, ban=None):
         self.t, self.connected, self.secs, self.on_piece = t, connected, secs, on_piece
-        self.chunks, self.done = {}, {}  # idx -> {chunk: data}, idx -> content
+        self.ban = ban or (lambda peer: None)  # hang up on it and keep it away
+        self.chunks, self.done = {}, {}  # idx -> {chunk: (data, peer)}, idx -> content
+        self.bad = {}  # peer address -> pieces with a bad signature it sent part of
         self.next = None  # next piece to write out
         self.received = 0  # bytes of chunk data received
 
@@ -37,10 +41,11 @@ class Pieces:
         peer.got_bytes += len(data)
         peer.deliveries.append((time.monotonic(), len(data)))
         parts = self.chunks.setdefault(idx, {})
-        parts[chunk] = data
+        parts.setdefault(chunk, (data, peer))  # a second copy doesn't replace it
         if len(parts) < self.t.n_chunks:
             return False
-        piece = b"".join(parts[c] for c in range(self.t.n_chunks))
+        piece = b"".join(parts[c][0] for c in range(self.t.n_chunks))
+        senders = {p for _, p in parts.values()}
         del self.chunks[idx]
         peer.forget(idx)
         good = self.t.verify(piece)
@@ -54,9 +59,28 @@ class Pieces:
             self.done[idx] = piece[: self.t.content_len]
             self.on_piece(idx, piece, ts)
         else:
-            log.warning("bad signature on piece %d from %s:%d", idx, *peer.addr)
-            peer.have.discard(idx)
+            self.bad_piece(idx, senders)
         return True
+
+    def bad_piece(self, idx, senders):
+        """A piece whose signature doesn't check out. Its chunks may come from
+        several peers, and which one sent the bad data can't be told: each gets
+        a mark, and one with a hand in BAD_PIECES of them is hung up on and kept
+        away (as BitTornado, inside the official engine, does with torrents)."""
+        names = ", ".join("%s:%d" % p.addr for p in senders)  # noqa: UP031
+        log.warning("bad signature on piece %d from %s", idx, names)
+        for p in senders:
+            p.have.discard(idx)
+            marks = self.bad.setdefault(p.addr[0], set())
+            marks.add(idx)
+            if len(marks) >= BAD_PIECES:
+                log.warning(
+                    "%s: hanging up on %s:%d, %d pieces with bad signatures",
+                    self.t.content_id[:8],
+                    *p.addr,
+                    len(marks),
+                )
+                self.ban(p)
 
     def window(self):
         """Pieces ahead of the playhead we request: the cushion viewers start with

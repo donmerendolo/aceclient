@@ -20,6 +20,7 @@ from .trackers import announce, usable
 log = logging.getLogger("ace")
 
 MAX_PEXED = 1000  # peers known through PEX at most: they come from anyone
+BAN = 600.0  # seconds a peer that sent bad data is kept away (the engine: 300-600)
 
 _announce_pool = None
 
@@ -78,6 +79,7 @@ class Connections:
         self.tasks = set()
         self.fails = {}  # addr -> connection attempts in a row that got no answer
         self.rejoin = {}  # addr -> until when to retry it often (we hung up on it)
+        self.banned = {}  # IP -> until when it is kept away (it sent bad data)
         remembered = good_peers().get(t.infohash.hex(), [])
         self.known = set(peers) | {addr_of(a) for a in remembered if isinstance(a, str)}
         self.connected = {}  # addr -> Peer, connecting or connected
@@ -102,6 +104,7 @@ class Connections:
             a
             for a in self.known - set(self.connected)
             if now - self.failed.get(a, -1e9) > self.retry_wait(a)
+            and now >= self.banned.get(a[0], 0)
         ]
         # peers others are connected to first: most a tracker lists are long gone
         idle.sort(key=lambda a: a not in self.pexed)
@@ -156,10 +159,20 @@ class Connections:
             p.kick()
             self.rejoin[p.addr] = now + cfg.stream.dead_after
 
+    def ban(self, peer):
+        """Hang up on a peer that sent bad data, and keep it away for BAN seconds."""
+        self.banned[peer.addr[0]] = time.monotonic() + BAN
+        if peer.writer:
+            peer.writer.close()
+
     def accept(self, reader, writer, hs):
         """Take an incoming connection; False if we don't want it."""
         addr = writer.get_extra_info("peername")[:2]
-        if addr in self.connected or self.established() >= cfg.peers.max_peers:
+        if (
+            addr in self.connected
+            or self.established() >= cfg.peers.max_peers
+            or time.monotonic() < self.banned.get(addr[0], 0)
+        ):
             return False
         self.spawn(self.connect(addr, (reader, writer, hs)))
         return True

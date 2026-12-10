@@ -53,3 +53,29 @@ def test_pex_peers_are_filtered_and_tried_first():
     s.connect, s.spawn = (lambda addr: addr), dialled.append
     s.dial(1e9)
     assert dialled[0] == ("8.8.8.8", 8621)
+
+
+def test_a_banned_peer_is_hung_up_on_and_kept_away(monkeypatch):
+    from aceclient import connections
+
+    s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
+    s.known |= {("8.8.8.8", 8621), ("8.8.4.4", 8621)}
+    closed = []
+    s.ban(
+        SimpleNamespace(
+            addr=("8.8.8.8", 8621),
+            writer=SimpleNamespace(close=lambda: closed.append(1)),
+        )
+    )
+    assert closed == [1]
+    dialled = []
+    s.connect, s.spawn = (lambda addr: addr), dialled.append
+    s.dial(connections.time.monotonic())
+    assert dialled == [("8.8.4.4", 8621)]
+    writer = SimpleNamespace(get_extra_info=lambda k: ("8.8.8.8", 50000))
+    assert s.accept(None, writer, b"") is False  # nor taken when it calls us
+    later = connections.time.monotonic() + connections.BAN + 1
+    monkeypatch.setattr(connections.time, "monotonic", lambda: later)
+    dialled.clear()
+    s.dial(later)
+    assert ("8.8.8.8", 8621) in dialled

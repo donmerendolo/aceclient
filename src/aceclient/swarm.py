@@ -134,7 +134,9 @@ class Swarm:
         )
         self.connected = self.peers.connected  # the same dict, for every part
         self.upload = Uploads(transport, self.connected, self.pace.secs)
-        self.pieces = Pieces(transport, self.connected, self.pace.secs, self.got_piece)
+        self.pieces = Pieces(
+            transport, self.connected, self.pace.secs, self.got_piece, self.peers.ban
+        )
         self.phase = Phase.STARTING
         self.stalls = Stalls(
             transport,
