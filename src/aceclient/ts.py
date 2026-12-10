@@ -172,8 +172,8 @@ class Timeline:
 
     We pass each piece on once and in order, so timestamps going back come from
     the stream itself. When they go back to frames already sent (an emitter
-    re-sending a stretch, typically after its own source stalled; often
-    re-encoded, so only the timestamps are the same), the repeat is left out
+    re-sending a stretch, typically after its own source stalled: the same
+    timestamps and, with `same`, the same first bytes), the repeat is left out
     until the stream gets past where it was: the player sees a pause, which a
     cushion hides, instead of seconds it already showed. A repeat longer than
     `max_skip` passes through: leaving it out would starve the player. Going back

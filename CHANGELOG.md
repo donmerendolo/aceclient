@@ -12,6 +12,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - En `/status`, un canal se pliega en cuanto se cierra, en vez de un minuto después, y uno abierto ya no se pliega solo por quedarse sin espectadores. Si lo has plegado o desplegado tú, sigue como lo dejaste. `server.status_fold_after` ya no se usa: si lo tienes en tu `config.toml`, se ignora con un aviso.
 
+### Corregido
+
+- Cuando un emisor reiniciaba el reloj de su vídeo y volvía a pasar por marcas de tiempo ya enviadas, aceclient tomaba el vídeo nuevo por repetido: lo quitaba y acababa cerrando el canal (`the stream has only repeated itself`). Ahora una repetición tiene que tener las mismas marcas y los mismos bytes (`stream.repeat_match_bytes`, 184 por defecto; antes 0, solo las marcas). En una grabación de un canal real se dejaban fuera 64 s de vídeo nuevo; ahora, ninguno, y las repeticiones de verdad se siguen quitando.
+
 ## [0.3.0] - 2026-12-10
 
 ### Añadido

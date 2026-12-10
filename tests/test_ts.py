@@ -1,4 +1,4 @@
-from tsdata import IDR, P_SLICE, PAT, PMT, pes, pes_with_pts
+from tsdata import IDR, P_SLICE, PAT, PMT, VIDEO_PID, packet, pes, pes_with_pts
 
 from aceclient.ts import H264, HEVC, KeyframeFinder, Timeline, is_keyframe
 
@@ -30,6 +30,29 @@ def test_a_repeated_stretch_is_left_out():
     new = b"".join(pes_with_pts(102 + i / 25) + P_SLICE for i in range(5))
     out, events = t.feed(repeat + new)
     assert out == new and events == [("repeat", 1.16)]
+
+
+def test_a_clock_that_starts_over_is_new_video_not_a_repeat():
+    def frame(seconds, content):  # a frame whose first bytes say what it shows
+        return packet(VIDEO_PID, pes_with_pts(seconds)[4:18] + content)
+
+    t = Timeline(same=184)
+    t.feed(PAT + PMT + b"".join(frame(100 + i / 25, b"old %d" % i) for i in range(50)))
+    restart = frame(0.04, b"new 0")  # the emitter's clock starts over
+    assert t.feed(restart)[1] == [("back", -101.92)]
+    # its new frames reach timestamps sent before: new video, sent on, and
+    # counted as new (a channel that gets nothing new is closed)
+    gone = b"".join(frame(i / 25, b"new %d" % i) for i in range(2, 2500, 25))
+    reached = b"".join(frame(100 + i / 25, b"new again %d" % i) for i in range(50))
+    fresh = t.fresh
+    out, events = t.feed(gone + reached)
+    assert out == gone + reached and not [e for e, _ in events if e == "repeat"]
+    assert t.fresh - fresh == 100 + 50
+    # the same frames again, bytes and all: a repeat, left out
+    again = b"".join(frame(100 + i / 25, b"new again %d" % i) for i in range(5, 15))
+    new = frame(102.5, b"newer")
+    out, events = t.feed(again + new)
+    assert out == new and [e for e, _ in events] == ["repeat"]
 
 
 def test_timestamps_going_back_to_new_frames_pass_through():

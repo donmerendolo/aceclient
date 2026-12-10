@@ -54,9 +54,10 @@ class Stream:
     # longer repeats pass through: leaving them out would starve the player.
     # 0: as long as the cushion viewers start with (start_behind)
     repeat_max_skip: float = 0.0
-    # bytes of a frame's start that must match too; 0: the same timestamps are
-    # enough (emitters often re-encode what they re-send)
-    repeat_match_bytes: int = 0
+    # bytes of a frame's start that must match too (up to what its first packet
+    # holds); 0: the same timestamps are enough, which takes new video for a
+    # repeat once an emitter's clock starts over and reaches them again
+    repeat_match_bytes: int = 184
     # timestamps going back less than this are frames out of order (B-frames)
     reorder_tolerance: float = 1.0
     timestamp_gap: float = 5.0  # timestamps jumping ahead more than this: logged
