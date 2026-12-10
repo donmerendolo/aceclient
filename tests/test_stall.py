@@ -140,6 +140,21 @@ def test_a_stuck_edge_reconnects_a_few_first_and_the_rest_only_if_they_help():
     assert [p.kicked for p in peers] == [1, 1, 1, 1, 1, 0]
 
 
+def test_with_nobody_to_reconnect_the_emitter_resuming_is_the_emitter():
+    # seen in a recording: the emitter our only peer, stuck 21 s, then a burst
+    emitter = Conn("e", 900)
+    emitter.is_emitter = True
+    t = SimpleNamespace(content_id="ab" * 20)
+    s = Stalls(t, None, SimpleNamespace(next=13), {emitter.addr: emitter}, None, 0.0)
+    s.emitted_any = True
+    s.current = Stall(since=0.0, piece=13, edge=12, received=0)
+    s.watch([emitter], 12, 16.0, 1.0)  # stuck past stall_resync: nobody to kick
+    emitter.have = set(range(5, 29))
+    s.watch([emitter], 28, 18.0, 1.0)  # its burst, right after
+    assert emitter.kicked == 0
+    assert s.current.cause(0, 18, 1000, 1.0).startswith("emitter")
+
+
 def test_incoming_peers_are_never_hung_up_on_to_reconnect():
     def conn(name, got, incoming):
         return SimpleNamespace(

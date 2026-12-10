@@ -169,9 +169,12 @@ class Stalls:
         if s.reconnected_edge is None and s.still >= cfg.stream.stall_resync:
             up = self.reconnectable()
             probe = up[: max(1, cfg.stream.reconnect_probe)]
-            s.reconnected_edge, s.reconnected_at = s.top_edge, now
-            s.probed = {p.addr for p in probe}
+            # only a reconnection that happened can find the edge further on:
+            # with none (only the emitter, or incoming peers), the emitter
+            # resuming is not taken for stale connections
             if probe:
+                s.reconnected_edge, s.reconnected_at = s.top_edge, now
+                s.probed = {p.addr for p in probe}
                 log.info(
                     "%s: live edge stuck for %.0fs on all %d peers: reconnecting to %d",
                     self.t.content_id[:8],
