@@ -53,7 +53,7 @@ def test_a_late_piece_is_asked_of_a_second_peer_for_what_is_missing():
     holder, other = FakePeer("holder", 20_000), FakePeer("other", 900_000)
     s = pieces([holder, other])
     holder.pending[100] = 0.0  # asked 5 s ago, still not in
-    s.chunks[100] = {c: b"" for c in range(30)}  # 2 chunks missing
+    s.chunks[100] = {c: (b"", holder) for c in range(30)}  # 2 chunks missing
     s.request_missing([holder, other], 129, now=5.0)
     assert (100, [30, 31]) in other.asked
 
@@ -133,7 +133,9 @@ def test_the_window_covers_the_cushion_at_the_measured_pace():
 def test_losing_to_a_bad_piece_is_not_being_slow():
     from aceclient.peer import Peer
 
-    t = SimpleNamespace(piece_len=12, chunk_len=4, n_chunks=3, content_len=8)
+    t = SimpleNamespace(
+        piece_len=12, chunk_len=4, n_chunks=3, content_len=8, content_id="ab" * 20
+    )
     t.verify = lambda piece: False  # its signature doesn't check out
     swarm = SimpleNamespace(t=t)
     p, other = Peer(swarm, ("p", 1)), Peer(swarm, ("other", 1))
@@ -145,7 +147,7 @@ def test_losing_to_a_bad_piece_is_not_being_slow():
     assert other.slow == 0 and 8 not in other.pending  # asked again later
 
 
-def test_peers_with_a_hand_in_two_bad_pieces_are_banned():
+def bad_piece_setup():
     from aceclient.peer import Peer
 
     t = SimpleNamespace(
@@ -153,23 +155,47 @@ def test_peers_with_a_hand_in_two_bad_pieces_are_banned():
     )
     t.verify = lambda piece: b"bad" not in piece
     swarm = SimpleNamespace(t=t)
-    p, q = Peer(swarm, ("p", 1)), Peer(swarm, ("q", 1))
+    p, q = Peer(swarm, ("10.0.0.1", 1)), Peer(swarm, ("10.0.0.2", 1))
     banned = []
     s = Pieces(t, {p.addr: p, q.addr: q}, lambda: 1.0, lambda *a: None, banned.append)
-    # piece 8: two chunks from q, one from p (which can't be told): a mark each
+    return s, p, q, banned
+
+
+def test_a_bad_piece_from_one_peer_alone_bans_it():
+    s, p, _, banned = bad_piece_setup()
+    p.pending[9] = 0.0
+    for c in range(3):
+        s.got_chunk(p, 9, c, b"xbad")
+    assert 9 not in s.done and banned == [p]
+
+
+def test_a_bad_piece_from_several_makes_suspects_who_never_share_a_piece_again():
+    s, p, q, banned = bad_piece_setup()
+    # piece 8: two chunks from q, one from p: which one sent bad data can't be told
     p.pending[8] = q.pending[8] = 0.0
     s.got_chunk(q, 8, 0, b"good")
     s.got_chunk(q, 8, 0, b"xbad")  # a second copy doesn't replace the first
     s.got_chunk(q, 8, 1, b"good")
     s.got_chunk(p, 8, 2, b"xbad")
     assert 8 not in s.done and banned == []
-    # piece 9, from p alone, bad too: its second mark
-    p.pending[9] = 0.0
+    assert s.suspects == {"10.0.0.1", "10.0.0.2"}
+    # piece 9 came in part from q, then went to p: q's chunks are thrown away
+    s.chunks[9] = {0: (b"good", q)}
+    assert s.mixes(9, p) and not s.mixes(9, q)
+    # so p's next bad piece is its own alone: no doubt left
+    p.pending[10] = 0.0
     for c in range(3):
-        s.got_chunk(p, 9, c, b"xbad")
+        s.got_chunk(p, 10, c, b"xbad")
     assert banned == [p]
-    # good pieces from q don't take its mark away, but one mark isn't a ban
-    q.pending[10] = 0.0
-    for c in range(3):
-        s.got_chunk(q, 10, c, b"good")
-    assert 10 in s.done and banned == [p]
+
+
+def test_a_late_piece_of_a_suspect_moves_whole_to_another_peer():
+    s = pieces([], next_piece=100)
+    slow, fast = FakePeer("slow", 1.0), FakePeer("fast", 10_000_000.0)
+    s.connected.update({slow.addr: slow, fast.addr: fast})
+    s.suspects.add("slow")
+    slow.pending[100] = 0.0
+    s.chunks[100] = {c: (b"", slow) for c in range(5)}
+    s.request_missing([slow, fast], 129, now=30.0)
+    assert 100 not in slow.pending and 100 not in s.chunks
+    assert fast.asked[0] == (100, None)  # all of it, not the missing chunks

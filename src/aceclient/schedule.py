@@ -8,8 +8,6 @@ from .config import cfg
 
 log = logging.getLogger("ace")
 
-BAD_PIECES = 2  # pieces with a bad signature a peer may have had a hand in
-
 
 class Pieces:
     """The pieces between the playhead and the live edge: requested of peers in
@@ -23,7 +21,9 @@ class Pieces:
         self.t, self.connected, self.secs, self.on_piece = t, connected, secs, on_piece
         self.ban = ban or (lambda peer: None)  # hang up on it and keep it away
         self.chunks, self.done = {}, {}  # idx -> {chunk: (data, peer)}, idx -> content
-        self.bad = {}  # peer address -> pieces with a bad signature it sent part of
+        # IPs that sent part of a piece with a bad signature, with others: one
+        # of them sent bad data. Their chunks never share a piece again
+        self.suspects = set()
         self.next = None  # next piece to write out
         self.received = 0  # bytes of chunk data received
 
@@ -63,24 +63,32 @@ class Pieces:
         return True
 
     def bad_piece(self, idx, senders):
-        """A piece whose signature doesn't check out. Its chunks may come from
-        several peers, and which one sent the bad data can't be told: each gets
-        a mark, and one with a hand in BAD_PIECES of them is hung up on and kept
-        away (as BitTornado, inside the official engine, does with torrents)."""
+        """A piece whose signature doesn't check out. All from one peer: that
+        one sent bad data, no doubt, and is hung up on and kept away. From
+        several, which one did can't be told: they all become suspects, whose
+        chunks never share a piece again (see mixes), so the next bad piece of
+        the one that did is its own alone. An honest one only loses that."""
         names = ", ".join("%s:%d" % p.addr for p in senders)  # noqa: UP031
         log.warning("bad signature on piece %d from %s", idx, names)
         for p in senders:
             p.have.discard(idx)
-            marks = self.bad.setdefault(p.addr[0], set())
-            marks.add(idx)
-            if len(marks) >= BAD_PIECES:
-                log.warning(
-                    "%s: hanging up on %s:%d, %d pieces with bad signatures",
-                    self.t.content_id[:8],
-                    *p.addr,
-                    len(marks),
-                )
-                self.ban(p)
+        if len(senders) == 1:
+            (p,) = senders
+            log.warning(
+                "%s: hanging up on %s:%d, it sent a piece with a bad signature",
+                self.t.content_id[:8],
+                *p.addr,
+            )
+            self.ban(p)
+        else:
+            self.suspects |= {p.addr[0] for p in senders}
+
+    def mixes(self, i, peer, others=()):
+        """Whether piece i from `peer` would share it with another peer's chunks
+        (those already in, or `others` still sending) with a suspect among them."""
+        them = {p for _, p in self.chunks.get(i, {}).values()} | set(others)
+        them.discard(peer)
+        return bool(them) and any(p.addr[0] in self.suspects for p in (peer, *them))
 
     def window(self):
         """Pieces ahead of the playhead we request: the cushion viewers start with
@@ -167,14 +175,24 @@ class Pieces:
                         *holder.addr,
                         *best.addr,
                     )
-                    best.request(i, missing, first=True)
+                    if self.mixes(i, best, holders):
+                        # a suspect: the whole piece moves to the other one
+                        self.chunks.pop(i, None)
+                        for h in holders:
+                            h.forget(i, cancel=True)
+                        best.request(i, first=True)
+                    else:
+                        best.request(i, missing, first=True)
         busy = {i for p in peers for i in p.pending}
         for i in range(self.next, min(self.next + window, newest + 1)):
             if i in self.done or i in busy:
                 continue
             cands = [p for p in peers if can_give(p, i) and len(p.pending) < limit(p)]
             if cands:
-                min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
+                p = min(cands, key=lambda p: (eta(p), len(p.pending)))
+                if self.mixes(i, p):  # what came in before: thrown away
+                    self.chunks.pop(i, None)
+                p.request(i)
 
     def urgent_after(self, p, i):
         """How long piece i may take on peer p, by p's own standard, before it is

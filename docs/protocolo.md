@@ -110,7 +110,7 @@ Como el motor oficial (los nombres de sus métodos en `live.so`, y el descargado
 
 Un peer rápido que deja de entregar ve bajar su velocidad medida y recibe menos.
 
-Una pieza cuya firma no cuadra se tira y se vuelve a pedir. Sus trozos pueden venir de varios peers y no se puede saber cuál mandó el malo, así que cada uno se lleva una marca por esa pieza; al que acumula marcas en 2 piezas distintas se le cuelga y no se le vuelve a llamar ni a aceptar en 10 min. Es lo que hace BitTornado, el descargador de torrents que lleva dentro el engine (su código se puede leer); el del directo no se ha podido leer con seguridad. Un peer honrado que coincidió en una pieza con uno malo solo se lleva una marca.
+Una pieza cuya firma no cuadra se tira y se vuelve a pedir. Si todos sus trozos los mandó un mismo peer, no hay duda: se le cuelga y no se le vuelve a llamar ni a aceptar en 10 min, sea quien sea (el emisor también: si sus piezas no cuadran, el canal no se puede ver de todas formas). Si venían de varios, no se puede saber cuál mandó el trozo malo, así que todos pasan a sospechosos, y los trozos de un sospechoso ya no se juntan nunca con los de otro peer en una misma pieza: sus piezas se piden enteras, y si una suya va tarde, pasa entera a otro peer en vez de pedirle a este lo que falta. Así, la siguiente pieza mala del que la mandó es solo suya, y si eran dos, cada uno acaba cayendo por su lado. A uno honrado solo le cuesta no compartir piezas. (BitTornado, el descargador de torrents que lleva dentro el engine, cuyo código se puede leer, reparte marcas entre todos y cuelga al que suma piezas malas; el del directo no se ha podido leer con seguridad.)
 
 
 ## Simulación del reparto
