@@ -120,6 +120,7 @@ class Swarm:
         self.start_piece = None
         self.pace = Pace(transport)
         self.opened_at = time.monotonic()
+        self.video_at = None  # when the first piece went out
         self.peers = Connections(
             transport,
             peers,
@@ -445,6 +446,7 @@ class Swarm:
             self.made_out = self.pace.made.get(self.pieces.next)
             self.stalls.emitted(now, newest)  # ends a stall: back to PLAYING
             if self.phase is Phase.BUFFERING:
+                self.video_at = time.monotonic()
                 self.enter(Phase.PLAYING)
             data = self.pieces.done.pop(self.pieces.next)
             self.out(data)

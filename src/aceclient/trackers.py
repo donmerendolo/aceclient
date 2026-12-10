@@ -11,9 +11,12 @@ from .config import cfg
 from .net import http_get, udp_socket
 
 
-def announce(url, infohash, peer_id, port):
+def announce(url, infohash, peer_id, port, raw=None):
+    """The peers worth dialling a tracker gives; `raw` (a list) gets all of them."""
     fn = announce_udp if url.startswith("udp:") else announce_http
     peers = fn(url, infohash, peer_id, port)
+    if raw is not None:
+        raw.extend(peers)
     host = urllib.parse.urlsplit(url).hostname
     return usable(peers, ipaddress.ip_address(socket.getaddrinfo(host, None)[0][4][0]))
 

@@ -1,0 +1,133 @@
+import json
+import logging
+import sqlite3
+import struct
+import zlib
+from types import SimpleNamespace
+
+import pytest
+
+from aceclient import collect
+from aceclient.bencode import bencode
+from aceclient.config import cfg
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg.collect, "enabled", True)
+    monkeypatch.setattr(cfg.collect, "db", str(tmp_path / "c.sqlite"))
+    monkeypatch.setattr(collect, "_store", None)
+    monkeypatch.setattr(collect, "_broken", False)
+    yield lambda q: collect.store().db.execute(q).fetchall()
+
+
+def test_nothing_is_written_when_off(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg.collect, "db", str(tmp_path / "c.sqlite"))
+    monkeypatch.setattr(collect, "_store", None)
+    collect.index(b"[]")
+    assert not (tmp_path / "c.sqlite").exists()
+
+
+def test_a_text_is_kept_whole_only_when_it_changed(db):
+    collect.index(b"[1]")
+    collect.index(b"[1]")
+    collect.index(None, "TimeoutError()")
+    collect.index(b"[2]")
+    rows = db("SELECT error, body FROM index_snapshots ORDER BY rowid")
+    assert [zlib.decompress(b) if b else b for _, b in rows] == [
+        b"[1]",
+        None,
+        None,
+        b"[2]",
+    ]
+    assert rows[2][0] == "TimeoutError()"
+    collect.playlist("a", "x")
+    collect.playlist("b", "x")  # another list: its own first time
+    assert [b is not None for (b,) in db("SELECT body FROM lists")] == [True, True]
+
+
+def test_what_peers_and_trackers_say_is_kept_as_given(db):
+    ih = bytes(range(20))
+    collect.announce(ih, "udp://t:1", 0.5, [("1.2.3.4", 80), ("0.0.0.0", 0)])
+    collect.announce(ih, "udp://t:1", 10.0, None, "TimeoutError()")
+    collect.pex(ih, ("5.6.7.8", 9), [("1.1.1.1", 2, b"x" * 20)])
+    collect.node(SimpleNamespace(t=SimpleNamespace(infohash=ih)), ("5.6.7.8", 9), 2)
+    t = SimpleNamespace(content_id="c" * 40, infohash=ih)
+    collect.channel(t, 100.0, 1.5, "closed: no viewers left")
+    collect.transport(
+        SimpleNamespace(**vars(t), raw=b"raw", pubkey=None, name="N", trackers=["u"])
+    )
+    collect.transport(  # the same file again: one row
+        SimpleNamespace(**vars(t), raw=b"raw", pubkey=None, name="N", trackers=["u"])
+    )
+    a = db("SELECT source, peers, error FROM announces")
+    assert a[0] == ("channel", '["1.2.3.4:80", "0.0.0.0:0"]', None)  # unfiltered
+    assert a[1] == ("channel", None, "TimeoutError()")
+    assert db("SELECT sender, peers FROM pex") == [("5.6.7.8:9", '["1.1.1.1:2"]')]
+    assert db("SELECT peer, nt FROM nodes") == [("5.6.7.8:9", 2)]
+    assert db("SELECT video_after, end_ FROM channels") == [
+        (1.5, "closed: no viewers left")
+    ]
+    assert len(db("SELECT * FROM transports")) == 1
+
+
+def test_a_probe_says_so(db):
+    token = collect.probing.set(True)
+    try:
+        collect.announce(bytes(20), "u", 1.0, [])
+    finally:
+        collect.probing.reset(token)
+    assert db("SELECT source FROM announces") == [("probe",)]
+
+
+def test_a_disk_error_stops_collecting_not_aceclient(db, monkeypatch, caplog):
+    collect.store()
+
+    def broken(*args):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(collect.Store, "add", broken)
+    collect.index(None, "x")  # no exception
+    assert collect.store() is None
+    assert "collecting data stopped" in caplog.text
+
+
+def msg(k, payload=b""):
+    return bytes([k]) + payload
+
+
+def test_what_a_peer_says_is_summed_up_bounded():
+    h = collect.Heard()
+    h.take(
+        msg(0x14, b"\x00" + bencode({b"nt": 1, b"lsp": 59, b"v": 3012600, b"x": b"y"}))
+    )
+    bits = bytes([0b10100000])
+    h.take(msg(5, struct.pack(">QI", 100, 4) + bits))
+    for i in (101, 105, 103):
+        h.take(msg(4, struct.pack(">Q", i)))
+    h.take(msg(0x0B, bencode({b"r": 58})))
+    h.take(msg(0x0B, bencode({b"r": 60})))
+    h.take(msg(0x24, bytes(42) + b"\x04" + bytes(8) + b"d1:ai1ee"))
+    h.take(msg(4, b"\x01"))  # too short: counted, not decoded
+    h.take(msg(0x0B, b"not bencode"))
+    h.take(msg(5, b"short"))
+    assert h.handshake == {"nt": 1, "lsp": 59, "v": 3012600}
+    assert h.bitfield == {"first": 100, "count": 4, "n": 2, "lo": 100, "hi": 102}
+    assert h.have == {"n": 3, "lo": 101, "hi": 105}
+    assert (h.myinfo["first_r"], h.myinfo["last_r"]) == (58, 60)
+    assert h.last_piece["n"] == 1 and h.last_piece["last"].endswith(b"d1:ai1ee".hex())
+    assert h.counts == {0x14: 1, 5: 2, 4: 4, 0x0B: 3, 0x24: 1}
+    json.dumps(h.have)  # what is stored
+
+
+def test_a_probe_logs_nothing_but_errors():
+    def rec(level):
+        return logging.LogRecord("ace", level, "", 0, "x", None, None)
+
+    assert collect.quiet(rec(logging.INFO))
+    token = collect.probing.set(True)
+    try:
+        assert not collect.quiet(rec(logging.WARNING))
+        assert collect.quiet(rec(logging.ERROR))
+    finally:
+        collect.probing.reset(token)

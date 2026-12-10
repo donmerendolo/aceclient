@@ -7,7 +7,7 @@ import logging
 import math
 import time
 
-from . import status
+from . import collect, status
 from .config import cfg
 from .index import describe, live_index
 from .record import Recorder, wanted
@@ -236,6 +236,9 @@ class Channel:
         if not task.cancelled():
             log.warning("channel %s ended: %s", self.t.content_id, task.exception())
             end = f"ended: {task.exception()}"
+        sw = self.record.swarm
+        video = sw and sw.video_at and sw.video_at - sw.opened_at
+        collect.channel(self.t, self.record.opened, video, end)
         self.record.close(end)
         self.out.close()
 

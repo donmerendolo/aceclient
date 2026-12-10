@@ -1,0 +1,411 @@
+"""Collecting data on the channels in the lists ([collect]), to learn what tells a
+live channel from a dead one without Ace's index (issue #10; docs/servidor.md).
+
+Raw observations only, in an SQLite file; nothing here decides anything:
+- Ace's index and the lists, each time they are downloaded (the whole text, or
+  NULL when it is the same as the last time);
+- each transport file seen;
+- every tracker announce, by the open channels and by the probes: the peers as
+  the tracker gave them, before any filtering;
+- every PEERS (PEX) message and every node type (EXTEND `nt`) a peer states;
+- each opened channel: when, how long until video, how it ended;
+- the probes: each listed channel, in turn, spread evenly over a round. Its
+  trackers are asked, and a few of the peers they give are listened to for a
+  few seconds, as aceclient connects to them but never asking for a piece:
+  what each one says (handshake, BITFIELD, HAVE, MYINFO, LAST_PIECE_V2...).
+
+A disk error stops the collecting, with a warning; aceclient goes on."""
+
+import asyncio
+import contextvars
+import hashlib
+import json
+import logging
+import random
+import sqlite3
+import struct
+import threading
+import time
+import zlib
+
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from .bencode import bdecode
+from .config import cfg, state_path
+
+log = logging.getLogger("ace")
+
+# set in a probe's tasks: what it logs is not shown, what it sees is a probe's
+probing = contextvars.ContextVar("probing", default=False)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS index_snapshots (at REAL, error TEXT, sha TEXT, body BLOB);
+CREATE TABLE IF NOT EXISTS lists (at REAL, name TEXT, sha TEXT, body BLOB);
+CREATE TABLE IF NOT EXISTS transports (
+    content_id TEXT, sha TEXT, at REAL, infohash TEXT, pubkey TEXT, name TEXT,
+    trackers TEXT, body BLOB, PRIMARY KEY (content_id, sha));
+CREATE TABLE IF NOT EXISTS announces (
+    at REAL, infohash TEXT, source TEXT, tracker TEXT, secs REAL, error TEXT,
+    peers TEXT);
+CREATE TABLE IF NOT EXISTS pex (
+    at REAL, infohash TEXT, source TEXT, sender TEXT, peers TEXT);
+CREATE TABLE IF NOT EXISTS nodes (
+    at REAL, infohash TEXT, source TEXT, peer TEXT, nt INTEGER);
+CREATE TABLE IF NOT EXISTS channels (
+    opened REAL, closed REAL, content_id TEXT, infohash TEXT, video_after REAL,
+    end_ TEXT);
+CREATE TABLE IF NOT EXISTS probes (
+    at REAL, infohash TEXT, peer TEXT, secs REAL, ended TEXT, handshake TEXT,
+    bitfield TEXT, have TEXT, myinfo TEXT, last_piece TEXT, counts TEXT);
+"""
+
+MAX_TEXT = 300  # an error, a LAST_PIECE_V2 in hex: no more than this kept
+
+
+class Store:
+    def __init__(self, path):
+        self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.executescript(SCHEMA)
+        self.lock = threading.Lock()  # index and lists write from threads
+        self.last = {}  # what was stored last: ("index",) / ("list", name) -> sha
+
+    def add(self, table, *row):
+        with self.lock:
+            self.db.execute(
+                f"INSERT INTO {table} VALUES ({','.join('?' * len(row))})", row
+            )
+
+    def text(self, key, table, data, *row):
+        """A text downloaded again: the whole of it only when it changed."""
+        sha = hashlib.sha256(data).hexdigest()
+        changed = self.last.get(key) != sha
+        self.last[key] = sha
+        self.add(
+            table, time.time(), *row, sha, zlib.compress(data) if changed else None
+        )
+
+
+_store = None
+_broken = False
+
+
+def store():
+    """The open database, or None: collecting off, or stopped by an error."""
+    global _store
+    if not cfg.collect.enabled or _broken:
+        return None
+    if _store is None:
+        path = (
+            cfg.collect.db or state_path("collect.sqlite") or "aceclient-collect.sqlite"
+        )
+        try:
+            _store = Store(path)
+        except (sqlite3.Error, OSError) as e:
+            stop(e)
+            return None
+        log.warning("collecting data on the listed channels in %s", path)
+    return _store
+
+
+def stop(e):
+    global _broken
+    _broken = True
+    log.warning("collecting data stopped: %r", e)
+
+
+def write(method, *args):
+    """Never lets collecting break what it watches."""
+    if (s := store()) is None:
+        return
+    try:
+        method(s, *args)
+    except (sqlite3.Error, OSError) as e:
+        stop(e)
+
+
+def source():
+    return "probe" if probing.get() else "channel"
+
+
+def addrs(peers):
+    return json.dumps([f"{p[0]}:{p[1]}" for p in peers])
+
+
+# the hooks: one line where each thing is seen
+
+
+def index(raw, error=None):
+    if raw is None:
+        write(
+            lambda s: s.add(
+                "index_snapshots", time.time(), error[:MAX_TEXT], None, None
+            )
+        )
+    else:
+        write(lambda s: s.text(("index",), "index_snapshots", raw, None))
+
+
+def playlist(name, text):
+    write(lambda s: s.text(("list", name), "lists", text.encode(), name))
+
+
+def transport(t):
+    def add(s):
+        raw = getattr(t, "raw", b"")
+        key = (
+            t.pubkey.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+            if t.pubkey
+            else b""
+        )
+        with s.lock:
+            s.db.execute(
+                "INSERT OR IGNORE INTO transports VALUES (?,?,?,?,?,?,?,?)",
+                (
+                    t.content_id,
+                    hashlib.sha256(raw).hexdigest(),
+                    time.time(),
+                    t.infohash.hex(),
+                    hashlib.sha256(key).hexdigest(),
+                    t.name,
+                    json.dumps(t.trackers),
+                    raw,
+                ),
+            )
+
+    write(add)
+
+
+def announce(infohash, tracker, secs, peers, error=None):
+    write(
+        lambda s: s.add(
+            "announces",
+            time.time(),
+            infohash.hex(),
+            source(),
+            tracker,
+            round(secs, 3),
+            error and error[:MAX_TEXT],
+            None if peers is None else addrs(peers),
+        )
+    )
+
+
+def pex(infohash, sender, peers):
+    write(
+        lambda s: s.add(
+            "pex",
+            time.time(),
+            infohash.hex(),
+            source(),
+            f"{sender[0]}:{sender[1]}",
+            addrs(peers),
+        )
+    )
+
+
+def node(swarm, peer, nt):
+    write(
+        lambda s: s.add(
+            "nodes",
+            time.time(),
+            swarm.t.infohash.hex(),
+            source(),
+            f"{peer[0]}:{peer[1]}",
+            nt,
+        )
+    )
+
+
+def channel(t, opened, video_after, end):
+    write(
+        lambda s: s.add(
+            "channels",
+            opened,
+            time.time(),
+            t.content_id,
+            t.infohash.hex(),
+            video_after,
+            end,
+        )
+    )
+
+
+# the probes
+
+
+class Heard:
+    """What one peer said while listened to: counts and the values that move,
+    every one bounded (a peer can send anything)."""
+
+    def __init__(self):
+        self.counts, self.handshake, self.bitfield = {}, None, None
+        self.have = {"n": 0, "lo": None, "hi": None}
+        self.myinfo = {"n": 0, "first_r": None, "last_r": None}
+        self.last_piece = {"n": 0, "first": None, "last": None}
+
+    def take(self, m):
+        k = m[0]
+        self.counts[k] = self.counts.get(k, 0) + 1
+        try:
+            if k == 4 and len(m) >= 9:  # HAVE
+                (i,) = struct.unpack(">Q", m[1:9])
+                h = self.have
+                h["n"] += 1
+                h["lo"] = i if h["lo"] is None else min(h["lo"], i)
+                h["hi"] = i if h["hi"] is None else max(h["hi"], i)
+            elif k == 5 and len(m) >= 13 and self.bitfield is None:  # BITFIELD
+                first, count = struct.unpack(">QI", m[1:13])
+                bits = m[13:]
+                n = min(count, len(bits) * 8)
+                got = [i for i in range(n) if bits[i >> 3] & (0x80 >> (i & 7))]
+                self.bitfield = {
+                    "first": first,
+                    "count": count,
+                    "n": len(got),
+                    "lo": first + got[0] if got else None,
+                    "hi": first + got[-1] if got else None,
+                }
+            elif k == 0x0B and len(m) < 4096:  # MYINFO
+                info = bdecode(m[1:])
+                r = info.get(b"r") if isinstance(info, dict) else None
+                self.myinfo["n"] += 1
+                if isinstance(r, int):
+                    self.myinfo["last_r"] = r
+                    if self.myinfo["first_r"] is None:
+                        self.myinfo["first_r"] = r
+            elif k == 0x14 and len(m) > 2 and m[1] == 0 and len(m) < 1 << 16:
+                hs = bdecode(m[2:])
+                if isinstance(hs, dict):
+                    self.handshake = {
+                        key: hs.get(key.encode())
+                        for key in ("nt", "lsp", "v", "p")
+                        if isinstance(hs.get(key.encode()), int)
+                    }
+            elif (
+                k == 0x24 and len(m) >= 44 and m[43] == 4
+            ):  # BROADCAST_V2: LAST_PIECE_V2
+                lp = self.last_piece
+                lp["n"] += 1
+                lp["last"] = m[1:].hex()[:MAX_TEXT]
+                if lp["first"] is None:
+                    lp["first"] = lp["last"]
+        except (ValueError, IndexError, TypeError, RecursionError, struct.error):
+            pass  # kept as counted, not decoded
+
+
+class Ear:
+    """A probe swarm's recorder (the hook peer.py calls for every message)."""
+
+    def __init__(self):
+        self.heard = {}  # addr -> Heard
+
+    def wire(self, addr, way, data, kind=None):
+        if way == "in" and kind is None and data:
+            self.heard.setdefault(addr, Heard()).take(data)
+
+    def piece(self, *args):
+        pass
+
+
+def probe_swarm(t):
+    """A swarm that connects and listens like a channel's, but never asks for a
+    piece and plays nothing."""
+    from .channel import Output
+    from .peer import Peer
+    from .swarm import Swarm
+
+    class Quiet(Peer):
+        def request(self, *args, **kwargs):
+            pass
+
+    sw = Swarm(t, [], Output(t.content_id[:8]))
+    sw.schedule = lambda *args, **kwargs: None
+    sw.recorder = Ear()
+    sw.quiet_peer = Quiet
+    return sw
+
+
+async def listen_to(sw, addr):
+    p = sw.quiet_peer(sw, addr)
+    start = time.monotonic()
+    secs = cfg.collect.listen
+    try:
+        await asyncio.wait_for(p.run(), secs)
+        ended = "closed by the peer"
+    except TimeoutError:
+        ended = "listened" if time.monotonic() - start >= secs - 0.5 else "timeout"
+    except Exception as e:  # noqa: BLE001 - whatever it was, it is data
+        ended = repr(e)[:MAX_TEXT]
+    h = sw.recorder.heard.get(addr, Heard())
+    write(
+        lambda s: s.add(
+            "probes",
+            time.time(),
+            sw.t.infohash.hex(),
+            f"{addr[0]}:{addr[1]}",
+            round(time.monotonic() - start, 3),
+            ended,
+            json.dumps(h.handshake),
+            json.dumps(h.bitfield),
+            json.dumps(h.have),
+            json.dumps(h.myinfo),
+            json.dumps(h.last_piece),
+            json.dumps({hex(k): n for k, n in h.counts.items()}),
+        )
+    )
+
+
+async def probe(cid):
+    """One channel: its trackers, then a few of the peers they list."""
+    from .transport import load_source
+
+    probing.set(True)
+    t = await asyncio.to_thread(load_source, cid)  # kept: no request (see run)
+    transport(t)
+    sw = probe_swarm(t)
+    try:
+        urls = dict.fromkeys(t.trackers + cfg.trackers.extra)
+        got = await asyncio.gather(*(sw.peers.announce(u) for u in urls))
+        listed = list(dict.fromkeys(a for g in got if g for a in g))
+        random.shuffle(listed)
+        await asyncio.gather(*(listen_to(sw, a) for a in listed[: cfg.collect.peers]))
+    finally:
+        sw.peers.close()
+
+
+def quiet(record):
+    """What a probe logs is not for the user: only errors (bugs) go through."""
+    return record.levelno >= logging.ERROR or not probing.get()
+
+
+async def run():
+    """Rounds over the listed channels whose transport file is kept, one channel
+    every `every / count` seconds: a steady trickle, not a burst."""
+    from .resolver import resolver
+    from .transport import have_transport
+
+    log.addFilter(quiet)
+    loop = asyncio.get_running_loop()
+    tasks = set()
+    while True:
+        if store() is None:
+            await asyncio.sleep(60)
+            continue
+        cids = [c for c in resolver.listed() if have_transport(c)]
+        random.shuffle(cids)
+        start, every = loop.time(), cfg.collect.every
+        for i, cid in enumerate(cids):
+            await asyncio.sleep(max(0.0, start + i * every / len(cids) - loop.time()))
+            if store() is None:
+                break
+            task = asyncio.create_task(probe(cid), context=contextvars.Context())
+            tasks.add(task)
+            task.add_done_callback(tasks.discard)
+            task.add_done_callback(report)
+        await asyncio.sleep(max(1.0, start + every - loop.time()))
+
+
+def report(task):
+    if not task.cancelled() and (e := task.exception()) is not None:
+        log.debug("collect: a probe failed: %r", e)

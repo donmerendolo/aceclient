@@ -10,6 +10,7 @@ import asyncio
 import logging
 import re
 
+from . import collect
 from .config import cfg
 from .index import live_index
 from .net import http_get
@@ -125,6 +126,7 @@ def playlist(name):
     else:
         with open(source, encoding="utf-8", errors="replace") as f:
             text = f.read()
+    collect.playlist(name, text)
     if name not in cfg.playlists.sources:  # through the pattern, and it exists
         patterned.add(name)
     ids = {}

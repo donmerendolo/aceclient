@@ -9,6 +9,7 @@ import socket
 import struct
 import time
 
+from . import collect
 from .bencode import bdecode
 from .config import cfg
 from .net import source
@@ -299,6 +300,7 @@ class Peer:
                 self.send(GET_PEERS, struct.pack(">iibbb", 1, 50, 1, 1, 0))
             if isinstance(hs, dict) and isinstance(hs.get(b"nt"), int):
                 self.node_type = hs[b"nt"]
+                collect.node(self.swarm, self.addr, self.node_type)
                 if self.is_emitter:
                     log.info("peer %s:%d is the emitter", *self.addr)
             return False

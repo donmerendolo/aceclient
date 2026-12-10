@@ -4,6 +4,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+### Añadido
+
+- Recoger datos de los canales de las listas (`[collect]`, desactivado por defecto): el índice de Ace, las listas, lo que dicen los trackers y los peers, y sondas periódicas a cada canal, en una base de datos SQLite. Es para aprender a distinguir los canales vivos de los muertos sin el índice. Ver [Recoger datos de los canales](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#recoger-datos-de-los-canales-collect).
+
 ### Cambiado
 
 - En `/status`, un canal se pliega en cuanto se cierra, en vez de un minuto después, y uno abierto ya no se pliega solo por quedarse sin espectadores. Si lo has plegado o desplegado tú, sigue como lo dejaste. `server.status_fold_after` ya no se usa: si lo tienes en tu `config.toml`, se ignora con un aviso.

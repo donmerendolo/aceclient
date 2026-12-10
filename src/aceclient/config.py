@@ -249,6 +249,17 @@ class Log:
 
 
 @dataclass
+class Collect:
+    # gather data on every channel in the lists, to tell the live ones from the
+    # dead (docs/servidor.md): server mode only
+    enabled: bool = False
+    every: float = 1800.0  # seconds a round over all the listed channels takes
+    peers: int = 5  # peers listened to per channel and round
+    listen: float = 10.0  # seconds each of them is listened to
+    db: str = ""  # "": collect.sqlite in the state directory, else this file
+
+
+@dataclass
 class Settings:
     server: Server = field(default_factory=Server)
     stream: Stream = field(default_factory=Stream)
@@ -259,6 +270,7 @@ class Settings:
     playlists: Playlists = field(default_factory=Playlists)
     upload: Upload = field(default_factory=Upload)
     log: Log = field(default_factory=Log)
+    collect: Collect = field(default_factory=Collect)
 
 
 cfg = Settings()  # the live settings; modules read it at the moment they need a value
@@ -381,6 +393,8 @@ def validate(s):
             "playlists.pattern must be an http(s) URL with {name} once, "
             "outside the host"
         )
+    if s.collect.every <= 0 or s.collect.listen <= 0 or s.collect.peers < 0:
+        raise ValueError("collect.every and listen must be > 0, peers >= 0")
     if bad := [p for p in s.peers.extra if not re.fullmatch(r".+:\d+", p)]:
         raise ValueError(f"peers must be HOST:PORT, got {bad}")
     return s

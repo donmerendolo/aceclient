@@ -11,6 +11,7 @@ import random
 import string
 import time
 
+from . import collect
 from .config import cfg, state_path, write_atomic
 from .listen import listener
 from .peer import Duplicate
@@ -219,6 +220,7 @@ class Connections:
             ref = ipaddress.ip_address(sender[0])
         except ValueError:
             return
+        collect.pex(self.t.infohash, sender, peers)
         addrs = usable([(h, p) for h, p, pid in peers if pid != self.peer_id], ref)
         new = [
             a for a in dict.fromkeys(addrs) if a not in self.known and not self.is_us(a)
@@ -231,13 +233,24 @@ class Connections:
 
     async def announce(self, url):
         """Peers from one tracker, or None if it failed."""
+        raw, start = [], time.monotonic()
         try:
             peers = await asyncio.get_running_loop().run_in_executor(
-                announce_pool(), announce, url, self.t.infohash, self.peer_id, self.port
+                announce_pool(),
+                announce,
+                url,
+                self.t.infohash,
+                self.peer_id,
+                self.port,
+                raw,
             )
         except Exception as e:  # noqa: BLE001 - a dead tracker is not fatal
             log.debug("%s: %r", url, e)
+            collect.announce(
+                self.t.infohash, url, time.monotonic() - start, None, repr(e)
+            )
             return None
+        collect.announce(self.t.infohash, url, time.monotonic() - start, raw)
         log.debug("%s: %d peers", url, len(peers))
         peers = [a for a in peers if not self.is_us(a)]
         self.known.update(peers)

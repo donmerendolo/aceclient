@@ -279,3 +279,18 @@ record = []
 record_dir = ""
 # each recording keeps its last minutes, the older ones are deleted as it goes
 record_minutes = 10.0
+
+[collect]
+# gather data on every channel in the lists, to learn to tell the live ones
+# from the dead without Ace's index (docs/servidor.md). Server mode only. Asks
+# each channel's trackers and listens to a few of its peers for some seconds,
+# never asking them for video; spread evenly over each round
+enabled = false
+# seconds a round over all the listed channels takes
+every = 1800.0
+# peers listened to per channel and round, and for how many seconds each
+peers = 5
+listen = 10.0
+# the SQLite file: "" is collect.sqlite in the state directory (the service's),
+# or aceclient-collect.sqlite in the current one without it
+db = ""

@@ -10,6 +10,7 @@ import logging
 import threading
 import time
 
+from . import collect
 from .config import cfg
 from .net import http_get
 
@@ -33,12 +34,15 @@ def live_index():
 def _fetch():
     global _data, _next_fetch
     try:
-        items = json.loads(http_get(INDEX_URL, 15))
+        raw = http_get(INDEX_URL, 15)
+        collect.index(raw)
+        items = json.loads(raw)
         _data = {i["infohash"]: i for i in items}
         _next_fetch = time.monotonic() + cfg.index.ttl
     except Exception as e:  # noqa: BLE001 - the index is only a hint
         # keep whatever we had, and don't make every channel wait on a dead API
         log.warning("cannot fetch Ace's channel index: %r", e)
+        collect.index(None, repr(e))
         _next_fetch = time.monotonic() + cfg.index.retry_after
     return _data
 
