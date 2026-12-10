@@ -88,6 +88,7 @@ class Store:
 
 _store = None
 _broken = False
+_opening = threading.Lock()  # the first writes can come from threads at once
 
 
 def store():
@@ -95,16 +96,19 @@ def store():
     global _store
     if not cfg.collect.enabled or _broken:
         return None
-    if _store is None:
-        path = (
-            cfg.collect.db or state_path("collect.sqlite") or "aceclient-collect.sqlite"
-        )
-        try:
-            _store = Store(path)
-        except (sqlite3.Error, OSError) as e:
-            stop(e)
-            return None
-        log.warning("collecting data on the listed channels in %s", path)
+    with _opening:
+        if _store is None and not _broken:
+            path = (
+                cfg.collect.db
+                or state_path("collect.sqlite")
+                or "aceclient-collect.sqlite"
+            )
+            try:
+                _store = Store(path)
+            except (sqlite3.Error, OSError) as e:
+                stop(e)
+                return None
+            log.warning("collecting data on the listed channels in %s", path)
     return _store
 
 
