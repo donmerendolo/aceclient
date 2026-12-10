@@ -202,12 +202,16 @@ class Connections:
                 log.debug("peer %s:%d: %r", *addr, e)
             else:  # it did talk: say what it sent before leaving
                 msgs = ", ".join(f"{k:#04x}x{n}" for k, n in sorted(peer.seen.items()))
+                # closing the connection mid-read or resetting it is how peers
+                # leave, official ones too: not an error of ours
+                left = isinstance(e, (asyncio.IncompleteReadError, ConnectionError))
                 log.info(
-                    "peer %s:%d: %r after %.0fs connected; choked=%s pieces=%d "
-                    "msgs=[%s]",
+                    "peer %s:%d: %s after %.0fs connected, %.1f MB sent to it; "
+                    "choked=%s pieces=%d msgs=[%s]",
                     *addr,
-                    e,
+                    "left" if left else repr(e),
                     time.monotonic() - peer.since,
+                    peer.uploaded / 1e6,
                     peer.choked,
                     len(peer.have),
                     msgs,
