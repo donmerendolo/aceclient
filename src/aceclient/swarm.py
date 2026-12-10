@@ -358,6 +358,20 @@ class Swarm:
             ),
         )
 
+    def edge(self, peers):
+        """The newest piece there is. The emitter's, when it is one of them:
+        nobody has a piece before it does, so a claim beyond its own is made up
+        (with one or two peers, the middle claim below is no check at all).
+        Else the highest claim that isn't wildly beyond what most peers report,
+        leaving out peers in time shift (they are still downloaded from)."""
+        if emitters := [p for p in peers if p.is_emitter]:
+            return max(max(p.have) for p in emitters)
+        tops = sorted(
+            max(p.have) for p in [p for p in peers if not self.lagging(p)] or peers
+        )
+        outlier = math.ceil(cfg.peers.edge_outlier / self.pace.secs())
+        return max(t for t in tops if t <= tops[len(tops) // 2] + outlier)
+
     def skip_repeat(self, secs):
         """The output starts leaving out a repeat of `secs` seconds, in the piece
         going out. Emitters re-send a stretch in one go and then go on where they
@@ -436,13 +450,7 @@ class Swarm:
                 self.t.content_id[:8],
             )
             self.start_over()
-        # live edge: highest claim that isn't wildly beyond what most peers report,
-        # leaving out peers in time shift (they are still downloaded from)
-        tops = sorted(
-            max(p.have) for p in [p for p in peers if not self.lagging(p)] or peers
-        )
-        outlier = math.ceil(cfg.peers.edge_outlier / self.pace.secs())
-        newest = max(t for t in tops if t <= tops[len(tops) // 2] + outlier)
+        newest = self.edge(peers)
         secs = self.pace.secs()  # measured pace, else the declared one
         behind = int(cfg.stream.start_behind / secs)
         if self.pieces.next is None:

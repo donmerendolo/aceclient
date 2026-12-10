@@ -312,3 +312,13 @@ def test_the_rest_of_a_repeat_never_announced_is_downloaded(monkeypatch):
     s.skip_wait = (s.skip_wait[0], time.monotonic() - 1)  # waited long enough
     s.schedule()
     assert s.pieces.next == here and s.skip_wait is None
+
+
+def test_with_the_emitter_there_its_newest_piece_is_the_live_edge():
+    s = Swarm(T, [], None)
+    a, b = Peer(s, ("1.2.3.4", 1)), Peer(s, ("1.2.3.5", 1))
+    a.have.update(range(100, 120))
+    b.have.update(range(100, 900))  # a claim nobody can check
+    assert s.edge([a, b]) == 899  # two peers: the middle claim is no check
+    a.node_type = 2  # a is the emitter: nothing exists past its newest
+    assert s.edge([a, b]) == 119
