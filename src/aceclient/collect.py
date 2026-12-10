@@ -329,7 +329,7 @@ class Fetch:
 
     def __init__(self, t):
         self.t, self.peer, self.idx, self.parts = t, None, None, {}
-        self.made = self.started = self.result = None
+        self.made = self.started = self.finished = self.result = None
 
     def ask(self, peer, idx):
         from .peer import Peer
@@ -352,6 +352,7 @@ class Fetch:
             self.parts = {}
             peer.forget(idx)
             self.result = ("whole", t.verify(piece))
+            self.finished = time.monotonic()
         return False
 
     def bytes(self):
@@ -411,7 +412,7 @@ def write_fetch(sw):
             f.idx,
             f.made,
             good,
-            round(time.monotonic() - f.started, 3),
+            round((f.finished or time.monotonic()) - f.started, 3),
             f.bytes(),
             ended,
         )
