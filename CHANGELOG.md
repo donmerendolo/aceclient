@@ -13,7 +13,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 ### Cambiado
 
 - En `/status`, un canal se pliega en cuanto se cierra, en vez de un minuto después, y uno abierto ya no se pliega solo por quedarse sin espectadores. Si lo has plegado o desplegado tú, sigue como lo dejaste. `server.status_fold_after` ya no se usa: si lo tienes en tu `config.toml`, se ignora con un aviso.
-- Un peer que manda una pieza con la firma mal se cuelga y no se le vuelve a llamar ni a aceptar en 10 min. Si los trozos de la pieza mala venían de varios peers, no se cuelga a ninguno: pasan a sospechosos y sus trozos ya no se mezclan con los de otros, así que el culpable cae en cuanto mande otra pieza mala, y los honrados no. Antes solo se olvidaba que ese peer tenía la pieza, y podía seguir mandando basura.
+- Un peer que manda piezas con la firma mal acaba colgado. Como los trozos de una pieza pueden venir de varios peers, la copia mala se guarda hasta tener una buena, y los trozos que no coinciden dicen quién los mandó: la primera vez sale un aviso; a la segunda pieza, se le cuelga y no se le vuelve a llamar ni a aceptar en 10 min. Antes solo se olvidaba que ese peer tenía la pieza, y podía seguir mandando basura.
 - Con el emisor entre los peers, por dónde va el directo lo marcan sus piezas: lo que otro peer diga tener más allá no cuenta. Antes, con uno o dos peers, uno que anunciara piezas inexistentes decidía dónde empezar.
 
 ### Corregido
