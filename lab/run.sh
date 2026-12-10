@@ -2,13 +2,16 @@
 # The lab: aceclient against the official Ace Stream engine, all on this machine
 # (127.0.0.1), with a test stream that is checked byte for byte at the end.
 #
-#   lab/run.sh [plain|freeze|upload|repeat|all]      (default: all)
+#   lab/run.sh [plain|freeze|upload|full|repeat|all]      (default: all)
 #
 #   plain   the official engine broadcasts; aceclient plays it for 60 s
 #   freeze  the same, with the emitter frozen 22 s halfway (SIGSTOP): a stall
 #           blamed on the emitter, and the video back without a gap
 #   upload  an official client that can only get the stream through aceclient
 #           (the tracker hides the emitter from it): aceclient's uploading
+#   full    the emitter with room for one peer, taken by an official client:
+#           aceclient is turned away (CLOSE) with the emitter's peers, and
+#           plays through that client
 #   repeat  the stream in bursts, re-sending stretches of it as a real emitter
 #           does (repeats.json): the repeats skipped, never downloaded, and the
 #           video going on without them
@@ -149,16 +152,12 @@ scenario_freeze() {
 	verify "$RUN/out.ts" 3000000 && clean_log
 }
 
-scenario_upload() {
-	start_emitter --hide-seeds-from "$CLI_PORT" || return 1
+# an official client playing the channel for SECS seconds into
+# $RUN/official.ts, in the background (its pid in OFFICIAL): official SECS
+official() {
 	mkdir -p "$RUN/www" "$RUN/client/state" "$RUN/client/cache"
 	cp "$ACELIVE" "$RUN/www/test.acelive"
 	spawn "$RUN/www" "$RUN/www.log" python3 -m http.server "$WWW_PORT" --bind 127.0.0.1
-	# announce often: it has to find the official client among the peers
-	printf '[trackers]\ninterval = 5.0\nretry_interval = 5.0\n' >"$RUN/aceclient.toml"
-	aceclient 120 /dev/null -c "$RUN/aceclient.toml" &
-	local ac=$!
-	sleep 12
 	spawn "$RUN/client" "$RUN/client.log" "$HERE/engine.sh" "$ENGINE" \
 		--client-console --port "$CLI_PORT" --api-port "$CLI_API" \
 		--http-port "$CLI_HTTP" --state-dir "$RUN/client/state" \
@@ -169,8 +168,19 @@ scenario_upload() {
 	answer=$(curl -s -m 40 "http://127.0.0.1:$CLI_HTTP/ace/getstream?url=http://127.0.0.1:$WWW_PORT/test.acelive&format=json")
 	url=$(python3 -c "import json, sys; print(json.loads(sys.argv[1])['response']['playback_url'])" "$answer") ||
 		{ say "no playback URL from the official client: $answer"; return 1; }
-	curl -sL -m 45 "$url" -o "$RUN/official.ts"
-	wait "$ac"
+	curl -sL -m "$1" "$url" -o "$RUN/official.ts" &
+	OFFICIAL=$!
+}
+
+scenario_upload() {
+	start_emitter --hide-seeds-from "$CLI_PORT" || return 1
+	# announce often: it has to find the official client among the peers
+	printf '[trackers]\ninterval = 5.0\nretry_interval = 5.0\n' >"$RUN/aceclient.toml"
+	aceclient 120 /dev/null -c "$RUN/aceclient.toml" &
+	local ac=$!
+	sleep 12
+	official 45 || return 1
+	wait "$OFFICIAL" "$ac"
 	grep -E "up [0-9]+ KB/s" "$RUN/aceclient.log" | tail -1 | cut -c1-160
 	if grep -q ":$SRC_PORT" "$RUN/client.log"; then
 		say "the official client reached the emitter itself: not a test of uploading"
@@ -192,6 +202,23 @@ scenario_repeat() {
 	verify "$RUN/out.ts" 3000000 && clean_log
 }
 
+scenario_full() {
+	start_emitter || return 1
+	# room for one peer, taken by an official client: aceclient, coming next,
+	# gets CLOSE and the emitter's peers, and must play through that client
+	curl -s -m 5 "http://127.0.0.1:$SRC_PORT/app/update?max_peers=1" | grep -q '"success": true' ||
+		{ say "the emitter didn't take max_peers=1"; return 1; }
+	official 100 || return 1
+	sleep 15
+	aceclient 70 "$RUN/out.ts"
+	grep "CLOSE" "$RUN/aceclient.log" | head -2 | cut -c1-200
+	if ! grep -q "hung up (CLOSE), full: it passed on its peers" "$RUN/aceclient.log"; then
+		say "the full emitter didn't send its peers and CLOSE: see $RUN/aceclient.log"
+		return 1
+	fi
+	verify "$RUN/out.ts" 1500000 && clean_log
+}
+
 run() {
 	RUN=$WORK/$1
 	rm -rf "$RUN" && mkdir -p "$RUN"
@@ -208,8 +235,8 @@ run() {
 
 what=${1:-all}
 case "$what" in
-plain | freeze | upload | repeat) list=("$what") ;;
-all) list=(plain freeze upload repeat) ;;
+plain | freeze | upload | full | repeat) list=("$what") ;;
+all) list=(plain freeze upload full repeat) ;;
 *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
