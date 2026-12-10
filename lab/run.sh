@@ -181,7 +181,9 @@ scenario_upload() {
 
 scenario_repeat() {
 	PROFILE=$HERE/repeats.json start_emitter || return 1
-	aceclient 160 "$RUN/out.ts"
+	# recorded, to see what was known when each repeat was decided on
+	printf '[log]\nrecord = ["all"]\nrecord_dir = "%s"\nrecord_minutes = 5.0\n' "$RUN/rec" >"$RUN/aceclient.toml"
+	aceclient 160 "$RUN/out.ts" -c "$RUN/aceclient.toml"
 	grep "re-sent\|skipping pieces" "$RUN/aceclient.log" | cut -c1-200
 	if grep -q "passed on" "$RUN/aceclient.log" || ! grep -q "skipping pieces" "$RUN/aceclient.log"; then
 		say "a repeat went out, or none was skipped: see $RUN/aceclient.log"

@@ -76,6 +76,9 @@ HANDSHAKE_STATS = {
     "upload_rating",
 }
 STARTUP = 5.0  # seconds the official client says f=1 (starting up) in MYINFO
+# seconds a repeat's rest may take to be announced: emitters seen announce all
+# of it within a fraction of one
+REPEAT_WAIT = 2.0
 
 
 class ChannelDead(Exception):
@@ -122,6 +125,7 @@ class Swarm:
         self.opened_at = time.monotonic()
         self.video_at = None  # when the first piece went out
         self.skip_to = None  # where to go on once the piece going out is out
+        self.skip_wait = None  # (where, until when): a repeat's rest not out yet
         self.peers = Connections(
             transport,
             peers,
@@ -357,18 +361,20 @@ class Swarm:
         going out. Emitters re-send a stretch in one go and then go on where they
         were, so the stream should go on about `secs` of stream further: that
         many pieces at the bytes per second the stream has had (one fewer, in
-        case it is a little before). If the repeat is out already up to there (it
-        came in one go; what goes on comes with the emitter's next burst, seconds
-        later), the pieces in between are skipped, never downloaded: the player
-        gets the stream going on, not the repeat nor the wait to download it.
-        Whether it did."""
+        case it is a little before). Once the repeat is out up to there (it comes
+        in one go, announced within a fraction of a second; what goes on comes
+        with the emitter's next burst, seconds later), the pieces in between are
+        skipped, never downloaded: the player gets the stream going on, not the
+        repeat nor the wait to download it. Whether it will be left out: unless
+        the stream's rate isn't known yet, it is, and if the rest of it isn't out
+        within REPEAT_WAIT, it is downloaded after all (see schedule)."""
         rate = self.out.stream_rate() if hasattr(self.out, "stream_rate") else None
         if not rate or self.pieces.next is None or self.newest is None:
             return False
         land = self.pieces.next + round(secs * rate / self.t.content_len) - 1
-        if land > self.newest + 1:
-            return False  # not out yet: maybe not a repeat in one go
-        if land > self.pieces.next + 1:
+        if land > self.newest + 1:  # the rest of the burst not announced yet
+            self.skip_wait = (land, time.monotonic() + REPEAT_WAIT)
+        elif land > self.pieces.next + 1:
             self.skip_to = land
         return True
 
@@ -454,6 +460,24 @@ class Swarm:
                     self.edge_resumed_at = now  # it had stood still: see resync
             self.edge_moved_at = now
         self.newest = newest
+        if self.skip_wait is not None:
+            land, until = self.skip_wait
+            if newest >= land - 1:
+                self.skip_wait = None
+                if land > self.pieces.next:
+                    log.info(
+                        "%s: skipping pieces %d-%d, the rest of the emitter's repeat",
+                        self.t.content_id[:8],
+                        self.pieces.next,
+                        land - 1,
+                    )
+                    self.pieces.next = land
+            elif now > until:
+                self.skip_wait = None
+                log.info(
+                    "%s: the rest of the emitter's repeat isn't out: downloading it",
+                    self.t.content_id[:8],
+                )
         pacing = (
             self.phase is Phase.BUFFERING
             and self.pace.piece_secs is None

@@ -243,6 +243,9 @@ class Timeline:
         # frame before (its PAT, PMT and audio come before its video starts), so
         # a repeat is cut out whole, and what goes on starts whole
         frame_from = i
+        # events and audio state then: the audio of a repeat's first frame comes
+        # before its video, and is the repeat's, so not compared with the stream
+        mark, apart_then = len(events), self.av_apart
         while i + PACKET <= len(buf):
             if buf[i] != 0x47:  # lost sync: find it again
                 if (j := sync_offset(buf, i)) is None:
@@ -260,6 +263,10 @@ class Timeline:
                     events += self.frame(*found[1:])
                     if was is None and self.dropping is not None:
                         out.append(buf[kept_from : max(kept_from, cut)])
+                        events[mark:-1] = [
+                            e for e in events[mark:-1] if e[0] != "apart"
+                        ]
+                        self.av_apart = apart_then
                     elif was is not None and self.dropping is None:
                         kept_from = cut
                 elif found and is_audio(found[0]) and self.apid in (None, pid):
@@ -267,6 +274,7 @@ class Timeline:
                     events += self.sound(found[1])
             if pid == self.pid:
                 frame_from = i + PACKET
+                mark, apart_then = len(events), self.av_apart
             i += PACKET
         if self.dropping is None:
             out.append(buf[kept_from:i])

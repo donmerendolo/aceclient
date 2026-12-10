@@ -168,8 +168,8 @@ def test_a_repeat_is_cut_out_with_the_packets_its_frames_start_with():
         return PAT + pes(0x101, 0xC0, 100 + i / 25) + pes_with_pts(100 + i / 25)
 
     t = Timeline()
-    t.feed(PAT + PMT + b"".join(frame(i) for i in range(50)))
-    repeat = b"".join(frame(i) for i in range(10, 40))
-    new = b"".join(frame(i) for i in range(50, 55))
+    t.feed(PAT + PMT + b"".join(frame(i) for i in range(150)))
+    repeat = b"".join(frame(i) for i in range(10, 40))  # 5.6 s back
+    new = b"".join(frame(i) for i in range(150, 155))
     out, events = t.feed(repeat + new)
-    assert out == new and [e for e, _ in events] == ["repeat"]
+    assert out == new and [e for e, _ in events] == ["repeat"]  # its audio is it too
