@@ -75,7 +75,10 @@ MAX_TEXT = 300  # an error, a LAST_PIECE_V2 in hex: no more than this kept
 class Store:
     def __init__(self, path):
         self.db = sqlite3.connect(path, check_same_thread=False, isolation_level=None)
-        self.db.execute("PRAGMA journal_mode=WAL")
+        # not WAL: its index is shared memory (an mmap of the -shm file), which
+        # a folder shared into a VM over 9p doesn't have: "disk I/O error" on
+        # the first write. The rollback journal only needs file locks
+        self.db.execute("PRAGMA journal_mode=DELETE")
         self.db.executescript(SCHEMA)
         self.lock = threading.Lock()  # index and lists write from threads
         self.last = {}  # what was stored last: ("index",) / ("list", name) -> sha

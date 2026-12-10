@@ -30,6 +30,12 @@ def test_nothing_is_written_when_off(tmp_path, monkeypatch):
     assert not (tmp_path / "c.sqlite").exists()
 
 
+def test_no_shared_memory_needed_so_a_folder_shared_over_9p_works(db, tmp_path):
+    collect.index(b"[]")
+    assert db("PRAGMA journal_mode") == [("delete",)]
+    assert not (tmp_path / "c.sqlite-shm").exists()
+
+
 def test_a_text_is_kept_whole_only_when_it_changed(db):
     collect.index(b"[1]")
     collect.index(b"[1]")
