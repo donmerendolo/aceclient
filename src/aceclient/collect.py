@@ -15,6 +15,9 @@ Raw observations only, in an SQLite file; nothing here decides anything:
   trackers are asked, and a few of the peers they give are listened to for a
   few seconds, as aceclient connects to them but never asking for a piece:
   what each one says (handshake, BITFIELD, HAVE, MYINFO, LAST_PIECE_V2...).
+  And one piece, the newest one a peer announced (HAVE), whole: its signature
+  checked against the channel's key, and its time as the emitter stamped it.
+  The piece itself is thrown away: only that is kept.
 
 A disk error stops the collecting, with a warning; aceclient goes on."""
 
@@ -58,6 +61,9 @@ CREATE TABLE IF NOT EXISTS nodes (
 CREATE TABLE IF NOT EXISTS channels (
     opened REAL, closed REAL, content_id TEXT, infohash TEXT, video_after REAL,
     end_ TEXT);
+CREATE TABLE IF NOT EXISTS pieces (
+    at REAL, infohash TEXT, peer TEXT, idx INTEGER, made REAL, good INTEGER,
+    secs REAL, bytes INTEGER, ended TEXT);
 CREATE TABLE IF NOT EXISTS probes (
     at REAL, infohash TEXT, peer TEXT, secs REAL, ended TEXT, handshake TEXT,
     bitfield TEXT, have TEXT, myinfo TEXT, last_piece TEXT, counts TEXT);
@@ -316,9 +322,46 @@ class Ear:
         pass
 
 
+class Fetch:
+    """The one piece a probe asks for, in place of a channel's Pieces: assembled,
+    checked and thrown away."""
+
+    def __init__(self, t):
+        self.t, self.peer, self.idx, self.parts = t, None, None, {}
+        self.made = self.started = self.result = None
+
+    def ask(self, peer, idx):
+        from .peer import Peer
+
+        self.peer, self.idx, self.started = peer, idx, time.monotonic()
+        Peer.request(peer, idx)  # the real one: a probe's peers ask for nothing
+
+    def got_chunk(self, peer, idx, chunk, data, ts=0.0):
+        t = self.t
+        size = min(t.chunk_len, t.piece_len - chunk * t.chunk_len)
+        if peer is not self.peer or idx != self.idx or self.result:
+            return False
+        if not 0 <= chunk < t.n_chunks or len(data) != size:
+            return False
+        self.parts[chunk] = data
+        if self.made is None:
+            self.made = ts
+        if len(self.parts) == t.n_chunks:
+            piece = b"".join(self.parts[c] for c in range(t.n_chunks))
+            self.parts = {}
+            peer.forget(idx)
+            self.result = ("whole", t.verify(piece))
+        return False
+
+    def bytes(self):
+        return (
+            sum(map(len, self.parts.values())) if not self.result else self.t.piece_len
+        )
+
+
 def probe_swarm(t):
-    """A swarm that connects and listens like a channel's, but never asks for a
-    piece and plays nothing."""
+    """A swarm that connects and listens like a channel's, but only asks for the
+    one piece its Fetch does, and plays nothing."""
     from .channel import Output
     from .peer import Peer
     from .swarm import Swarm
@@ -331,11 +374,50 @@ def probe_swarm(t):
     sw.schedule = lambda *args, **kwargs: None
     sw.recorder = Ear()
     sw.quiet_peer = Quiet
+    sw.pieces = Fetch(t)
+    sw.probed = {}  # addr -> its Quiet peer
     return sw
 
 
+async def fetch(sw):
+    """As soon as a peer announces a new piece, ask it for that piece whole: it
+    has until the end of its listening to send it."""
+    f, deadline = sw.pieces, time.monotonic() + cfg.collect.listen
+    while f.peer is None and time.monotonic() < deadline:
+        await asyncio.sleep(0.5)
+        newest = [
+            (h.have["hi"], a)
+            for a, h in sw.recorder.heard.items()
+            if h.have["n"] and getattr(sw.probed.get(a), "since", None) is not None
+        ]
+        if newest:
+            idx, addr = max(newest)
+            f.ask(sw.probed[addr], idx)
+
+
+def write_fetch(sw):
+    f = sw.pieces
+    if f.peer is None:
+        return
+    ended, good = f.result or ("not whole in time", None)
+    write(
+        lambda s: s.add(
+            "pieces",
+            time.time(),
+            sw.t.infohash.hex(),
+            f"{f.peer.addr[0]}:{f.peer.addr[1]}",
+            f.idx,
+            f.made,
+            good,
+            round(time.monotonic() - f.started, 3),
+            f.bytes(),
+            ended,
+        )
+    )
+
+
 async def listen_to(sw, addr):
-    p = sw.quiet_peer(sw, addr)
+    p = sw.probed[addr] = sw.quiet_peer(sw, addr)
     start = time.monotonic()
     secs = cfg.collect.listen
     try:
@@ -377,7 +459,10 @@ async def probe(cid):
         got = await asyncio.gather(*(sw.peers.announce(u) for u in urls))
         listed = list(dict.fromkeys(a for g in got if g for a in g))
         random.shuffle(listed)
-        await asyncio.gather(*(listen_to(sw, a) for a in listed[: cfg.collect.peers]))
+        await asyncio.gather(
+            fetch(sw), *(listen_to(sw, a) for a in listed[: cfg.collect.peers])
+        )
+        write_fetch(sw)
     finally:
         sw.peers.close()
 

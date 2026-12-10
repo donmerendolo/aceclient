@@ -131,3 +131,20 @@ def test_a_probe_logs_nothing_but_errors():
         assert collect.quiet(rec(logging.ERROR))
     finally:
         collect.probing.reset(token)
+
+
+def test_a_probe_keeps_only_whether_its_piece_was_whole_and_signed():
+    t = SimpleNamespace(
+        chunk_len=4, piece_len=10, n_chunks=3, verify=lambda p: p == b"0123456789"
+    )
+    peer, other = SimpleNamespace(forget=lambda idx: None), object()
+    f = collect.Fetch(t)
+    f.peer, f.idx = peer, 7
+    assert not f.got_chunk(other, 7, 0, b"0123")  # not the peer asked
+    assert not f.got_chunk(peer, 8, 0, b"0123")  # not the piece asked
+    f.got_chunk(peer, 7, 2, b"89", ts=1000.0)
+    f.got_chunk(peer, 7, 1, b"456")  # wrong size: dropped
+    assert f.result is None and f.bytes() == 2
+    f.got_chunk(peer, 7, 1, b"4567")
+    f.got_chunk(peer, 7, 0, b"0123")
+    assert f.result == ("whole", True) and f.made == 1000.0 and f.bytes() == 10
