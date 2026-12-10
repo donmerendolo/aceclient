@@ -4,6 +4,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+### Cambiado
+
+- En `/status`, un canal se pliega en cuanto se cierra, en vez de un minuto después, y uno abierto ya no se pliega solo por quedarse sin espectadores. Si lo has plegado o desplegado tú, sigue como lo dejaste. `server.status_fold_after` ya no se usa: si lo tienes en tu `config.toml`, se ignora con un aviso.
+
 ## [0.3.0] - 2026-12-10
 
 ### Añadido

@@ -1,6 +1,5 @@
 import asyncio
 import contextlib
-import time
 
 import pytest
 from tsdata import IDR, P_SLICE, PAT, PMT, pes_with_pts
@@ -75,7 +74,7 @@ def test_output_states():
     assert out.state is Watched.ALONE
     q = asyncio.Queue()
     out.join(q)
-    assert out.state is Watched.WATCHED and out.alone_for(time.monotonic()) == 0
+    assert out.state is Watched.WATCHED
     out.leave(q)
     assert out.state is Watched.ALONE
     out.join(q)
@@ -95,17 +94,3 @@ def test_a_viewer_after_the_end_is_turned_away_at_once():
 
     with pytest.raises(ConnectionError):
         asyncio.run(asyncio.wait_for(out.consume(send), 1))
-
-
-def test_time_alone_counts_from_when_the_last_viewer_left(monkeypatch):
-    clock = [100.0]
-    monkeypatch.setattr(channel.time, "monotonic", lambda: clock[0])
-    out = channel.Output()
-    assert out.alone_for(100.0) == 0.0  # just opened: not idle yet for long
-    clock[0] = 103.0
-    q = object()
-    out.join(q)  # a viewer
-    assert out.alone_for(150.0) == 0.0
-    clock[0] = 160.0
-    out.leave(q)  # it goes
-    assert out.alone_for(190.0) == 30.0

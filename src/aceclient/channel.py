@@ -41,7 +41,6 @@ class Output:
         self.queues = {}  # viewer's queue -> when it last took something from it
         # ALONE: no queues; WATCHED: some; CLOSED: none, and none ever again
         self.state = Watched.ALONE
-        self.alone_since = time.monotonic()  # when it was last left ALONE
         self.recent = collections.deque()  # (when, data) sent in the last seconds
         self.recorder = None  # the channel's recording, if any
         s = cfg.stream
@@ -132,11 +131,7 @@ class Output:
     def leave(self, q):
         self.queues.pop(q, None)
         if not self.queues and self.state is Watched.WATCHED:
-            self.state, self.alone_since = Watched.ALONE, time.monotonic()
-
-    def alone_for(self, now):
-        """Seconds nobody has been watching (0 while somebody is)."""
-        return now - self.alone_since if self.state is not Watched.WATCHED else 0.0
+            self.state = Watched.ALONE
 
     def repeating_for(self, now):
         """Seconds the stream has gone out with only frames already sent."""
@@ -152,7 +147,7 @@ class Output:
         for q in list(self.queues):
             self.drop(q, "stream ended")
         if self.state is not Watched.CLOSED:
-            self.state, self.alone_since = Watched.CLOSED, time.monotonic()
+            self.state = Watched.CLOSED
 
     @staticmethod
     async def start(get):

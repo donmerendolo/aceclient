@@ -311,10 +311,8 @@ function card(c) {
   id.onclick = () => copy(c.id, id);
   // a hyphen is a place to break a line: keep arrows like "-->" whole
   const name = c.name.replace(/-(?=[->])/g, "-\u2060");
-  // folded: as you left it, else once it has been closed, or without viewers,
-  // for a while (a new channel shows open; a closed one shows why for a while)
-  const auto = c.idle_for >= foldAfter;
-  const folded = c.id in folds ? folds[c.id] : auto;
+  // folded: as you left it, else once it has been closed
+  const folded = c.id in folds ? folds[c.id] : !!c.closed;
   const toggle = el("button", "toggle");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", String(!folded));
@@ -514,7 +512,6 @@ try { saved = localStorage.getItem("theme") || "system"; } catch (e) {}
 theme(THEMES.includes(saved) ? saved : "system");
 
 let last = 0;  // when the last answer came
-let foldAfter = 60;  // seconds closed or unwatched before a card folds (the server's)
 // a (re)load starts clean: channels closed before it are left out, unless asked
 // for (aceclient's clock: the page's may differ)
 let since = null, earlier = false, shown = null;
@@ -555,7 +552,6 @@ async function refresh() {
     const r = await fetch("status.json", {cache: "no-store"});
     const s = await r.json();
     wait = s.refresh;
-    foldAfter = s.fold_after;
     last = Date.now() / 1000;
     // a redraw would undo a text selection: wait until it's gone
     if (String(window.getSelection())) return setTimeout(refresh, wait * 1000);

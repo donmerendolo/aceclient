@@ -48,13 +48,10 @@ class Record:
                 for at, level, text in self.events  # oldest first
             ],
         }
-        # how long it has been closed, or without viewers: to fold its card
-        d["idle_for"] = time.time() - self.closed if self.closed else 0.0
         if self.swarm:
             d |= self.swarm.status(now)
         if self.out:
             d["viewers"] = len(self.out.queues)
-            d["idle_for"] = self.out.alone_for(now)
             d["repeating_for"] = round(self.out.repeating_for(now), 1)
         return d
 
@@ -100,7 +97,6 @@ def view():
     return {
         "now": time.time(),  # the page tells old from new by this clock, not its own
         "refresh": cfg.server.status_refresh,
-        "fold_after": cfg.server.status_fold_after,
         "gone_for": cfg.server.status_gone,
         "channels": [r.view(now) for r in rs],
     }

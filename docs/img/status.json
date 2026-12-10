@@ -2,7 +2,6 @@
  {
   "now": 1796233451.0,
   "refresh": 4.0,
-  "fold_after": 60.0,
   "gone_for": 30.0,
   "channels": [
    {
@@ -11,7 +10,6 @@
     "opened": 1796233331.6,
     "closed": null,
     "end": null,
-    "idle_for": 0,
     "events": [
      {
       "at": 1796233331.666,
@@ -156,7 +154,6 @@
  {
   "now": 1796233455.0,
   "refresh": 4.0,
-  "fold_after": 60.0,
   "gone_for": 30.0,
   "channels": [
    {
@@ -165,7 +162,6 @@
     "opened": 1796233331.6,
     "closed": null,
     "end": null,
-    "idle_for": 0,
     "events": [
      {
       "at": 1796233331.666,
@@ -296,7 +292,6 @@
  {
   "now": 1796233459.0,
   "refresh": 4.0,
-  "fold_after": 60.0,
   "gone_for": 30.0,
   "channels": [
    {
@@ -305,7 +300,6 @@
     "opened": 1796233331.6,
     "closed": null,
     "end": null,
-    "idle_for": 0,
     "events": [
      {
       "at": 1796233331.666,

@@ -92,17 +92,6 @@ def test_the_page_and_its_data_are_served(monkeypatch, caplog):
     assert body["channels"][0]["name"] == "Channel e"
 
 
-def test_a_card_says_how_long_it_has_been_idle(monkeypatch):
-    monkeypatch.setattr(status, "records", {})
-    r, _ = status.opened(transport("f" * 40))
-    r.out = SimpleNamespace(queues={}, alone_for=lambda now: 42.0)
-    r.out.repeating_for = lambda now: 0.0
-    assert r.view(0.0)["idle_for"] == 42.0  # open, nobody watching for 42 s
-    r.close("closed: no viewers left")
-    r.closed -= 5
-    assert 5 <= r.view(0.0)["idle_for"] < 6  # closed: since it closed
-
-
 def test_the_newest_channels_go_first(monkeypatch):
     monkeypatch.setattr(status, "records", {})
     clock = [1000.0]
