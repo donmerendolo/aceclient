@@ -213,15 +213,20 @@ class Stalls:
     def threshold(self, secs):
         """How long the output may pause before it counts as a stall: some
         emitters deliver in bursts every few seconds, which viewers' buffers
-        absorb; only pauses well beyond the channel's usual gaps are reported."""
-        usual = 0.0
-        if len(self.edge_gaps) >= 20:  # enough that one long freeze doesn't count
-            usual = sorted(self.edge_gaps)[int(len(self.edge_gaps) * 0.9)]
-        # but a pause longer than the cushion viewers start with always counts
-        return min(
-            max(cfg.stream.stall_min, 3 * secs, 1.5 * usual),
-            max(cfg.stream.stall_min, cfg.stream.start_behind),
-        )
+        absorb; only pauses well beyond the channel's usual gaps are reported.
+        The edge moves a piece at a time even within a burst (milliseconds
+        apart, its HAVEs one after another): those moves aren't gaps, or a
+        burst of many pieces would hide the pause between bursts (6 s, in a
+        recording). Until the rhythm is known, only what the cushion viewers
+        start with can't hide counts."""
+        cushion = max(cfg.stream.stall_min, cfg.stream.start_behind)
+        if len(self.edge_gaps) < 20:
+            return cushion
+        gaps = sorted(g for g in self.edge_gaps if g >= secs / 4)
+        # three in four: a long freeze now and then doesn't make it the usual
+        usual = gaps[len(gaps) * 3 // 4] if gaps else 0.0
+        # but a pause longer than the cushion always counts
+        return min(max(cfg.stream.stall_min, 3 * secs, 1.5 * usual), cushion)
 
     def cause(self, now):
         """Why the current stall happened, in a few words."""

@@ -96,6 +96,19 @@ def test_bursty_emitters_raise_the_stall_threshold():
     assert s.threshold(0.7) == pytest.approx(2.1)
 
 
+def test_a_burst_of_many_pieces_doesn_t_hide_the_pause_between_bursts():
+    # as recorded: a 6 s segment's pieces announced milliseconds apart
+    s = Stalls(None, None, None, {}, None, 0.0)
+    s.edge_gaps.extend(([0.01] * 15 + [6.0]) * 3 + [0.01] * 12 + [22.0])
+    assert s.threshold(1.0) == pytest.approx(8.0)  # 1.5 x 6 s, up to the cushion
+
+
+def test_until_the_rhythm_is_known_only_a_pause_past_the_cushion_counts():
+    s = Stalls(None, None, None, {}, None, 0.0)
+    s.edge_gaps.extend([0.01, 6.0] * 5)
+    assert s.threshold(1.0) == 8.0  # stream.start_behind
+
+
 def test_the_source_s_own_clock_tells_a_pause_from_late_news():
     def stall(made_gap):
         s = Stall(since=0.0, piece=13, edge=12, received=0)
