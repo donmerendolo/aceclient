@@ -2,13 +2,16 @@
 # The lab: aceclient against the official Ace Stream engine, all on this machine
 # (127.0.0.1), with a test stream that is checked byte for byte at the end.
 #
-#   lab/run.sh [plain|freeze|upload|all]      (default: all)
+#   lab/run.sh [plain|freeze|upload|repeat|all]      (default: all)
 #
 #   plain   the official engine broadcasts; aceclient plays it for 60 s
 #   freeze  the same, with the emitter frozen 22 s halfway (SIGSTOP): a stall
 #           blamed on the emitter, and the video back without a gap
 #   upload  an official client that can only get the stream through aceclient
 #           (the tracker hides the emitter from it): aceclient's uploading
+#   repeat  the stream in bursts, re-sending stretches of it as a real emitter
+#           does (repeats.json): the repeats skipped, never downloaded, and the
+#           video going on without them
 #
 # The engine is downloaded from Ace's site once and checked against its
 # SHA-256 (it is not ours to ship in this repository). It runs with a Python
@@ -81,7 +84,7 @@ fetch_engine() {
 # Arguments: the tracker's extra options
 start_emitter() {
 	mkdir -p "$RUN/src/state" "$RUN/src/cache" "$RUN/src/pub"
-	spawn "$RUN" "$RUN/stream.log" python3 "$HERE/tsgen.py" serve "$TS_PORT"
+	spawn "$RUN" "$RUN/stream.log" python3 "$HERE/tsgen.py" serve "$TS_PORT" ${PROFILE:+"$PROFILE"}
 	spawn "$RUN" "$RUN/tracker.log" python3 "$HERE/tracker.py" "$TRACKER_PORT" \
 		"127.0.0.1:$SRC_PORT" "$@"
 	spawn "$RUN/src" "$RUN/emitter.log" "$HERE/engine.sh" "$ENGINE" \
@@ -176,6 +179,17 @@ scenario_upload() {
 	verify "$RUN/official.ts" 2000000 && clean_log
 }
 
+scenario_repeat() {
+	PROFILE=$HERE/repeats.json start_emitter || return 1
+	aceclient 160 "$RUN/out.ts"
+	grep "re-sent\|skipping pieces" "$RUN/aceclient.log" | cut -c1-200
+	if grep -q "passed on" "$RUN/aceclient.log" || ! grep -q "skipping pieces" "$RUN/aceclient.log"; then
+		say "a repeat went out, or none was skipped: see $RUN/aceclient.log"
+		return 1
+	fi
+	verify "$RUN/out.ts" 3000000 && clean_log
+}
+
 run() {
 	RUN=$WORK/$1
 	rm -rf "$RUN" && mkdir -p "$RUN"
@@ -192,8 +206,8 @@ run() {
 
 what=${1:-all}
 case "$what" in
-plain | freeze | upload) list=("$what") ;;
-all) list=(plain freeze upload) ;;
+plain | freeze | upload | repeat) list=("$what") ;;
+all) list=(plain freeze upload repeat) ;;
 *) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 

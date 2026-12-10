@@ -175,9 +175,12 @@ class Timeline:
     re-sending a stretch, typically after its own source stalled: the same
     timestamps and, with `same`, the same first bytes), the repeat is left out
     until the stream gets past where it was: the player sees a pause, which a
-    cushion hides, instead of seconds it already showed. A repeat longer than
-    `max_skip` passes through: leaving it out would starve the player. Going back
-    to timestamps never sent (a new source, its own clock) passes through too.
+    cushion hides, instead of seconds it already showed. `skip_ahead(seconds)` is
+    told of each repeat as it starts, and says whether the rest of it need not be
+    waited for (the swarm skips its pieces, see Swarm.skip_repeat); if not, a
+    repeat longer than `max_skip` passes through: leaving it out would starve the
+    player. Going back to timestamps never sent (a new source, its own clock)
+    passes through too.
 
     Audio timestamps are compared with the video's too: when they drift apart by
     more than `apart` seconds, the stream itself has audio from one moment and
@@ -199,6 +202,7 @@ class Timeline:
         apart=3.0,
         max_skip=20.0,
         pid_switch=3.0,
+        skip_ahead=None,
     ):
         self.skip_repeats = skip_repeats  # else only report them
         self.keep = memory * TICKS  # how much of the stream sent is remembered
@@ -208,6 +212,7 @@ class Timeline:
         self.apart = apart * TICKS  # audio this far from the video: reported
         self.max_skip = max_skip * TICKS  # longer repeats aren't left out
         self.pid_switch = pid_switch * TICKS  # video elsewhere this long: follow it
+        self.skip_ahead = skip_ahead or (lambda seconds: False)
         self.elsewhere = {}  # other video PID -> first PTS since ours had a frame
         self.apid = None  # the audio PID followed: the first one with a PTS
         self.av_apart = False  # audio and video are apart right now
@@ -305,13 +310,18 @@ class Timeline:
             if d <= -self.back:  # frames never sent, well back: a new stretch
                 events.append(("back", d / TICKS))
                 self.top = pts
+            elif d > self.gap:  # past where it was, by more: frames went missing
+                events.append(("ahead", d / TICKS))
+                self.top = pts
             # else past (or just around, B-frames) where the stream was: go on
         elif self.top is not None:
             d = ahead(pts, self.top)
             if d < -self.back:
                 if not self.was_sent(pts, start):
                     events.append(("back", d / TICKS))
-                elif self.skip_repeats and -d <= self.max_skip:
+                elif self.skip_repeats and (
+                    self.skip_ahead(-d / TICKS) or -d <= self.max_skip
+                ):
                     self.dropping = pts
                     return [("repeat", -d / TICKS)]
                 else:

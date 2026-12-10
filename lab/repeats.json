@@ -1,0 +1,10 @@
+{
+  "about": "The rhythm of a real channel's emitter, measured on two recordings of it (December 2026): its stream comes in segments of about 6 s, and now and then it sends the last 15 to 27 s again, byte for byte, all at once, then goes on where it was. Only the timing is taken: the video is tsgen's.",
+  "segment": 6.0,
+  "steps": [
+    ["live", 36], ["repeat", 26.4],
+    ["live", 24], ["repeat", 23.7],
+    ["live", 30], ["repeat", 14.6],
+    ["live", 30]
+  ]
+}

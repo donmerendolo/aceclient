@@ -45,8 +45,9 @@ viewer_backlog = 120.0
 skip_repeats = true
 # seconds of stream sent that are remembered, to recognise a repeat
 repeat_memory = 300.0
-# repeats longer than this (seconds) pass through: leaving them out would
-# leave the player without video for that long. 0: as long as the cushion
+# repeats longer than this (seconds) pass through, unless their pieces are
+# skipped (all out already): leaving them out would leave the player without
+# video for that long. 0: as long as the cushion
 # viewers start with (start_behind)
 repeat_max_skip = 0.0
 # bytes of a frame's start that must match too (up to what its first packet

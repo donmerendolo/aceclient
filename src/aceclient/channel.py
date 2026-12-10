@@ -13,7 +13,7 @@ from .index import describe, live_index
 from .record import Recorder, wanted
 from .swarm import ChannelDead, Swarm
 from .transport import load_source
-from .ts import KeyframeFinder, Timeline
+from .ts import TICKS, KeyframeFinder, Timeline
 
 log = logging.getLogger("ace")
 
@@ -26,6 +26,9 @@ class Watched(enum.Enum):
     ALONE = "alone"
     WATCHED = "watched"
     CLOSED = "closed"
+
+
+RATE_SPAN = 30.0  # seconds of stream the bytes per second are measured over
 
 
 class Output:
@@ -45,6 +48,10 @@ class Output:
         self.recorder = None  # the channel's recording, if any
         s = cfg.stream
         self.fresh, self.fresh_at = 0, None  # timeline.fresh, when it last grew
+        # told of each repeat as it starts: whether the swarm skips the rest of it
+        self.on_repeat = None
+        self.written = 0  # bytes sent on
+        self.rates = collections.deque()  # (stream ticks sent, bytes sent then)
         self.timeline = Timeline(
             s.skip_repeats,
             s.repeat_memory,
@@ -54,12 +61,17 @@ class Output:
             s.av_apart,
             s.repeat_max_skip or s.start_behind,
             s.pid_switch,
+            lambda secs: bool(self.on_repeat and self.on_repeat(secs)),
         )
 
     def __call__(self, data):
         data, events = self.timeline.feed(data)
         if self.recorder:
             self.recorder.out(data)
+        self.written += len(data)
+        self.rates.append((self.timeline.sent, self.written))
+        while self.timeline.sent - self.rates[0][0] > RATE_SPAN * TICKS:
+            self.rates.popleft()
         if self.timeline.fresh != self.fresh:
             self.fresh, self.fresh_at = self.timeline.fresh, time.monotonic()
         for event, secs in events:
@@ -117,6 +129,14 @@ class Output:
                 self.drop(q, f"stopped reading {now - read_at:.0f}s ago")
             else:
                 q.put_nowait(data)
+
+    def stream_rate(self):
+        """Bytes per second of stream (by its own timestamps) over the last
+        RATE_SPAN seconds of it sent, or None."""
+        if not self.rates:
+            return None
+        (t0, b0), (t1, b1) = self.rates[0], self.rates[-1]
+        return (b1 - b0) * TICKS / (t1 - t0) if t1 - t0 >= TICKS else None
 
     def backlog(self):
         """Pieces a viewer may have waiting: stream.viewer_backlog seconds of them."""
@@ -227,6 +247,7 @@ class Channel:
         if wanted(t.content_id):
             self.record.recorder = swarm.recorder = self.out.recorder = Recorder(t)
         self.out.secs = swarm.pace.secs
+        self.out.on_repeat = swarm.skip_repeat
         self.record.swarm, self.record.out = swarm, self.out
         self.task = asyncio.create_task(swarm.run())
         self.task.add_done_callback(self.ended)

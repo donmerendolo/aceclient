@@ -8,7 +8,9 @@ packets: PAT, PMT, an audio PES start, a video PES start (a keyframe once a
 second) and 9 more packets of that frame, which carry their own position
 (frame, slot) so the check knows where it is.
 
-    python tsgen.py serve PORT              # the stream, over HTTP, at BITRATE
+    python tsgen.py serve PORT [PROFILE]    # the stream, over HTTP, at BITRATE;
+                                            # with a PROFILE (repeats.json), in
+                                            # bursts and with repeats, as it says
     python tsgen.py check FILE [MIN_BYTES]  # compare a file aceclient wrote; exit
                                             # 1 unless all of it matched, in one
                                             # piece, and at least MIN_BYTES
@@ -17,6 +19,7 @@ second) and 9 more packets of that frame, which carry their own position
 
 import hashlib
 import http.server
+import json
 import socketserver
 import struct
 import sys
@@ -140,6 +143,30 @@ def check(data):
     return matched, jumps, len(pkts) * PACKET - matched
 
 
+def steps(profile):
+    """(wall time, first packet, packets) to send, as the profile says: the new
+    stream in segments, each sent whole once its last second has gone by (as an
+    emitter fed by HLS gets it), and every repeat, the last seconds of the stream
+    again, packet for packet, sent at once. Then the stream goes on where it
+    was, and on, at its bitrate, once the profile is over."""
+    per_sec, n, at = SLOTS * FPS, 0, 0.0
+    seg = round(profile["segment"] * FPS) * SLOTS
+    for kind, secs in profile["steps"]:
+        size = round(secs * FPS) * SLOTS  # whole frames
+        if kind == "live":
+            end = n + size
+            while n < end:
+                k = min(seg, end - n)
+                at = (n + k) / per_sec
+                yield at, n, k
+                n += k
+        else:  # "repeat": what was sent last, again, right away
+            yield at, n - size, size
+    while True:
+        yield (n + SLOTS) / per_sec, n, SLOTS
+        n += SLOTS
+
+
 class Stream(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         self.send_response(200)
@@ -147,6 +174,11 @@ class Stream(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         t0, n = time.monotonic(), 0
         try:
+            if self.server.profile:
+                for at, first, k in steps(self.server.profile):
+                    if (wait := t0 + at - time.monotonic()) > 0:
+                        time.sleep(wait)
+                    self.wfile.write(b"".join(packet(first + i) for i in range(k)))
             while True:
                 due = t0 + n / (SLOTS * FPS)
                 if (wait := due - time.monotonic()) > 0:
@@ -166,7 +198,12 @@ class Server(socketserver.ThreadingMixIn, http.server.HTTPServer):
 
 def main():
     if sys.argv[1:2] == ["serve"]:
-        Server(("127.0.0.1", int(sys.argv[2])), Stream).serve_forever()
+        server = Server(("127.0.0.1", int(sys.argv[2])), Stream)
+        server.profile = None
+        if len(sys.argv) > 3:
+            with open(sys.argv[3]) as f:
+                server.profile = json.load(f)
+        server.serve_forever()
     elif sys.argv[1:2] == ["check"]:
         try:
             with open(sys.argv[2], "rb") as f:

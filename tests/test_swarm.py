@@ -269,3 +269,28 @@ def test_ages_for_people():
         "23 h",
         "3 d",
     ]
+
+
+def test_the_rest_of_a_repeat_made_in_one_go_is_never_asked_for():
+    s, p, _ = playing_swarm(range(1000, 1100))
+    here, gone = s.pieces.next, []
+
+    def out(data):  # the output sees a repeat of 6 s start in this piece
+        gone.append(s.pieces.next)
+        if len(gone) == 1:
+            assert s.skip_repeat(6.0)
+
+    out.stream_rate = lambda: 8.0  # bytes a second of stream: a piece a second
+    s.out = out
+    s.pieces.done[here] = s.pieces.done[here + 5] = b"v" * T.content_len
+    s.schedule()
+    assert gone == [here, here + 5]  # 6 s further on, one piece before
+    assert not [i for i in p.pending if here < i < here + 5]
+
+
+def test_a_repeat_not_out_in_one_go_is_not_skipped():
+    s = playing_swarm(range(1000, 1100))[0]
+    s.out = lambda data: None
+    s.out.stream_rate = lambda: 8.0
+    s.newest = s.pieces.next + 3  # the emitter hasn't made that far yet
+    assert not s.skip_repeat(6.0) and s.skip_to is None

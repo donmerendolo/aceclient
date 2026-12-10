@@ -121,6 +121,7 @@ class Swarm:
         self.pace = Pace(transport)
         self.opened_at = time.monotonic()
         self.video_at = None  # when the first piece went out
+        self.skip_to = None  # where to go on once the piece going out is out
         self.peers = Connections(
             transport,
             peers,
@@ -351,6 +352,26 @@ class Swarm:
             ),
         )
 
+    def skip_repeat(self, secs):
+        """The output starts leaving out a repeat of `secs` seconds, in the piece
+        going out. Emitters re-send a stretch in one go and then go on where they
+        were, so the stream should go on about `secs` of stream further: that
+        many pieces at the bytes per second the stream has had (one fewer, in
+        case it is a little before). If the repeat is out already up to there (it
+        came in one go; what goes on comes with the emitter's next burst, seconds
+        later), the pieces in between are skipped, never downloaded: the player
+        gets the stream going on, not the repeat nor the wait to download it.
+        Whether it did."""
+        rate = self.out.stream_rate() if hasattr(self.out, "stream_rate") else None
+        if not rate or self.pieces.next is None or self.newest is None:
+            return False
+        land = self.pieces.next + round(secs * rate / self.t.content_len) - 1
+        if land > self.newest + 1:
+            return False  # not out yet: maybe not a repeat in one go
+        if land > self.pieces.next + 1:
+            self.skip_to = land
+        return True
+
     def start_over(self):
         """Forget the pieces asked for and got, and the start: chosen again."""
         for p in self.connected.values():
@@ -452,6 +473,14 @@ class Swarm:
             self.out(data)
             self.written += len(data)
             self.pieces.next += 1
+            if self.skip_to is not None:  # the rest of a repeat: not even asked for
+                log.info(
+                    "%s: skipping pieces %d-%d, the rest of the emitter's repeat",
+                    self.t.content_id[:8],
+                    self.pieces.next,
+                    self.skip_to - 1,
+                )
+                self.pieces.next, self.skip_to = self.skip_to, None
             self.stall_since, self.progress_at = None, now
         self.stalls.watch(peers, newest, now, secs)
         if newest > self.pieces.next:

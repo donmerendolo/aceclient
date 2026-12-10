@@ -51,7 +51,8 @@ class Stream:
     # showing them again); false: pass them on, only log them
     skip_repeats: bool = True
     repeat_memory: float = 300.0  # seconds of stream sent remembered, for repeats
-    # longer repeats pass through: leaving them out would starve the player.
+    # longer repeats pass through, unless their pieces are skipped (all out
+    # already): leaving them out would starve the player.
     # 0: as long as the cushion viewers start with (start_behind)
     repeat_max_skip: float = 0.0
     # bytes of a frame's start that must match too (up to what its first packet

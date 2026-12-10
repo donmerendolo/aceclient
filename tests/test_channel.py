@@ -94,3 +94,12 @@ def test_a_viewer_after_the_end_is_turned_away_at_once():
 
     with pytest.raises(ConnectionError):
         asyncio.run(asyncio.wait_for(out.consume(send), 1))
+
+
+def test_the_bytes_a_second_of_stream_are_measured_by_its_timestamps():
+    out = Output()
+    assert out.stream_rate() is None
+    out(PAT + PMT)
+    for i in range(100):  # 25 frames a second, a packet each
+        out(pes_with_pts(100 + i / 25))
+    assert out.stream_rate() == pytest.approx(188 * 25, rel=0.05)

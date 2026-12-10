@@ -135,3 +135,29 @@ def test_a_repeat_being_left_out_ends_with_the_new_pid():
         data, _ = t.feed(pes(0x200, 0xE0, 80 + k * 0.04))
         out += data
     assert t.dropping is None and out  # it goes out again
+
+
+def test_a_long_repeat_is_left_out_when_its_rest_is_skipped():
+    told = []
+
+    def skip_ahead(seconds):
+        told.append(seconds)
+        return seconds > 25  # the swarm skips the rest of this one
+
+    t = Timeline(max_skip=20.0, skip_ahead=skip_ahead)
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(1000)))
+    long_one = b"".join(pes_with_pts(110 + i / 25) for i in range(10))  # 29.96 s back
+    out, events = t.feed(long_one)
+    assert out == b"" and events == [("repeat", 29.96)] and told == [29.96]
+    # the swarm skipped further on than where the stream went on: said so
+    later = pes_with_pts(150)
+    out, events = t.feed(later)
+    assert out == later and events == [("ahead", 10.04)]
+
+
+def test_a_long_repeat_passes_on_when_its_rest_is_not_skipped():
+    t = Timeline(max_skip=20.0, skip_ahead=lambda seconds: False)
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(1000)))
+    again = b"".join(pes_with_pts(110 + i / 25) for i in range(10))
+    out, events = t.feed(again)
+    assert out == again and events == [("repeat shown", 29.96)]
