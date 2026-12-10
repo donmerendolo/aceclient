@@ -14,7 +14,7 @@ import time
 from . import collect
 from .config import cfg, state_path, write_atomic
 from .listen import listener
-from .peer import Duplicate
+from .peer import Closed, Duplicate
 from .trackers import announce, usable
 
 log = logging.getLogger("ace")
@@ -179,8 +179,12 @@ class Connections:
 
     async def connect(self, addr, incoming=None):
         peer = self.connected[addr] = self.new_peer(addr, incoming is not None)
+        closed = False
         try:
             await peer.run(incoming)
+        except Closed:  # said so in its own line; full, most likely: wait longer
+            closed = True
+            self.failed[addr] = time.monotonic()
         except Duplicate as e:
             log.debug("peer %s:%d: %s", *addr, e)
             if e.args[0] == "that's us":
@@ -214,6 +218,9 @@ class Connections:
             self.gone()  # its slot, if it had one, goes to someone else
             if peer.since is not None:
                 self.answered.add(addr)
+            if closed and incoming is None:  # each time, twice as long
+                self.fails[addr] = self.fails.get(addr, 0) + 1
+            elif peer.since is not None:
                 self.fails.pop(addr, None)
             elif incoming is None:
                 self.fails[addr] = self.fails.get(addr, 0) + 1

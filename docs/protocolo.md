@@ -42,7 +42,7 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 | 0x04 | HAVE | `u64 pieza` |
 | 0x06 | REQUEST | `u64 pieza, u16 chunk` |
 | 0x07 | PIECE | `u64 pieza, f64 timestamp, u16 chunk, datos` |
-| 0x0d | CLOSE | — (vacío): quien lo manda va a colgar |
+| 0x0d | CLOSE | — (vacío): quien lo manda va a colgar. Un emisor lleno (sin sitio en `max_peers`) se lo manda al que llega, justo después del handshake y de su lista de peers (PEERS), y cuelga a los 10 s; medido en el laboratorio, igual con aceclient que con un cliente oficial: echa al que llega, no a uno por ser quien es. aceclient cuelga en el acto y vuelve a intentarlo cada vez más tarde (30 s, 60 s, 2 min…) |
 | 0x22 / 0x23 | PING / PONG | `u32 seq, u32 n`; el PONG repite esos 8 bytes y añade `n` bytes de relleno (medida de ancho de banda) |
 | 0x0b | MYINFO | dict bencode con claves de una letra, cada segundo; tras el primero solo van las que cambian. Ver la tabla de abajo. aceclient manda el suyo imitando al cliente oficial y usa `r` para ver si un peer sabe de piezas más nuevas que las que nos ha anunciado |
 | 0x0c | PEERS (PEX) | los peers a los que está conectado quien lo manda, nosotros incluidos, más o menos cada minuto. Ver abajo |

@@ -69,6 +69,12 @@ class Duplicate(ConnectionError):
     """The other end is us, or a peer we already have a connection with."""
 
 
+class Closed(ConnectionError):
+    """It said it is hanging up (CLOSE): an engine does so at once to whoever
+    connects while it is full (measured: an official emitter with no room
+    sends its handshake, PEERS and CLOSE, and hangs up 10 s later)."""
+
+
 class Peer:
     def __init__(self, swarm, addr, incoming=False):
         self.swarm, self.addr, self.incoming = swarm, addr, incoming
@@ -313,8 +319,13 @@ class Peer:
         if k == PEERS:
             self.swarm.peers.from_pex(self.addr, pex_peers(m[1:]))
             return False
-        if k == CLOSE:  # its message ids, 0x0d among them, are logged when it goes
-            log.info("peer %s:%d is hanging up (CLOSE)", *self.addr)
+        if k == CLOSE:  # we hang up now: it won't send anything more
+            log.info(
+                "peer %s:%d hung up (CLOSE)%s",
+                *self.addr,
+                ", full: it passed on its peers" if self.seen[PEERS] else "",
+            )
+            raise Closed("it hung up")
         if k == PIECE:
             idx, ts, chunk = struct.unpack(">QdH", m[1:19])
             if math.isfinite(ts):  # shown in /status: how old what it gives is

@@ -79,3 +79,27 @@ def test_a_banned_peer_is_hung_up_on_and_kept_away(monkeypatch):
     dialled.clear()
     s.dial(later)
     assert ("8.8.8.8", 8621) in dialled
+
+
+def test_a_peer_that_keeps_closing_on_us_is_retried_less_and_less():
+    import asyncio
+
+    from aceclient.peer import Closed
+
+    class Full:
+        since = 0.0  # it did answer the handshake
+        kicked = False
+
+        async def run(self, incoming):
+            raise Closed("it hung up")
+
+    s = Connections(
+        SimpleNamespace(infohash=bytes(20)), [], lambda a, i: Full(), lambda: None
+    )
+    addr = ("8.8.8.8", 8621)
+    waits = []
+    for _ in range(3):
+        asyncio.run(s.connect(addr))
+        waits.append(s.retry_wait(addr))
+    assert waits == [cfg.peers.retry_after * k for k in (1, 2, 4)]
+    assert addr in s.answered and addr not in s.connected

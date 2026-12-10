@@ -195,3 +195,12 @@ def test_nothing_is_written_to_a_peer_that_hung_up():
     for _ in range(50):
         p.send(INTERESTED)
     assert len(written) == 1
+
+
+def test_a_close_hangs_up_at_once():
+    from aceclient.peer import CLOSE, PEERS, Closed
+
+    p = Peer(SimpleNamespace(), ("1.2.3.4", 1))
+    p.seen[PEERS] += 1  # it passed on its peers first, as a full engine does
+    with pytest.raises(Closed):
+        p.on_message(bytes([CLOSE]))
