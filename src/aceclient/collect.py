@@ -323,8 +323,9 @@ class Ear:
 
 
 class Fetch:
-    """The one piece a probe asks for, in place of a channel's Pieces: assembled,
-    checked and thrown away."""
+    """The one piece a probe asks for: its chunks go here instead of the swarm's
+    Pieces (which the rest of the swarm still reads), assembled, checked and
+    thrown away."""
 
     def __init__(self, t):
         self.t, self.peer, self.idx, self.parts = t, None, None, {}
@@ -374,7 +375,8 @@ def probe_swarm(t):
     sw.schedule = lambda *args, **kwargs: None
     sw.recorder = Ear()
     sw.quiet_peer = Quiet
-    sw.pieces = Fetch(t)
+    sw.fetch = Fetch(t)
+    sw.pieces.got_chunk = sw.fetch.got_chunk
     sw.probed = {}  # addr -> its Quiet peer
     return sw
 
@@ -382,7 +384,7 @@ def probe_swarm(t):
 async def fetch(sw):
     """As soon as a peer announces a new piece, ask it for that piece whole: it
     has until the end of its listening to send it."""
-    f, deadline = sw.pieces, time.monotonic() + cfg.collect.listen
+    f, deadline = sw.fetch, time.monotonic() + cfg.collect.listen
     while f.peer is None and time.monotonic() < deadline:
         await asyncio.sleep(0.5)
         newest = [
@@ -396,7 +398,7 @@ async def fetch(sw):
 
 
 def write_fetch(sw):
-    f = sw.pieces
+    f = sw.fetch
     if f.peer is None:
         return
     ended, good = f.result or ("not whole in time", None)
