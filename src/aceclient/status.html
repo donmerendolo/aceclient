@@ -99,7 +99,7 @@ h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 8px 0 2px; 
   border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
 .earlier:hover { color: var(--fg); }
 /* fixed widths (set by colWidths): what a cell says (a peer leaving, a figure
-   growing a digit) never moves the columns; the tags take what is left, and wrap */
+   growing a digit) never moves the columns; several tags wrap */
 table { border-collapse: collapse; font-size: 12px; width: 100%; table-layout: fixed; }
 th { color: var(--muted); font-weight: 500; text-align: left; }
 th.addr { font-family: inherit; }
@@ -204,12 +204,11 @@ const In = l => (key, ...args) => {
   return typeof v === "function" ? v(...args) : v;
 };
 const T = (...a) => In(lang)(...a);
-// the peers table's column widths in px, measured once with the page's fonts:
-// each column as wide as its heading in any language or its reasonable widest
-// value, whichever is wider. Rarer, wider values wrap (an IPv6 address) or spill
-// over, rather than move every column. The address and the tags get theirs; the
-// figures share the rest evenly, so they make a regular grid (minWidth: none of
-// them narrower than the widest needs)
+// the peers table's column widths, measured once with the page's fonts: each
+// column needs its heading in any language or its reasonable widest value,
+// whichever is wider, and gets that share of the table's width (as an automatic
+// layout would, but never changing). Rarer, wider values wrap (an IPv6 address,
+// several tags) or spill over, rather than move every column
 let colWidthsDone;
 function colWidths(cols) {
   if (colWidthsDone) return colWidthsDone;
@@ -231,12 +230,8 @@ function colWidths(cols) {
     .flatMap(l => [cols(null, In(l))[i][0], ...[].concat(cols(null, In(l))[i][3])]
       .map((text, j) => j ? wide(td, cls, text) : wide(th, "", text))))));
   t.remove();
-  const figures = need.filter((_, i) => cols(null, T)[i][1] === "num");
-  colWidthsDone = {
-    fixed: need.map((w, i) => cols(null, T)[i][1] === "num" ? 0 : w),
-    minWidth: need.reduce((a, w) => a + w, 0) - figures.reduce((a, w) => a + w, 0) +
-              figures.length * Math.max(...figures),
-  };
+  const sum = need.reduce((a, w) => a + w, 0);
+  colWidthsDone = { share: need.map(w => w / sum * 100), minWidth: sum };
   return colWidthsDone;
 }
 // a text in every language, stacked in one place and only the current one
@@ -387,8 +382,8 @@ function card(c) {
                        : [p.emitter && t("emitter"), p.incoming && t("incoming"),
                           p.choked && t("choked"), p.lagging && t("lagging")]
                          .filter(Boolean).join(", ")),
-       // the most a peer can have (the emitter is never incoming), or having left
-       [[t("incoming"), t("choked"), t("lagging")].join(", "), t("left", ago(59 * 60))]],
+       // any one tag, or having left: several wrap, one per line if they must
+       [t("emitter"), t("incoming"), t("choked"), t("lagging"), t("left", ago(59 * 60))]],
       [t("downCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.rate), 0)), fmt(99999, 0)],
       [t("upCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.up), 0)), fmt(99999, 0)],
       [t("got"), "num", p && fmt(p.got / 1e6, 1), fmt(99999.9, 1)],
@@ -402,7 +397,7 @@ function card(c) {
     const thead = el("thead"), hr = el("tr");
     cols(null, T).forEach(([, cls], i) => {
       const th = el("th", cls === "tags" ? "" : cls);
-      if (widths.fixed[i]) th.style.width = widths.fixed[i] + "px";
+      th.style.width = widths.share[i] + "%";
       th.append(both(t => cols(null, t)[i][0]));
       th.scope = "col";
       hr.append(th);
