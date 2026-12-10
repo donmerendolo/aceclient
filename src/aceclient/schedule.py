@@ -69,40 +69,52 @@ class Pieces:
 
     def bad_piece(self, idx, parts, senders):
         """A piece whose signature doesn't check out: dropped, and asked for again
-        (it is needed anyway). Its chunks may come from several peers, and the
-        signature only says the whole is wrong: its chunks are kept until a good
-        copy comes, and then the ones that differ name who sent them (compare)."""
+        (it is needed anyway), now whole of one peer only (see request_missing).
+        All from one peer: that one sent bad data, no doubt, and isn't asked for
+        it again. From several, the signature only says the whole is wrong: the
+        chunks are kept until a good copy comes, and then the ones that differ
+        name who sent them (compare). Each attempt from one peer either names it
+        or brings the good copy, so the same mix never comes back."""
         names = ", ".join("%s:%d" % p.addr for p in senders)  # noqa: UP031
         log.warning("bad signature on piece %d from %s", idx, names)
-        for p in senders:
+        self.bad_copies.setdefault(idx, parts)  # the first mix is enough to tell
+        if len(senders) == 1:
+            (p,) = senders
             p.have.discard(idx)
-        self.bad_copies.setdefault(idx, parts)  # the first is enough to tell
+            self.strike(p, idx)
 
     def compare(self, idx, bad, good):
         """A good copy of a piece that came bad: each peer that sent a chunk
-        that differs sent bad data, no guessing. Once is a warning; a second
-        piece, and it is hung up on and kept away (as BitTornado, inside the
-        official engine, hangs up on a peer once it has had a hand in a second
-        bad piece)."""
+        that differs sent bad data, no guessing."""
         size = self.t.chunk_len
-        guilty = {
+        for p in {
             p
             for c, (data, p) in bad.items()
             if data != good[c * size : c * size + len(data)]
-        }
-        for p in guilty:
-            n = self.strikes[p.addr[0]] = self.strikes.get(p.addr[0], 0) + 1
-            log.warning(
-                "%s: %s:%d sent bad data in piece %d (%d piece%s so far)%s",
-                self.t.content_id[:8],
-                *p.addr,
-                idx,
-                n,
-                "" if n == 1 else "s",
-                ": hanging up on it" if n >= BAD_PIECES else "",
-            )
-            if n >= BAD_PIECES:
-                self.ban(p)
+        }:
+            self.strike(p, idx)
+
+    def strike(self, p, idx):
+        """p was shown to have sent bad data in piece idx. Once is a warning; a
+        second piece, and it is hung up on and kept away (as BitTornado, inside
+        the official engine, hangs up on a peer once it had a hand in a second
+        bad piece)."""
+        pieces = self.strikes.setdefault(p.addr[0], set())
+        if idx in pieces:
+            return
+        pieces.add(idx)
+        n = len(pieces)
+        log.warning(
+            "%s: %s:%d sent bad data in piece %d (%d piece%s so far)%s",
+            self.t.content_id[:8],
+            *p.addr,
+            idx,
+            n,
+            "" if n == 1 else "s",
+            ": hanging up on it" if n >= BAD_PIECES else "",
+        )
+        if n >= BAD_PIECES:
+            self.ban(p)
 
     def window(self):
         """Pieces ahead of the playhead we request: the cushion viewers start with
@@ -189,13 +201,21 @@ class Pieces:
                         *holder.addr,
                         *best.addr,
                     )
-                    best.request(i, missing, first=True)
+                    if i in self.bad_copies:  # came bad once: whole, one peer
+                        self.chunks.pop(i, None)
+                        for h in holders:
+                            h.forget(i, cancel=True)
+                        best.request(i, first=True)
+                    else:
+                        best.request(i, missing, first=True)
         busy = {i for p in peers for i in p.pending}
         for i in range(self.next, min(self.next + window, newest + 1)):
             if i in self.done or i in busy:
                 continue
             cands = [p for p in peers if can_give(p, i) and len(p.pending) < limit(p)]
             if cands:
+                if i in self.bad_copies:  # came bad once: whole, one peer
+                    self.chunks.pop(i, None)
                 min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
 
     def urgent_after(self, p, i):

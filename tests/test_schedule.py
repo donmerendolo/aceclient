@@ -169,28 +169,43 @@ def test_a_good_copy_names_who_sent_the_bad_chunks():
     s.got_chunk(q, 8, 0, b"xbad")  # a second copy doesn't replace the first
     s.got_chunk(q, 8, 1, b"good")
     s.got_chunk(p, 8, 2, b"xbad")
-    assert 8 not in s.done and banned == [] and s.strikes == {}
+    assert 8 not in s.done and s.strikes == {}
     # asked again, all of it from q: good, and only p's chunk differs
     q.pending[8] = 0.0
     for c in range(3):
         s.got_chunk(q, 8, c, b"good")
-    assert 8 in s.done and s.strikes == {"10.0.0.1": 1} and banned == []
-    # a second piece p is shown to have spoilt: hung up on
-    p.pending[9] = 0.0
-    for c in range(3):
-        s.got_chunk(p, 9, c, b"xbad" if c == 1 else b"good")
-    q.pending[9] = 0.0
-    for c in range(3):
-        s.got_chunk(q, 9, c, b"good")
-    assert s.strikes == {"10.0.0.1": 2} and banned == [p]
+    assert 8 in s.done and s.strikes == {"10.0.0.1": {8}} and banned == []
 
 
-def test_a_bad_piece_never_had_again_blames_nobody():
+def test_a_bad_piece_all_from_one_peer_names_it_and_two_ban_it():
     s, p, _, banned = bad_piece_setup()
+    for idx in (9, 10):
+        p.pending[idx] = 0.0
+        for c in range(3):
+            s.got_chunk(p, idx, c, b"xbad")
+        assert idx not in p.have  # not asked of it again
+    assert s.strikes == {"10.0.0.1": {9, 10}} and banned == [p]
+
+
+def test_a_piece_that_came_bad_is_asked_again_whole_of_one_peer():
+    s = pieces([], next_piece=100)
+    slow, fast = FakePeer("slow", 1.0), FakePeer("fast", 10_000_000.0)
+    s.connected.update({slow.addr: slow, fast.addr: fast})
+    s.bad_copies[100] = {}
+    slow.pending[100] = 0.0
+    s.chunks[100] = {c: (b"", slow) for c in range(5)}
+    s.request_missing([slow, fast], 129, now=30.0)  # late on slow
+    assert 100 not in slow.pending and 100 not in s.chunks
+    assert fast.asked[0] == (100, None)  # all of it, not the missing chunks
+
+
+def test_a_bad_mix_never_had_again_blames_nobody():
+    s, p, q, banned = bad_piece_setup()
     s.next = 9
-    p.pending[9] = 0.0
-    for c in range(3):
-        s.got_chunk(p, 9, c, b"xbad")
+    p.pending[9] = q.pending[9] = 0.0
+    s.got_chunk(p, 9, 0, b"xbad")
+    s.got_chunk(q, 9, 1, b"good")
+    s.got_chunk(q, 9, 2, b"good")
     s.next = 10  # skipped: no good copy to tell
     s.request_missing([], 9, now=0.0)
     assert s.bad_copies == {} and s.strikes == {} and banned == []
