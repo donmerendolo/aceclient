@@ -41,7 +41,7 @@ record = ["e8cd9088"]   # content ids o su principio, como los muestra /status; 
 record_minutes = 10.0   # se guardan los últimos 10 minutos de cada grabación
 ```
 
-Al abrir el canal, el log avisa de dónde lo graba (`recording it in …`). Por defecto, en una carpeta `records` dentro del directorio de estado del servicio (`/var/lib/aceclient/records`), o en `aceclient-records` en el directorio actual si no hay; `log.record_dir` la cambia (con el servicio de `contrib/`, que solo puede escribir en su directorio de estado, otra carpeta necesita un `ReadWritePaths=` en el servicio). Cada vez que se abre el canal hay una carpeta, con:
+Al abrir el canal, el log avisa de dónde lo graba (`recording it in …`). Por defecto, en una carpeta `records` dentro del directorio de estado del servicio (`/var/lib/aceclient/records`), o en `aceclient-records` en el directorio actual si no hay; `log.record_dir` la cambia (con el servicio de `contrib/`, que solo puede escribir en su directorio de estado, otra carpeta necesita un `ReadWritePaths=` en el servicio). Cada vez que se abre el canal hay una carpeta, con la hora, el nombre del canal y el principio de su id (`20261210-011832 Nombre del canal e8cd9088`), y dentro:
 
 - `transport.acelive` (el fichero del canal) e `info.json` (la versión de aceclient y los ajustes en uso);
 - una carpeta por minuto, borrando las más viejas según llegan las nuevas, con `events.jsonl` (cada mensaje con cada peer en los dos sentidos, handshakes incluidos, de los PIECE solo la cabecera; cada pieza guardada; y cada línea del log del canal, también las de debug), `pieces.bin` (las piezas tal como llegaron, con su firma) y `out.ts` (exactamente lo que salió hacia el reproductor).
