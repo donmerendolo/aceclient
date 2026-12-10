@@ -135,6 +135,7 @@ class KeyframeFinder:
 
 
 TICKS = 90000  # PTS clock: ticks per second
+TAIL = 4 * PACKET  # bytes passed on that a repeat which is a copy ends with
 WRAP = 1 << 33  # PTS is 33 bits
 
 
@@ -182,6 +183,14 @@ class Timeline:
     player. Going back to timestamps never sent (a new source, its own clock)
     passes through too.
 
+    A repeat that is a byte copy (every one recorded) ends where the stream was
+    cut off: the emitter re-sends from a while back, up to the very byte it had
+    stopped at, which can be in the middle of a frame or of a packet, and goes on
+    from there. So the last bytes passed on before a repeat are looked for in
+    it, and the stream goes on right after them: the frame the repeat cut in two
+    goes out whole, with the packet left short, instead of its first part alone.
+    A repeat that isn't a copy (re-encoded) ends at its first new frame instead.
+
     Audio timestamps are compared with the video's too: when they drift apart by
     more than `apart` seconds, the stream itself has audio from one moment and
     video from another (after a cut in it, say), and the player shows that.
@@ -226,6 +235,9 @@ class Timeline:
         self.dropping = None  # PTS where the repeat being left out started
         self.skipping = False  # and the swarm skips the rest of its pieces
         self.fresh = 0  # frames that went out never sent before (not repeats)
+        self.tail = b""  # the last bytes passed on
+        self.splice = None  # while leaving a repeat out: the tail it should reach
+        self.carry = b""  # and the end of what was left out, in case it is split
 
     def feed(self, data):
         """Returns (data to send on, [(event, seconds)]); events are "repeat"
@@ -249,9 +261,16 @@ class Timeline:
         # events and audio state then: the audio of a repeat's first frame comes
         # before its video, and is the repeat's, so not compared with the stream
         mark, apart_then = len(events), self.av_apart
+        resume = self.find_end(self.carry + buf, 0, len(self.carry))
         while i + PACKET <= len(buf):
-            if buf[i] != 0x47:  # lost sync: find it again
-                if (j := sync_offset(buf, i)) is None:
+            if resume is not None and i >= resume:  # the repeat reached the tail
+                i = kept_from = frame_from = resume
+                self.dropping, self.splice, resume = None, None, None
+                continue
+            # lost sync: find it again; the packet before the break was cut short
+            # (an emitter stopping mid-packet, say), so it is left out too
+            if buf[i] != 0x47 or (i + PACKET < len(buf) and buf[i + PACKET] != 0x47):
+                if (j := sync_offset(buf, i + 1)) is None:
                     break
                 if self.dropping is None:
                     out.append(buf[kept_from:i])
@@ -266,12 +285,16 @@ class Timeline:
                     events += self.frame(*found[1:])
                     if was is None and self.dropping is not None:
                         out.append(buf[kept_from : max(kept_from, cut)])
+                        tail = (self.tail + b"".join(out))[-TAIL:]
+                        self.splice = tail if len(tail) == TAIL else None
+                        resume = self.find_end(buf, max(kept_from, cut))
                         events[mark:-1] = [
                             e for e in events[mark:-1] if e[0] != "apart"
                         ]
                         self.av_apart = apart_then
                     elif was is not None and self.dropping is None:
                         kept_from = cut
+                        self.splice, resume = None, None
                 elif found and is_audio(found[0]) and self.apid in (None, pid):
                     self.apid = pid
                     events += self.sound(found[1])
@@ -286,7 +309,22 @@ class Timeline:
                 out.append(buf[i : len(buf) - 2 * PACKET])
             i = max(i, len(buf) - 2 * PACKET)
         self.rest = buf[i:]
-        return b"".join(out), events
+        if self.dropping is not None and self.splice:
+            self.carry = (self.carry + buf[:i])[1 - TAIL :]
+        else:
+            self.splice, self.carry = None, b""
+        sent = b"".join(out)
+        self.tail = (self.tail + sent)[-TAIL:]
+        return sent, events
+
+    def find_end(self, buf, start, before=0):
+        """Where the repeat being left out reaches the tail passed on before it,
+        so the stream goes on: the offset right after it in `buf` (searched from
+        `start`) less `before`; None if not there."""
+        if self.dropping is None or not self.splice:
+            return None
+        at = buf.find(self.splice, start)
+        return None if at < 0 else at + TAIL - before
 
     def follow(self, pid, pts, events):
         """Whether this video frame is on the PID followed; moves to its PID if

@@ -173,3 +173,21 @@ def test_a_repeat_is_cut_out_with_the_packets_its_frames_start_with():
     new = b"".join(frame(i) for i in range(150, 155))
     out, events = t.feed(repeat + new)
     assert out == new and [e for e, _ in events] == ["repeat"]  # its audio is it too
+
+
+def test_a_repeat_that_cut_a_frame_short_gives_the_frame_back_whole():
+    def frame(i):  # a frame of three packets, each with bytes of its own
+        rest = b"".join(
+            packet(VIDEO_PID, b"frame %d part %d" % (i, k), False) for k in (1, 2)
+        )
+        return pes_with_pts(100 + i / 25) + rest
+
+    stream = PAT + PMT + b"".join(frame(i) for i in range(160))
+    cut = len(PAT + PMT + b"".join(frame(i) for i in range(150))) + 188 + 24
+    # the emitter stops 24 bytes into frame 150's second packet, re-sends 4.4 s
+    # from frame 40 on up to that very byte, and goes on from there
+    start = len(PAT + PMT + b"".join(frame(i) for i in range(40)))
+    sent = stream[:cut] + stream[start:]
+    t = Timeline(memory=300.0)
+    out = b"".join(t.feed(sent[k : k + 1000])[0] for k in range(0, len(sent), 1000))
+    assert out == stream  # frame 150 whole, nothing of the repeat
