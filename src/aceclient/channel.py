@@ -96,6 +96,14 @@ class Output:
                     self.name,
                     -secs,
                 )
+            elif event == "overshot":
+                log.warning(
+                    "%s: after skipping the emitter's repeat, the video goes on "
+                    "%.1fs further than where it was: that much may have been "
+                    "skipped with it",
+                    self.name,
+                    secs,
+                )
             elif event == "ahead":
                 log.info("%s: the video timestamps jumped %.1fs ahead", self.name, secs)
             elif event == "pid":

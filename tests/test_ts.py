@@ -152,7 +152,7 @@ def test_a_long_repeat_is_left_out_when_its_rest_is_skipped():
     # the swarm skipped further on than where the stream went on: said so
     later = pes_with_pts(150)
     out, events = t.feed(later)
-    assert out == later and events == [("ahead", 10.04)]
+    assert out == later and events == [("overshot", 10.04)]
 
 
 def test_a_long_repeat_passes_on_when_its_rest_is_not_skipped():

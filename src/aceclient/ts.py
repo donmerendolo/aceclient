@@ -224,12 +224,15 @@ class Timeline:
         self.seen = {}  # PTS -> (self.sent then, start of that frame)
         self.order = collections.deque()  # (self.sent, PTS) as they went out
         self.dropping = None  # PTS where the repeat being left out started
+        self.skipping = False  # and the swarm skips the rest of its pieces
         self.fresh = 0  # frames that went out never sent before (not repeats)
 
     def feed(self, data):
         """Returns (data to send on, [(event, seconds)]); events are "repeat"
-        (left out), "back" (timestamps went back to new frames), "ahead", and
-        "apart" / "together" (audio vs video)."""
+        (left out), "back" (timestamps went back to new frames), "ahead",
+        "overshot" (ahead right after a repeat whose pieces were skipped: maybe
+        more were skipped than the repeat had) and "apart" / "together" (audio
+        vs video)."""
         buf = self.rest + data
         i = 0
         if not self.synced:
@@ -326,7 +329,8 @@ class Timeline:
                 events.append(("back", d / TICKS))
                 self.top = pts
             elif d > self.gap:  # past where it was, by more: frames went missing
-                events.append(("ahead", d / TICKS))
+                # after skipping the repeat's pieces: maybe more than its rest
+                events.append(("overshot" if self.skipping else "ahead", d / TICKS))
                 self.top = pts
             # else past (or just around, B-frames) where the stream was: go on
         elif self.top is not None:
@@ -335,9 +339,9 @@ class Timeline:
                 if not self.was_sent(pts, start):
                     events.append(("back", d / TICKS))
                 elif self.skip_repeats and (
-                    self.skip_ahead(-d / TICKS) or -d <= self.max_skip
+                    (skip := self.skip_ahead(-d / TICKS)) or -d <= self.max_skip
                 ):
-                    self.dropping = pts
+                    self.dropping, self.skipping = pts, skip
                     return [("repeat", -d / TICKS)]
                 else:
                     events.append(("repeat shown", -d / TICKS))
