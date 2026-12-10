@@ -307,7 +307,10 @@ class Swarm:
         return True
 
     def numberings(self, peers):
-        """Peers that have pieces, grouped by piece numbering."""
+        """Peers that have pieces, grouped by piece numbering. Unmeasured: no
+        channel with two has been seen (an official emitter goes on from its
+        last piece when it restarts), so this guards against what may not
+        happen."""
         groups = []
         span = self.numbering_span()
         for p in sorted((p for p in peers if p.have), key=lambda p: max(p.have)):
@@ -375,7 +378,8 @@ class Swarm:
     def skip_repeat(self, secs):
         """The output starts leaving out a repeat of `secs` seconds, in the piece
         going out. Emitters re-send a stretch in one go and then go on where they
-        were, so the stream should go on about `secs` of stream further: that
+        were (every repeat recorded, all from one channel; one that doesn't is
+        told by the timeline's "overshot"), so the stream should go on about `secs` of stream further: that
         many pieces at the bytes per second the stream has had (one fewer, in
         case it is a little before). Once the repeat is out up to there (it comes
         in one go, announced within a fraction of a second; what goes on comes

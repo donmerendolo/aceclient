@@ -66,7 +66,8 @@ class Stall:
         if not self.peers:
             return "no peers: every peer with pieces was gone"
         # MYINFO keeps coming every second: peers that say there are newer pieces
-        # than they have told us about (HAVE) are lagging or stale, not the emitter
+        # than they have told us about (HAVE) are lagging or stale, not the
+        # emitter. Unmeasured: no recording shows a stale connection yet
         if self.told - self.told_edge > 2:
             return (
                 f"stale peer connections: the live edge stood still for "

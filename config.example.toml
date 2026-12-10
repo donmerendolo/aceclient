@@ -71,7 +71,8 @@ max_start_bytes = 16777216
 # seconds of stream timestamps needed to measure the real pace
 pace_span = 2.0
 # pieces the source made longer ago than this (seconds, by its clock and
-# ours) are not live video, and aren't played (0: no limit)
+# ours) are not live video, and aren't played (0: no limit). It trusts the
+# emitter's clock: the one measured was within 0.1 s of ours
 max_age = 600.0
 # seconds the first video may wait for that measurement
 pace_wait = 3.0

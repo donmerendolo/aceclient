@@ -22,8 +22,10 @@ class Pace:
         return self.piece_secs or self.t.content_len / self.t.bitrate
 
     def reset(self):
-        """A new piece numbering (the emitter restarted): the stamps of the old
-        one say nothing about the new pieces. The pace measured so far stays the
+        """A new piece numbering (an emitter that restarted from scratch: never
+        seen, the official one goes on from its last piece, see
+        docs/protocolo.md): the stamps of the old one say nothing about the
+        new pieces. The pace measured so far stays the
         best guess until the new pieces measure it again."""
         self.made.clear()
 
