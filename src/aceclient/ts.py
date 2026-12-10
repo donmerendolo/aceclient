@@ -136,6 +136,7 @@ class KeyframeFinder:
 
 TICKS = 90000  # PTS clock: ticks per second
 TAIL = 4 * PACKET  # bytes passed on that a repeat which is a copy ends with
+JUMP_WAIT = 1 << 24  # after a jump, bytes looked through for a keyframe at most
 WRAP = 1 << 33  # PTS is 33 bits
 
 
@@ -191,6 +192,11 @@ class Timeline:
     goes out whole, with the packet left short, instead of its first part alone.
     A repeat that isn't a copy (re-encoded) ends at its first new frame instead.
 
+    When the swarm jumps over pieces it couldn't get, it says so (`jumped`): what
+    comes next starts mid-frame, its frames referring to ones never received, so
+    a player would show broken pictures until the next keyframe. The stream goes
+    on from the PAT before that keyframe instead: a short pause, a whole picture.
+
     Audio timestamps are compared with the video's too: when they drift apart by
     more than `apart` seconds, the stream itself has audio from one moment and
     video from another (after a cut in it, say), and the player shows that.
@@ -238,6 +244,7 @@ class Timeline:
         self.tail = b""  # the last bytes passed on
         self.splice = None  # while leaving a repeat out: the tail it should reach
         self.carry = b""  # and the end of what was left out, in case it is split
+        self.finder = None  # after a jump: looking for a keyframe to go on from
 
     def feed(self, data):
         """Returns (data to send on, [(event, seconds)]); events are "repeat"
@@ -245,6 +252,12 @@ class Timeline:
         "overshot" (ahead right after a repeat whose pieces were skipped: maybe
         more were skipped than the repeat had) and "apart" / "together" (audio
         vs video)."""
+        if self.finder is not None:
+            if (start := self.finder.feed(data)) is None:
+                if len(self.finder.buf) <= JUMP_WAIT:
+                    return b"", []
+                start = self.finder.first_sync() or 0  # no keyframe: go on as is
+            data, self.finder = self.finder.buf[start:], None
         buf = self.rest + data
         i = 0
         if not self.synced:
@@ -316,6 +329,16 @@ class Timeline:
         sent = b"".join(out)
         self.tail = (self.tail + sent)[-TAIL:]
         return sent, events
+
+    def jumped(self):
+        """The data from now on doesn't follow what came before: pieces between
+        were skipped. Goes on at the next keyframe; a repeat being left out ends
+        (what comes is past it)."""
+        # shortcut: the frame cut by the jump already went out, broken; holding
+        # every frame back until the next starts would fix it, if it matters
+        self.finder = KeyframeFinder()
+        self.rest, self.synced = b"", False
+        self.dropping, self.splice, self.carry = None, None, b""
 
     def find_end(self, buf, start, before=0):
         """Where the repeat being left out reaches the tail passed on before it,

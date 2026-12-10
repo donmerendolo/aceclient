@@ -125,6 +125,7 @@ class Swarm:
         self.opened_at = time.monotonic()
         self.video_at = None  # when the first piece went out
         self.skip_to = None  # where to go on once the piece going out is out
+        self.jumped = False  # pieces were skipped: the output is told before the next
         self.skip_wait = None  # (where, until when): a repeat's rest not out yet
         self.peers = Connections(
             transport,
@@ -408,6 +409,7 @@ class Swarm:
         self.upload.drop()
         self.pace.reset()
         self.pieces.next = None
+        self.jumped = self.written > 0  # the new start won't follow what went out
 
     def not_live(self, peers):
         """Why the piece about to go out is not live video, or None: only peers in
@@ -508,6 +510,9 @@ class Swarm:
                 self.video_at = time.monotonic()
                 self.enter(Phase.PLAYING)
             data = self.pieces.done.pop(self.pieces.next)
+            if self.jumped and hasattr(self.out, "jumped"):
+                self.out.jumped()  # what follows starts mid-frame
+            self.jumped = False
             self.out(data)
             self.written += len(data)
             self.pieces.next += 1
@@ -540,6 +545,7 @@ class Swarm:
                         self.pieces.next,
                         later[0],
                     )
+                    self.jumped = True
                     self.pieces.next, self.stall_since, self.progress_at = (
                         later[0],
                         None,
@@ -561,6 +567,7 @@ class Swarm:
                     target,
                 )
                 self.pieces.next, self.progress_at = target, now
+                self.jumped = True
         self.pieces.request_missing(peers, newest, now)
 
     async def run(self):

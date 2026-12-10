@@ -191,3 +191,16 @@ def test_a_repeat_that_cut_a_frame_short_gives_the_frame_back_whole():
     t = Timeline(memory=300.0)
     out = b"".join(t.feed(sent[k : k + 1000])[0] for k in range(0, len(sent), 1000))
     assert out == stream  # frame 150 whole, nothing of the repeat
+
+
+def test_after_a_jump_the_stream_goes_on_at_a_keyframe():
+    t = Timeline()
+    before = PAT + PMT + pes_with_pts(100) + P_SLICE
+    assert t.feed(before)[0] == before
+    t.jumped()
+    # the pieces after the jump start mid-packet, in a frame whose start never came
+    mid = P_SLICE[50:] + P_SLICE + pes_with_pts(130) + P_SLICE
+    keyframe = PAT + PMT + pes_with_pts(130.5) + IDR + P_SLICE
+    assert t.feed(mid)[0] == b""  # nothing until a keyframe
+    out, events = t.feed(keyframe)
+    assert out == keyframe and [e for e, _ in events] == ["ahead"]

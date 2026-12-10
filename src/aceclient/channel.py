@@ -64,6 +64,9 @@ class Output:
             lambda secs: bool(self.on_repeat and self.on_repeat(secs)),
         )
 
+    def jumped(self):
+        self.timeline.jumped()
+
     def __call__(self, data):
         data, events = self.timeline.feed(data)
         if self.recorder:

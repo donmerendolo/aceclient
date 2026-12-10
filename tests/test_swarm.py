@@ -156,6 +156,22 @@ def test_a_piece_nobody_has_is_skipped_after_a_while():
     assert s.pieces.next == gone + 1
 
 
+def test_the_output_is_told_of_a_jump_before_what_follows_it():
+    s, p, _ = playing_swarm(range(1000, 1100))
+    seen = []
+    out = lambda data: seen.append(("data", s.pieces.next))
+    out.jumped = lambda: seen.append(("jumped", s.pieces.next))
+    s.out = out
+    gone = s.pieces.next
+    p.have.discard(gone)
+    s.schedule()
+    s.stall_since -= cfg.stream.stall_skip + 1
+    s.schedule()  # skips to gone + 1
+    s.pieces.done[gone + 1] = s.pieces.done[gone + 2] = b"v" * T.content_len
+    s.schedule()
+    assert seen == [("jumped", gone + 1), ("data", gone + 1), ("data", gone + 2)]
+
+
 def test_no_progress_for_long_resyncs_near_the_edge():
     s, p, _ = playing_swarm(range(1000, 1100))
     s.pieces.next = 1050  # far behind, after a long stall

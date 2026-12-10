@@ -25,6 +25,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Un parón con el emisor como único peer ya no se achaca a `stale peer connections … reconnecting found it …` cuando no se había reconectado nada: es `emitter`.
 - `[collect]` se paraba al empezar (`collecting data stopped: OperationalError('disk I/O error')`) si el directorio de estado es una carpeta compartida con una máquina virtual (9p, como `/var/lib` de una VM en unraid): la base de datos usaba un modo de SQLite que necesita memoria compartida. Si la tienes de antes, borra `collect.sqlite`, `collect.sqlite-wal` y `collect.sqlite-shm` con aceclient parado.
 - Al quitar una repetición del emisor ya no se ve un salto de imagen (bloques de la imagen nueva con la de antes) justo después. El emisor corta el stream a mitad de un fotograma, reenvía el trozo y sigue con el resto de ese fotograma; aceclient quitaba la repetición por fotogramas enteros y con ella se iba ese resto. Ahora el stream sigue justo en el byte donde se cortó. En una grabación de 6 min con cuatro repeticiones, el decodificador veía un fotograma roto tras cada una; ahora, ninguno.
+- Cuando aceclient se salta piezas (`piece … unavailable, skipping to …`, `stalled … resyncing at …`), el vídeo sigue en el siguiente fotograma clave en vez de en mitad de uno: el reproductor ve una pausa breve en vez de imagen rota hasta el siguiente fotograma clave.
 - Ya no salen ráfagas de `socket.send() raised exception.` en el log cuando un peer corta la conexión justo cuando se le piden piezas.
 
 ## [0.3.0] - 2026-12-10
