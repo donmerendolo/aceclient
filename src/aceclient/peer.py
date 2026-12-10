@@ -153,6 +153,11 @@ class Peer:
             self.writer.close()
 
     def send(self, msg_id, payload=b""):
+        if self.writer.transport.is_closing():
+            # it hung up and we haven't read that yet: asyncio would log a
+            # "socket.send() raised exception." for every message (dozens, when
+            # a late piece's requests go to it at once)
+            return
         self.writer.write(struct.pack(">IB", len(payload) + 1, msg_id) + payload)
         if rec := getattr(self.swarm, "recorder", None):
             rec.wire(self.addr, "out", bytes([msg_id]) + payload)
@@ -266,7 +271,8 @@ class Peer:
     async def keepalive(self):
         while True:
             await asyncio.sleep(cfg.peers.keepalive)
-            self.writer.write(bytes(4))
+            if not self.writer.transport.is_closing():
+                self.writer.write(bytes(4))
 
     def on_message(self, m):
         """Handle one message; returns True when the scheduler should run."""

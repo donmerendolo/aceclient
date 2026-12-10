@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 
 from aceclient.config import cfg
-from aceclient.peer import BITFIELD, HAVE, PING, Peer, pex_peers
+from aceclient.peer import BITFIELD, HAVE, INTERESTED, PING, Peer, pex_peers
 
 
 def peer(bitrate=100_000):
@@ -182,3 +182,16 @@ def test_peers_are_asked_for_only_from_engines_that_answer():
     new.on_message(bytes([EXTEND, 0]) + bencode({b"v": 3021100}))  # again: not twice
     assert new.sent == [(GET_PEERS, struct.pack(">iibbb", 1, 50, 1, 1, 0))]
     assert old.sent == []
+
+
+def test_nothing_is_written_to_a_peer_that_hung_up():
+    written = []
+    closing = [False]
+    transport = SimpleNamespace(is_closing=lambda: closing[0])
+    p = Peer(SimpleNamespace(), ("1.2.3.4", 1))
+    p.writer = SimpleNamespace(transport=transport, write=written.append)
+    p.send(INTERESTED)
+    closing[0] = True  # it reset the connection; we haven't read that yet
+    for _ in range(50):
+        p.send(INTERESTED)
+    assert len(written) == 1
