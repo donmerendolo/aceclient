@@ -138,7 +138,8 @@ class Server:
                 r.sent,
                 r.outcome,
             )
-            if r.cid:
+            # cancelled: the server is shutting down, no channel to close later
+            if r.cid and not asyncio.current_task().cancelling():
                 task = asyncio.create_task(self.close_if_idle(r.cid))
                 self.reapers.add(task)
                 task.add_done_callback(self.reapers.discard)

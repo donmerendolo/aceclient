@@ -1,4 +1,5 @@
 import asyncio
+import gc
 import json
 from types import SimpleNamespace
 
@@ -277,3 +278,17 @@ def test_stat_in_the_engines_names_and_types():
     swarm.phase, swarm.made_out = server.Phase.BUFFERING, None
     d = server.stat(swarm, s)
     assert d["status"] == "prebuf" and "livepos" not in d  # nothing out yet
+
+
+def test_shutting_down_with_a_viewer_leaves_no_task_behind(api, caplog):
+    async def test(port, outs):
+        r = json.loads((await ask(port, f"/ace/getstream?id={CID}&format=json"))[2])
+        _, writer = await connect(port)
+        path = r["response"]["playback_url"].split(str(port), 1)[1]
+        writer.write(f"GET {path} HTTP/1.1\r\n\r\n".encode())
+        while not outs[0].queues:  # noqa: ASYNC110 - watching: then shut down
+            await asyncio.sleep(0.01)
+
+    api(test)
+    gc.collect()  # a task left pending is reported when it is collected
+    assert "Task was destroyed but it is pending" not in caplog.text

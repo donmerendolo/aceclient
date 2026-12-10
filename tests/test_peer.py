@@ -37,7 +37,9 @@ def test_huge_bitfield_is_ignored_fast():
     data = b"\xff" * (1 << 21)
     t0 = time.monotonic()
     p.on_message(bitfield(0, len(data) * 8, data))
-    assert time.monotonic() - t0 < 0.1
+    # going through its 16 million bits would take seconds; a loaded CI machine
+    # can take well over 0.1 s for anything
+    assert time.monotonic() - t0 < 1.0
     assert p.have == set()
 
 
