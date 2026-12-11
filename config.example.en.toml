@@ -10,7 +10,7 @@
 port = 0
 # 0.0.0.0 to allow LAN/Docker
 bind = "127.0.0.1"
-# 503 at once for channels missing from Ace's index
+# answer 503 at once for channels missing from Ace's index
 require_listed = false
 # seconds a channel keeps downloading after its last viewer leaves
 idle_close = 30.0
@@ -25,18 +25,18 @@ status_gone = 30.0
 
 [stream]
 # player opened when the output is a terminal (like --player); it reads the stream
-# from its stdin, usually with "-". "": the first of mpv, vlc and ffplay found.
+# from its stdin, usually with "-". "": the first of mpv, vlc and ffplay installed.
 # E.g. "vlc --fullscreen -" or, on Windows, '"C:\Program Files\mpv\mpv.exe" -'
 player = ""
 # seconds behind the newest piece to start playing
 start_behind = 8.0
-# no video this long after opening: give up (503)
+# no video within this many seconds of opening: give up (503)
 start_deadline = 20.0
-# no video for this long once playing: channel is dead
+# no video for this many seconds once playing: the channel is dead
 dead_after = 60.0
 # skip a piece nobody has after this long
 stall_skip = 6.0
-# no progress at all for this long: jump to the live edge
+# no progress at all for this many seconds: jump to the live edge
 stall_resync = 15.0
 # seconds of video a viewer may have waiting before it is dropped (one that
 # reads nothing for dead_after seconds is dropped too)
@@ -53,7 +53,8 @@ timestamp_gap = 5.0
 av_apart = 3.0
 # seconds after the first data to wait for a video keyframe to start at
 keyframe_wait = 2.0
-# bytes a viewer may wait on before its first byte (no MPEG-TS: give up)
+# bytes read looking for where to start before a viewer gets anything (no
+# MPEG-TS in them: give up)
 max_start_bytes = 16777216
 # seconds of stream timestamps needed to measure the real pace
 pace_span = 2.0
@@ -64,7 +65,8 @@ max_age = 600.0
 # seconds the first video may wait for that measurement
 pace_wait = 3.0
 # the pace keeps being measured, over this many seconds of the source's own
-# clock (time over pieces made: a burst and the pause before it average out)
+# clock (time between the pieces it makes: a burst and the pause before it
+# even out)
 pace_window = 60.0
 # output gaps shorter than this (or 3 pieces) are jitter, not stalls
 stall_min = 2.0
@@ -96,14 +98,15 @@ request_timeout = 10.0
 # in proportion to how fast it has been delivering lately.
 # seconds a peer's delivery speed is measured over
 rate_window = 5.0
-# seconds of a peer's speed kept requested from it: enough to cover the time
-# a request takes to come back; more leaves pieces stuck on a peer that slows
-# down. The pieces requested ahead of the playhead are start_behind + this
+# how much is requested from each peer ahead, in seconds of its speed: enough
+# to cover the time a request takes to come back; more leaves pieces stuck on
+# a peer that slows down. The pieces requested ahead of the playhead are
+# start_behind + this
 backlog = 2.0
-# pieces any peer may have requested (new ones included, to measure them)
+# pieces any peer may have requested, at least (new ones too, to measure them)
 min_pieces = 1
-# chunk requests any peer may have out at once; past it, as many as it
-# delivers in `backlog` seconds (up to max_inflight). What is still to come
+# chunk requests any peer may have out at once, at least; above that, as many
+# as it delivers in `backlog` seconds (up to max_inflight). What is still to come
 # from a peer also delays its news (HAVE, MYINFO), which travels behind it
 min_inflight = 2
 # the piece due next, after urgent_min seconds, is asked of a second peer
@@ -137,7 +140,7 @@ max_message = 2097152
 max_bitfield = 65536
 # peers PING every ~10 s; more often than this is abuse
 min_ping_interval = 5.0
-# incoming connections still sending their handshake
+# incoming connections that may be sending their handshake at once
 max_incoming_handshakes = 64
 # seconds between the keep-alives we send
 keepalive = 30.0
@@ -199,7 +202,7 @@ workers = 8
 # that is outage_backoff
 unknown_retry = 21600.0
 unknown_max_wait = 604800.0
-# resolved ids kept across restarts; "" uses $STATE_DIRECTORY
+# file the resolved ids are kept in across restarts; "" uses $STATE_DIRECTORY
 # (systemd StateDirectory=) if set, else memory only
 cache_file = ""
 # the servers that resolve ids failing (no answer, errors): nothing is asked
