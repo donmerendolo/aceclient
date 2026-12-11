@@ -35,4 +35,9 @@ def bdecode(data):
             raise ValueError(f"bad string length {n} at {i}")
         return data[j + 1 : j + 1 + n], j + 1 + n
 
-    return dec(0)[0]
+    # any malformed input is a ValueError: lists nested past Python's recursion
+    # limit, or a list as a dict key, would otherwise raise something else
+    try:
+        return dec(0)[0]
+    except (RecursionError, TypeError) as e:
+        raise ValueError(f"malformed bencode: {e!r}") from e

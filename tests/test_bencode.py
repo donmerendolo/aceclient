@@ -12,3 +12,14 @@ def test_round_trip():
 def test_malformed_raises_instead_of_looping(bad):
     with pytest.raises((ValueError, IndexError)):
         bdecode(bad)
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [b"l" * 5000, b"dl1:ae1:be"],  # past the recursion limit; a list as a dict key
+)
+def test_malformed_is_a_value_error(bad):
+    # callers tell bad data (ValueError) from failures elsewhere: a transport file
+    # nested this deep once read as the resolving servers failing, pausing them all
+    with pytest.raises(ValueError, match="malformed"):
+        bdecode(bad)

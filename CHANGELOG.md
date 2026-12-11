@@ -4,6 +4,15 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+### Seguridad
+
+- Un fichero de canal (`.acelive`) hecho a propósito, con listas anidadas miles de veces, se tomaba por una caída de los servidores de resolución: se pausaba la resolución de todos los content ids, una y otra vez. Ahora es un fichero inválido, como cualquier otro.
+- De la lista de trackers de un canal se usan los 64 primeros. Un fichero con miles, todos apuntando a la misma máquina, hacía que cada aceclient que lo abriera la bombardeara cada minuto. Los canales reales traen pocos (hasta 50 vistos).
+
+### Corregido
+
+- Con un flujo que pierde la sincronía MPEG-TS para siempre y llega en trozos pequeños, parte de lo recibido se mandaba al reproductor dos veces.
+
 ## [0.4.1] - 2026-12-11
 
 ### Corregido

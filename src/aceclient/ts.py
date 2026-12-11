@@ -327,9 +327,12 @@ class Timeline:
         if self.dropping is None:
             out.append(buf[kept_from:i])
         if i + PACKET <= len(buf):  # sync lost for good: pass the rest on as is
+            # all but the last two packets' worth, held back in case sync is found
+            # there; none of it when that is all there is (sent once, not again)
+            end = max(i, len(buf) - 2 * PACKET)
             if self.dropping is None:
-                out.append(buf[i : len(buf) - 2 * PACKET])
-            i = max(i, len(buf) - 2 * PACKET)
+                out.append(buf[i:end])
+            i = end
         self.rest = buf[i:]
         if self.dropping is not None and self.splice:
             self.carry = (self.carry + buf[:i])[1 - TAIL :]

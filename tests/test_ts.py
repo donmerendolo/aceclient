@@ -219,3 +219,14 @@ def test_the_swarm_is_told_where_a_repeat_ends():
     # the tail passed on before the repeat is right there in the piece
     (ends,) = told
     assert piece[ends : ends + 4 * 188] == sent[-4 * 188 :]
+
+
+def test_a_stream_without_sync_is_passed_on_once_in_small_reads():
+    t = Timeline()
+    junk = bytes(b for b in range(256) if b != 0x47) * 3  # sync lost for good
+    stream = (PAT + PMT) * 2 + junk[:600]
+    out, i = b"", 0
+    for n in (760, 150, 1, 1, 1, 1, 1, 7, 13, len(stream)):
+        out += t.feed(stream[i : i + n])[0]
+        i += n
+    assert len(out) <= len(stream) and stream.startswith(out)  # nothing twice

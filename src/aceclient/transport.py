@@ -51,6 +51,10 @@ INFOHASH_KEYS = (
 )
 
 MAX_CHUNKS = 1024  # chunks in a piece at most
+# trackers taken from a file, all announced to every minute: a made-up file with
+# thousands, all aimed at one host, would turn every client into a flood. Real
+# ones list a few (up to 50 seen)
+MAX_TRACKERS = 64
 
 # content_id -> transport file: GET http://sN.torrentstream.*/gettorrent, request and response are
 # "signed" with sha1(payload + fixed secret)
@@ -105,7 +109,7 @@ class Transport:
                 for x in (t if isinstance(t, list) else [t])
                 for u in x.decode().split()
             )
-        )
+        )[:MAX_TRACKERS]
         self.pubkey, self.sig_len = None, 0
         if m.get(b"authmethod") == b"RSA":
             self.pubkey = load_der_public_key(m[b"pubkey"])

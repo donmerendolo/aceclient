@@ -61,6 +61,18 @@ def test_malformed_transport_file_is_a_value_error():
         transport.Transport(raw)
 
 
+def test_deeply_nested_transport_file_is_a_value_error():
+    # anything else and the resolver takes it for the servers failing, and pauses
+    with pytest.raises(ValueError):
+        transport.Transport(encrypted(b"l" * 5000))
+
+
+def test_trackers_are_capped():
+    urls = [f"udp://192.0.2.1:{p}/announce".encode() for p in range(1000, 1200)]
+    t = transport.Transport(encrypted(SYNTHETIC | {b"trackers": urls}))
+    assert t.trackers == [u.decode() for u in urls[: transport.MAX_TRACKERS]]
+
+
 @pytest.mark.parametrize(
     "piece, chunk",
     [(1 << 31, 1), (64, 16)],  # 2**31 chunks a piece; RSA's 96-byte signature alone
@@ -128,8 +140,8 @@ LATER_KEYS = {**EVERY_KEY, b"access": 1, b"tns": 1}
 
 
 def encrypted(m):
-    """A transport file holding m, as the engine writes them."""
-    plain = bencode(m)
+    """A transport file holding m, as the engine writes them (m: bytes as they are)."""
+    plain = m if isinstance(m, bytes) else bencode(m)
     n = 16 - len(plain) % 16
     enc = Cipher(algorithms.AES(TRANSPORT_KEY), modes.CBC(TRANSPORT_IV)).encryptor()
     return TRANSPORT_MAGIC + enc.update(plain + bytes([n]) * n) + enc.finalize()
