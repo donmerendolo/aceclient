@@ -87,12 +87,14 @@ h2 { font-size: 16px; font-weight: 600; margin: 0; min-width: 0; line-height: 1.
 .playing { color: var(--ok); } .stalled { color: var(--bad); }
 .starting, .buffering, .closed { color: var(--muted); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; }  /* for screen readers only */
 .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
   gap: 6px 12px; margin: 10px 0 6px; }
 .fact span { display: block; font-size: 11px; color: var(--muted); }
 .fact b { display: block; font-weight: 600; white-space: nowrap; }
 /* a closed channel's last figures (not when it opened and closed) */
-.facts.old .fact:nth-child(n+3) b { color: var(--muted); }
+.facts.old .fact:nth-child(n+3) b { color: var(--muted); font-weight: 400; }
 .line { min-height: 2.9em; color: var(--muted); overflow-wrap: break-word; }
 .line.bad { color: var(--bad); }
 h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 8px 0 2px; }
@@ -155,7 +157,7 @@ const el = (tag, cls, text) => {
 const TEXT = {
   en: {
     loading: "loading...", copied: "copied",
-    copyId: id => "copy the content id: " + id, copyIdLabel: id => "copy content id " + id,
+    copyId: id => "copy the content id: " + id, copyIdLabel: id => id.slice(0, 8) + ": copy the whole content id",
     playing: "playing", stalled: "stalled", starting: "starting", buffering: "buffering",
     closed: "closed", opened: "opened", viewers: "viewers", behind: "behind live",
     down: "down", up: "up", gotTotal: "received", sentTotal: "sent", pace: "pace", declared: "declared pace", peers: "peers",
@@ -174,11 +176,11 @@ const TEXT = {
     unreachable: "can't reach aceclient",
     system: "system", light: "light", dark: "dark",
     theme: n => "theme: " + n + " (click to change)", themeLabel: n => "theme: " + n + ", change",
-    langTitle: "language: English (click for Spanish)", langLabel: "language: English, change to Spanish",
+    langTitle: "language: English (click for Spanish)", langLabel: "EN: language English, change to Spanish", kind: "kind",
   },
   es: {
     loading: "cargando...", copied: "copiado",
-    copyId: id => "copiar el content id: " + id, copyIdLabel: id => "copiar el content id " + id,
+    copyId: id => "copiar el content id: " + id, copyIdLabel: id => id.slice(0, 8) + ": copiar el content id entero",
     playing: "reproduciendo", stalled: "parado", starting: "abriendo", buffering: "cargando",
     closed: "cerrado", opened: "abierto", viewers: "espectadores", behind: "retraso",
     down: "bajada", up: "subida", gotTotal: "recibido", sentTotal: "enviado", pace: "ritmo", declared: "ritmo declarado", peers: "peers",
@@ -198,7 +200,7 @@ const TEXT = {
     unreachable: "aceclient no responde",
     system: "sistema", light: "claro", dark: "oscuro",
     theme: n => "tema: " + n + " (pulsa para cambiarlo)", themeLabel: n => "tema: " + n + ", cambiar",
-    langTitle: "idioma: español (pulsa para inglés)", langLabel: "idioma: español, cambiar a inglés",
+    langTitle: "idioma: español (pulsa para inglés)", langLabel: "ES: idioma español, cambiar a inglés", kind: "tipo",
   },
 };
 const In = l => (key, ...args) => {
@@ -407,6 +409,12 @@ function card(c) {
       const th = el("th", cls === "tags" ? "" : cls);
       th.style.width = widths.share[i] + "%";
       th.append(both(t => cols(null, t)[i][0]));
+      // the tags have no heading to see (it would only take room), but one to hear
+      if (cls === "tags") {
+        const sr = el("span", "sr");
+        sr.append(both(t => t("kind")));
+        th.append(sr);
+      }
       th.scope = "col";
       hr.append(th);
     });
