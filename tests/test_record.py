@@ -41,6 +41,7 @@ def test_everything_goes_in_and_only_the_last_minutes_stay(tmp_path, monkeypatch
     clock = [1_000_000.0]
     monkeypatch.setattr(record.time, "time", lambda: clock[0])
     r = Recorder(T)
+    record._writer.join()  # written by its own thread
     assert read(r.dir, "transport.acelive") == b"transport"
     assert json.loads(read(r.dir, "info.json"))["name"] == "Test channel"
     for minute in range(4):
@@ -56,6 +57,7 @@ def test_everything_goes_in_and_only_the_last_minutes_stay(tmp_path, monkeypatch
             )
         )
     r.close()
+    record._writer.join()
     segs = sorted(p for p in os.listdir(r.dir) if p.startswith("seg-"))
     assert len(segs) == 2  # the older two were deleted as new ones came
     last = os.path.join(r.dir, segs[-1])
@@ -78,8 +80,28 @@ def test_a_disk_error_ends_the_recording_not_the_channel(tmp_path, monkeypatch):
 
     monkeypatch.setattr(r, "segment", full)
     r.out(b"x")  # no exception
+    record._writer.join()
     assert r.broken
     r.out(b"y")  # nothing more is tried
+
+
+def test_a_slow_disk_never_holds_up_the_channel(tmp_path, monkeypatch, caplog):
+    import threading
+
+    monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    monkeypatch.setattr(record, "_writer", record.Writer("record", 100))
+    r = Recorder(T)
+    go = threading.Event()
+    real = r.store
+    monkeypatch.setattr(r, "store", lambda *a: (go.wait(5), real(*a)))
+    r.out(b"x" * 10)  # returns at once, the disk still busy
+    r.out(b"y" * 10)
+    assert not r.broken
+    r.out(b"z" * 100)  # more than may wait: the recording stops, not the channel
+    assert r.broken and "can't keep up" in caplog.text
+    go.set()
+    record._writer.join()
+    assert r.files is None  # what was waiting is dropped, the files closed
 
 
 def test_the_folder_says_the_channel_with_safe_characters(tmp_path, monkeypatch):

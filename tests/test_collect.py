@@ -17,7 +17,7 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(collect, "_broken", False)
 
     def query(q):
-        collect._queue.join()  # what was written so far is in
+        collect._writer.join()  # what was written so far is in
         return collect.store().db.execute(q).fetchall()
 
     yield query
@@ -98,7 +98,7 @@ def test_a_disk_error_stops_collecting_not_aceclient(db, monkeypatch, caplog):
 
     monkeypatch.setattr(collect.Store, "add", broken)
     collect.index(None, "x")  # no exception
-    collect._queue.join()
+    collect._writer.join()
     assert collect.store() is None
     assert "collecting data stopped" in caplog.text
 
@@ -130,7 +130,7 @@ def test_writes_wait_for_the_disk_in_their_own_thread(db, monkeypatch):
     collect.index(None, "x")  # returns at once, the disk still busy
     assert where == []
     go.set()
-    collect._queue.join()
+    collect._writer.join()
     assert where == ["collect"]
 
 

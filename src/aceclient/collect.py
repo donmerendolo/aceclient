@@ -30,7 +30,6 @@ import contextvars
 import hashlib
 import json
 import logging
-import queue
 import random
 import sqlite3
 import threading
@@ -41,6 +40,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from .config import cfg, state_path
 from .net import hostport
+from .writer import Writer
 
 log = logging.getLogger("ace")
 
@@ -108,13 +108,12 @@ _store = None
 _broken = False
 _opening = threading.Lock()  # the first writes can come from threads at once
 MAX_QUEUE = 10000  # writes waiting for the disk at most: more, and collecting stops
-_queue = queue.Queue(MAX_QUEUE)  # (context, store, method, args) to write
-_writer = None  # the thread that writes them, once started
+_writer = Writer("collect", MAX_QUEUE)
 
 
 def store():
     """The open database, or None: collecting off, or stopped by an error."""
-    global _store, _writer
+    global _store
     if not cfg.collect.enabled or _broken:
         return None
     with _opening:
@@ -129,9 +128,6 @@ def store():
             except (sqlite3.Error, OSError) as e:
                 stop(e)
                 return None
-            if _writer is None:
-                _writer = threading.Thread(target=writer, name="collect", daemon=True)
-                _writer.start()
             log.warning("collecting data on the listed channels in %s", path)
     return _store
 
@@ -142,28 +138,21 @@ def stop(e):
     log.warning("collecting data stopped: %r", e)
 
 
-def write(method, *args):
-    """Never lets collecting break what it watches: queued for the writer, with
-    the caller's context (a probe's rows say so, see source())."""
+def write(method):
+    """Never lets collecting break what it watches: method(store) is run by the
+    writer thread, in order; a disk error there stops collecting."""
     if (s := store()) is None:
         return
-    try:
-        _queue.put_nowait((contextvars.copy_context(), s, method, args))
-    except queue.Full:
-        stop(RuntimeError(f"the disk can't keep up ({MAX_QUEUE} writes waiting)"))
 
-
-def writer():
-    """The one thread that writes, in the order the writes were asked for."""
-    while True:
-        context, s, method, args = _queue.get()
+    def job():
         try:
             if not _broken:
-                context.run(method, s, *args)
+                method(s)
         except (sqlite3.Error, OSError) as e:
             stop(e)
-        finally:
-            _queue.task_done()
+
+    if not _writer.put(job):
+        stop(RuntimeError(f"the disk can't keep up ({MAX_QUEUE} writes waiting)"))
 
 
 def row(table, *values):

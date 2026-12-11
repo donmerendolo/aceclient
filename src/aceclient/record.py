@@ -11,8 +11,10 @@ its last log.record_minutes, in a folder of its own (docs/parones.md).
             pieces.bin      the pieces kept (content + signature), as they came
             out.ts          exactly what went out to the players
 
-Writing never stops the channel: an error (a full disk) ends the recording,
-with a warning, and the channel goes on."""
+Writing never stops the channel: it is done by a thread of its own, in order,
+so a slow disk (a folder shared over 9p) never holds up the event loop; an
+error (a full disk), or more than MAX_WAITING bytes waiting for the disk, ends
+the recording, with a warning, and the channel goes on."""
 
 import contextlib
 import dataclasses
@@ -27,12 +29,15 @@ from importlib.metadata import version
 
 from .config import cfg, state_path
 from .net import hostport
+from .writer import Writer
 
 log = logging.getLogger("ace")
 
 SEGMENT = 60.0  # seconds per segment folder
 PIECE = 0x07
 PIECE_HEADER = 1 + 8 + 8 + 2  # id, index, timestamp, chunk: the data isn't kept
+MAX_WAITING = 64 << 20  # bytes waiting for the disk at most (~30 s of 8 Mbit/s)
+_writer = Writer("record", MAX_WAITING)  # one for every recording
 
 
 def wanted(content_id):
@@ -57,22 +62,14 @@ class Recorder:
         self.segments, self.files, self.seg_start = [], None, None
         self.offset = 0  # bytes in this segment's pieces.bin
         self.broken = False
-        try:
-            os.makedirs(self.dir)
-            with open(os.path.join(self.dir, "transport.acelive"), "wb") as f:
-                f.write(getattr(t, "raw", b""))
-            info = {
-                "aceclient": version("aceclient-p2p"),
-                "content_id": t.content_id,
-                "infohash": t.infohash.hex(),
-                "name": t.name,
-                "settings": dataclasses.asdict(cfg),
-            }
-            with open(os.path.join(self.dir, "info.json"), "w") as f:
-                json.dump(info, f, indent=1, default=str)
-        except OSError as e:
-            self.fail(e)
-            return
+        info = {  # the settings now, not when the thread gets to it
+            "aceclient": version("aceclient-p2p"),
+            "content_id": t.content_id,
+            "infohash": t.infohash.hex(),
+            "name": t.name,
+            "settings": dataclasses.asdict(cfg),
+        }
+        _writer.put(lambda: self.start(getattr(t, "raw", b""), info), 0)
         log.warning(
             "%s: recording it in %s (its last %g min)",
             t.content_id[:8],
@@ -80,9 +77,19 @@ class Recorder:
             cfg.log.record_minutes,
         )
 
+    def start(self, raw, info):
+        try:
+            os.makedirs(self.dir)
+            with open(os.path.join(self.dir, "transport.acelive"), "wb") as f:
+                f.write(raw)
+            with open(os.path.join(self.dir, "info.json"), "w") as f:
+                json.dump(info, f, indent=1, default=str)
+        except OSError as e:
+            self.fail(e)
+
     def fail(self, e):
         self.broken = True
-        self.close()
+        self.shut()
         log.warning("recording stopped: %r", e)
 
     def segment(self, now):
@@ -90,7 +97,7 @@ class Recorder:
         seconds and deleting those older than the minutes kept."""
         if self.files and now - self.seg_start < SEGMENT:
             return self.files
-        self.close()
+        self.shut()
         name = "seg-" + time.strftime("%H%M%S", time.localtime(now))
         path = os.path.join(self.dir, name)
         os.makedirs(path, exist_ok=True)
@@ -106,15 +113,22 @@ class Recorder:
         self.seg_start, self.offset = now, 0
         self.segments.append(path)
         while len(self.segments) > self.keep:
-            # shortcut: deletes on the event loop (a few files, ~1 min of video
-            # each); move to a thread if it ever shows as a hiccup
             shutil.rmtree(self.segments.pop(0), ignore_errors=True)
         return self.files
 
     def write(self, **event):
+        """Queued for the writer thread, with the time it happened."""
         if self.broken:
             return
-        now = time.time()
+        now, data = time.time(), event.get("data")
+        if not _writer.put(lambda: self.store(now, event), 1 + len(data or b"")):
+            self.broken = True
+            log.warning("recording stopped: the disk can't keep up")
+            self.close()
+
+    def store(self, now, event):
+        if self.broken:
+            return
         try:
             data = event.pop("data", None)
             files = self.segment(now)
@@ -151,6 +165,10 @@ class Recorder:
         self.write(kind="log", level=record.levelname, text=record.getMessage())
 
     def close(self):
+        """Once what is waiting is written."""
+        _writer.put(self.shut, 0)
+
+    def shut(self):
         for f in (self.files or {}).values():
             with contextlib.suppress(OSError):
                 f.close()

@@ -11,6 +11,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Cambiado
 
+- Las grabaciones (`log.record`) se escriben en un hilo aparte: un disco lento, como una carpeta compartida por 9p, ya no frena el vídeo. Si no da abasto, la grabación se para con un aviso y el canal sigue.
 - `[collect]`: cada sonda abre el canal como lo haría un espectador (los mismos peers, límites y plazo) y guarda el veredicto: si consiguió una pieza de vídeo o lo que se le habría dicho al espectador. Antes probaba 5 peers al azar de los que da el tracker, y en los canales con muchos peers casi nunca daba con uno que contestara. Los peers que dan la pieza se recuerdan, así que el siguiente espectador arranca antes. `collect.peers` y `collect.listen` ya no se usan: si los tienes en tu `config.toml`, se ignoran con un aviso.
 - Al abrir un canal, los peers que están detrás de la VPN WARP de Cloudflare se prueban los últimos: no aceptan conexiones, y probarlos primero gastaba los primeros intentos. Siguen pudiendo conectarse a nosotros.
 
