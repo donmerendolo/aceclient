@@ -27,6 +27,9 @@ DATA = (ROOT / "docs/img/status.json").read_text("utf-8")
 # the channel's name in each image's language (the log stays in English, as it does)
 NAMES = {"es": "Canal de ejemplo", "en": "Example channel"}
 URL = "http://aceclient.invalid/status"  # never reached: every request is answered here
+# the image's corners: concentric with the cards' (their 8px radius + main's 16px
+# padding), so both curves run parallel; transparent outside them
+RADIUS = 8 + 16
 
 
 def draw(browser, lang, scheme):
@@ -55,9 +58,14 @@ def draw(browser, lang, scheme):
         # drawn before the next refresh: its fetch is not on the page's clock
         page.wait_for_function("now => shown && shown.now === now", arg=snap["now"])
     # as much room below the card as above it: the last card's gap goes
-    page.add_style_tag(content="section:last-of-type { margin-bottom: 0; }")
+    page.add_style_tag(
+        content="section:last-of-type { margin-bottom: 0; }"
+        # no gutter kept for a scrollbar: main on whole pixels, no seam at its edge
+        "html { scrollbar-gutter: auto; } html, body { background: transparent; }"
+        f"main {{ background: var(--bg); border-radius: {RADIUS}px; }}"
+    )
     out = ROOT / f"docs/img/status-{lang}-{scheme}.png"
-    page.locator("main").screenshot(path=out)
+    page.locator("main").screenshot(path=out, omit_background=True)
     # while here: switching language must not move a single cell or figure
     before = boxes(page)
     page.click("#lang")
