@@ -376,23 +376,21 @@ class Swarm:
         outlier = math.ceil(cfg.peers.edge_outlier / self.pace.secs())
         return max(t for t in tops if t <= tops[len(tops) // 2] + outlier)
 
-    def skip_repeat(self, secs):
+    def skip_repeat(self, secs, ends):
         """The output starts leaving out a repeat of `secs` seconds, in the piece
-        going out. Emitters re-send a stretch in one go and then go on where they
-        were (every repeat recorded, all from one channel; one that doesn't is
-        told by the timeline's "overshot"), so the stream should go on about `secs` of stream further: that
-        many pieces at the bytes per second the stream has had (one fewer, in
-        case it is a little before). Once the repeat is out up to there (it comes
-        in one go, announced within a fraction of a second; what goes on comes
-        with the emitter's next burst, seconds later), the pieces in between are
-        skipped, never downloaded: the player gets the stream going on, not the
-        repeat nor the wait to download it. Whether it will be left out: unless
-        the stream's rate isn't known yet, it is, and if the rest of it isn't out
-        within REPEAT_WAIT, it is downloaded after all (see schedule)."""
-        rate = self.out.stream_rate() if hasattr(self.out, "stream_rate") else None
-        if not rate or self.pieces.next is None or self.newest is None:
+        going out. Emitters re-send a stretch in one go, a byte copy, and then go
+        on where they were (every repeat recorded), and the output knows where:
+        `ends` bytes from the start of this piece (Timeline.ends). The piece
+        holding that is where to go on. Once the repeat is out up to there (it
+        comes in one go, announced within a fraction of a second; what goes on
+        comes with the emitter's next burst, seconds later), the pieces in between
+        are skipped, never downloaded: the player gets the stream going on, not
+        the repeat nor the wait to download it. Whether it will be left out: it
+        is, and if the rest of it isn't out within REPEAT_WAIT, it is downloaded
+        after all (see schedule)."""
+        if self.pieces.next is None or self.newest is None:
             return False
-        land = self.pieces.next + round(secs * rate / self.t.content_len) - 1
+        land = self.pieces.next + max(0, ends) // self.t.content_len
         if land > self.newest + 1:  # the rest of the burst not announced yet
             self.skip_wait = (land, time.monotonic() + REPEAT_WAIT)
         elif land > self.pieces.next + 1:

@@ -188,8 +188,9 @@ class Timeline:
     re-sending a stretch, typically after its own source stalled: the same PTS
     and the same first SAME bytes), the repeat is left out
     until the stream gets past where it was: the player sees a pause, which a
-    cushion hides, instead of seconds it already showed. `skip_ahead(seconds)` is
-    told of each repeat as it starts, and says whether the rest of it need not be
+    cushion hides, instead of seconds it already showed. `skip_ahead(seconds, ends)`
+    is told of each repeat as it starts, and where it ends (see `ends`), and says
+    whether the rest of it need not be
     waited for (the swarm skips its pieces, see Swarm.skip_repeat); if not, a
     repeat longer than `max_skip` passes through: leaving it out would starve the
     player. Going back to timestamps never sent (a new source, its own clock)
@@ -234,7 +235,7 @@ class Timeline:
         self.apart = apart * TICKS  # audio this far from the video: reported
         self.max_skip = max_skip * TICKS  # longer repeats aren't left out
         self.pid_switch = pid_switch * TICKS  # video elsewhere this long: follow it
-        self.skip_ahead = skip_ahead or (lambda seconds: False)
+        self.skip_ahead = skip_ahead or (lambda seconds, ends: False)
         self.elsewhere = {}  # other video PID -> first PTS since ours had a frame
         self.apid = None  # the audio PID followed: the first one with a PTS
         self.av_apart = False  # audio and video are apart right now
@@ -243,11 +244,13 @@ class Timeline:
         self.pid = None  # the video PID: the first one whose PES has a PTS
         self.top = None  # newest DTS of the stretch going out
         self.sent = 0  # ticks of stream sent so far, to know what is old
-        self.seen = {}  # PTS -> (self.sent then, start of that frame)
+        # PTS -> (self.sent then, start of that frame, where it went out)
+        self.seen = {}
         self.order = collections.deque()  # (self.sent, PTS) as they went out
         self.dropping = None  # PTS where the repeat being left out started
         self.skipping = False  # and the swarm skips the rest of its pieces
         self.fresh = 0  # frames that went out never sent before (not repeats)
+        self.offset = 0  # bytes passed on so far
         self.tail = b""  # the last bytes passed on
         self.splice = None  # while leaving a repeat out: the tail it should reach
         self.carry = b""  # and the end of what was left out, in case it is split
@@ -266,11 +269,12 @@ class Timeline:
                 start = self.finder.first_sync() or 0  # no keyframe: go on as is
             data, self.finder = self.finder.buf[start:], None
         buf = self.rest + data
-        i = 0
+        i, piece = 0, len(self.rest)  # where this piece's data starts in buf
         if not self.synced:
             i = sync_offset(buf)
             if i is None:  # not yet: hold a little, in case a packet starts there
                 self.rest = buf[-2 * PACKET :]
+                self.offset += max(0, len(buf) - 2 * PACKET)
                 return buf[: -2 * PACKET], []
             self.synced = True
         out, kept_from, events = [], i, []
@@ -302,7 +306,11 @@ class Timeline:
                 found = pes_start(payload(buf[i : i + PACKET])[0])
                 was = self.dropping
                 if found and is_video(found[0]) and self.follow(pid, found[1], events):
-                    events += self.frame(*found[1:])
+                    # where buf's bytes go out, if they do: buf[x] at at + x
+                    at = self.offset + sum(map(len, out)) - kept_from
+                    events += self.frame(
+                        *found[1:], at + i, at + max(kept_from, cut), i - piece
+                    )
                     if was is None and self.dropping is not None:
                         out.append(buf[kept_from : max(kept_from, cut)])
                         tail = (self.tail + b"".join(out))[-TAIL:]
@@ -335,6 +343,7 @@ class Timeline:
             self.splice, self.carry = None, b""
         sent = b"".join(out)
         self.tail = (self.tail + sent)[-TAIL:]
+        self.offset += len(sent)
         return sent, events
 
     def jumped(self):
@@ -386,7 +395,10 @@ class Timeline:
             return [("together", off / TICKS)]
         return []
 
-    def frame(self, pts, dts, start):
+    def frame(self, pts, dts, start, here, end, into):
+        """A video frame starting; `here`: where it goes out if it does, `end`:
+        where what goes out ends if it is a repeat, `into`: bytes into the piece
+        going out its start is."""
         events = []
         if self.dropping is not None:
             if self.was_sent(pts, start):
@@ -407,7 +419,8 @@ class Timeline:
                 if not self.was_sent(pts, start):
                     events.append(("back", d / TICKS))
                 elif self.skip_repeats and (
-                    (skip := self.skip_ahead(-d / TICKS)) or -d <= self.max_skip
+                    (skip := self.skip_ahead(-d / TICKS, self.ends(pts, end, into)))
+                    or -d <= self.max_skip
                 ):
                     self.dropping, self.skipping = pts, skip
                     return [("repeat", -d / TICKS)]
@@ -419,20 +432,28 @@ class Timeline:
                 self.top = dts
         if not self.was_sent(pts, start):
             self.fresh += 1
-        self.remember(pts, dts, start)
+        self.remember(pts, dts, start, here)
         return events
+
+    def ends(self, pts, end, into):
+        """Where in the stream, in bytes from the start of the piece going out, a
+        repeat starting with frame `pts` reaches the tail passed on before it.
+        It is a byte copy, so it reaches it as far from that frame as the tail
+        was from it when it went out; if it isn't, it's a guess. Anything left
+        out in between (an earlier repeat) only brings this closer."""
+        return into + (end - self.seen[pts][2]) - TAIL
 
     def was_sent(self, pts, start):
         entry = self.seen.get(pts)
         return entry is not None and entry[1] == start
 
-    def remember(self, pts, dts, start):
+    def remember(self, pts, dts, start, here):
         if self.top is None:
             self.top = dts
         elif (d := ahead(dts, self.top)) > 0:
             self.sent += d
             self.top = dts
-        self.seen[pts] = (self.sent, start)
+        self.seen[pts] = (self.sent, start, here)
         self.order.append((self.sent, pts))
         while self.order and self.sent - self.order[0][0] > self.keep:
             when, old = self.order.popleft()

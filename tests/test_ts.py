@@ -140,7 +140,7 @@ def test_a_repeat_being_left_out_ends_with_the_new_pid():
 def test_a_long_repeat_is_left_out_when_its_rest_is_skipped():
     told = []
 
-    def skip_ahead(seconds):
+    def skip_ahead(seconds, ends):
         told.append(seconds)
         return seconds > 25  # the swarm skips the rest of this one
 
@@ -156,7 +156,7 @@ def test_a_long_repeat_is_left_out_when_its_rest_is_skipped():
 
 
 def test_a_long_repeat_passes_on_when_its_rest_is_not_skipped():
-    t = Timeline(max_skip=20.0, skip_ahead=lambda seconds: False)
+    t = Timeline(max_skip=20.0, skip_ahead=lambda seconds, ends: False)
     t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(1000)))
     again = b"".join(pes_with_pts(110 + i / 25) for i in range(10))
     out, events = t.feed(again)
@@ -215,3 +215,20 @@ def test_a_repeat_shorter_than_a_second_is_left_out_too():
     new = pes_with_pts(102) + P_SLICE
     out, events = t.feed(repeat + new)
     assert out == new and events == [("repeat", 0.36)]
+
+
+def test_the_swarm_is_told_where_a_repeat_ends():
+    def frame(i):
+        rest = packet(VIDEO_PID, b"frame %d" % i, False)
+        return pes_with_pts(100 + i / 25) + rest
+
+    told = []
+    t = Timeline(skip_ahead=lambda seconds, ends: told.append(ends))
+    stream = PAT + PMT + b"".join(frame(i) for i in range(160))
+    cut = len(PAT + PMT + b"".join(frame(i) for i in range(150))) + 24
+    sent = t.feed(stream[:cut])[0]  # cut off 24 bytes into frame 150
+    piece = stream[len(PAT + PMT + b"".join(frame(i) for i in range(40))) :]
+    t.feed(piece)  # a repeat from frame 40 on, then the rest
+    # the tail passed on before the repeat is right there in the piece
+    (ends,) = told
+    assert piece[ends : ends + 4 * 188] == sent[-4 * 188 :]
