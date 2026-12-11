@@ -224,8 +224,7 @@ def test_unknown_ids_are_kept_across_restarts(monkeypatch, tmp_path):
     clock[0] += res.resolver.mark_unknown(A) + 1
     res.resolver.mark_unknown(A)  # unknown again when asked again: 12 h now
     assert (tmp_path / "unknown.json").exists()
-    again = res.Resolver()  # after a restart
-    again.load_unknown()
+    again = res.Resolver()  # after a restart, the lists not filtered: nothing loads it
     assert again.is_unknown(A) and again.unknown[A][0] == 2
     assert again.missing_transports() == []
     clock[0] += 13 * 3600

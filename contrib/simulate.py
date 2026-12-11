@@ -90,6 +90,10 @@ class Writer:
 
     def __init__(self, remote):
         self.remote = remote
+        self.transport = self  # Peer.send asks whether it is closing
+
+    def is_closing(self):
+        return self.remote.hung_up
 
     def write(self, msg):
         kind = msg[4]

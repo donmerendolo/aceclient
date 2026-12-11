@@ -54,7 +54,7 @@ Casi todos los peers están detrás de NAT: no aceptan conexiones, y si nosotros
 
 Con `[vpn] port_forwarding = true`, aceclient:
 
-- escucha en un puerto local de `vpn.source` y pide a la pasarela de la VPN (`vpn.gateway`, en Proton `10.2.0.1`) por NAT-PMP un puerto público reenviado a ese puerto local; lo renueva cada 45 s. (La guía de Proton pide el puerto interno 1, pero entonces Proton reenvía de verdad al puerto 1, donde no escucha nadie: hay que pedir el puerto donde se escucha);
+- escucha en un puerto local de `vpn.source` y pide a la pasarela de la VPN (`vpn.gateway`, en Proton `10.2.0.1`) por NAT-PMP un puerto público reenviado a ese puerto local; lo renueva a mitad del tiempo que concede la pasarela (aceclient pide 60 s, `vpn.mapping_lifetime`, así que cada 30 s). (La guía de Proton pide el puerto interno 1, pero entonces Proton reenvía de verdad al puerto 1, donde no escucha nadie: hay que pedir el puerto donde se escucha);
 - en ese puerto local atiende solo el protocolo de peers y solo para canales abiertos (mensajes de 2 MB como mucho, como mucho 64 conexiones a medio handshake y `peers.max_peers` por canal);
 - anuncia el puerto público a los trackers, que lo apuntan con la IP de Proton porque los anuncios salen por la VPN.
 

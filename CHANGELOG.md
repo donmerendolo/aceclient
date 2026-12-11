@@ -37,6 +37,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Un peer ya no puede llenar la memoria de aceclient mandando estadísticas (MYINFO) con claves inventadas: solo se guardan las que tienen sentido.
 - Un tracker o servidor que conteste con una respuesta enorme ya no llena la memoria: más de 32 MB se rechaza (el índice de Ace, lo más grande que se descarga, ocupa unos 0,4 MB).
 - Un `.acelive` con tamaños de pieza absurdos (millones de trozos por pieza, o una pieza más pequeña que su firma) se rechaza al abrirlo, en vez de poder colgar el servidor entero en cuanto un peer anunciaba una pieza.
+- Con las listas sin filtrar (lo que viene por defecto), los content ids que ningún servidor conocía se volvían a preguntar todos tras cada reinicio, y el primero que se marcaba de nuevo borraba los demás de `unknown.json`: el fichero solo se leía al filtrar una lista.
 - Ya no salen ráfagas de `socket.send() raised exception.` en el log cuando un peer corta la conexión justo cuando se le piden piezas.
 
 ## [0.3.0] - 2026-12-10

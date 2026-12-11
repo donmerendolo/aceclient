@@ -121,6 +121,7 @@ class Resolver:
         Returns how long that is. Counted once per time it is asked: a second
         answer while it is already marked (the lists and the transport files
         asking at once) doesn't double the wait."""
+        self.load_unknown()  # else the first one written replaces the file's
         with self.lock:
             n, until = self.unknown.get(cid, [0, 0.0])
             if time.time() < until:
@@ -141,6 +142,7 @@ class Resolver:
 
     def is_unknown(self, cid):
         """Known to be unknown, and not yet time to ask again."""
+        self.load_unknown()  # read once: with the lists unfiltered, nothing else does
         entry = self.unknown.get(cid)
         return entry is not None and time.time() < entry[1]
 
