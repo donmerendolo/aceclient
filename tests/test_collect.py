@@ -18,7 +18,12 @@ def db(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg.collect, "db", str(tmp_path / "c.sqlite"))
     monkeypatch.setattr(collect, "_store", None)
     monkeypatch.setattr(collect, "_broken", False)
-    yield lambda q: collect.store().db.execute(q).fetchall()
+
+    def query(q):
+        collect._queue.join()  # what was written so far is in
+        return collect.store().db.execute(q).fetchall()
+
+    yield query
     if collect._store:
         collect._store.db.close()
 
@@ -96,6 +101,7 @@ def test_a_disk_error_stops_collecting_not_aceclient(db, monkeypatch, caplog):
 
     monkeypatch.setattr(collect.Store, "add", broken)
     collect.index(None, "x")  # no exception
+    collect._queue.join()
     assert collect.store() is None
     assert "collecting data stopped" in caplog.text
 
@@ -156,3 +162,21 @@ def test_a_probe_keeps_only_whether_its_piece_was_whole_and_signed():
     f.got_chunk(peer, 7, 1, b"4567")
     f.got_chunk(peer, 7, 0, b"0123")
     assert f.result == ("whole", True) and f.made == 1000.0 and f.bytes() == 10
+
+
+def test_writes_wait_for_the_disk_in_their_own_thread(db, monkeypatch):
+    import threading
+
+    collect.store()
+    where, go = [], threading.Event()
+
+    def slow(*row):
+        go.wait(5)  # a slow disk
+        where.append(threading.current_thread().name)
+
+    monkeypatch.setattr(collect.Store, "add", lambda s, *row: slow(*row))
+    collect.index(None, "x")  # returns at once, the disk still busy
+    assert where == []
+    go.set()
+    collect._queue.join()
+    assert where == ["collect"]

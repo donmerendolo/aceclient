@@ -19,13 +19,16 @@ Raw observations only, in an SQLite file; nothing here decides anything:
   checked against the channel's key, and its time as the emitter stamped it.
   The piece itself is thrown away: only that is kept.
 
-A disk error stops the collecting, with a warning; aceclient goes on."""
+A disk error stops the collecting, with a warning; aceclient goes on. The
+writes are made by a thread of their own, in order: a slow disk never holds up
+the event loop, and so the video."""
 
 import asyncio
 import contextvars
 import hashlib
 import json
 import logging
+import queue
 import random
 import sqlite3
 import struct
@@ -102,11 +105,14 @@ class Store:
 _store = None
 _broken = False
 _opening = threading.Lock()  # the first writes can come from threads at once
+MAX_QUEUE = 10000  # writes waiting for the disk at most: more, and collecting stops
+_queue = queue.Queue(MAX_QUEUE)  # (context, store, method, args) to write
+_writer = None  # the thread that writes them, once started
 
 
 def store():
     """The open database, or None: collecting off, or stopped by an error."""
-    global _store
+    global _store, _writer
     if not cfg.collect.enabled or _broken:
         return None
     with _opening:
@@ -121,6 +127,9 @@ def store():
             except (sqlite3.Error, OSError) as e:
                 stop(e)
                 return None
+            if _writer is None:
+                _writer = threading.Thread(target=writer, name="collect", daemon=True)
+                _writer.start()
             log.warning("collecting data on the listed channels in %s", path)
     return _store
 
@@ -132,13 +141,27 @@ def stop(e):
 
 
 def write(method, *args):
-    """Never lets collecting break what it watches."""
+    """Never lets collecting break what it watches: queued for the writer, with
+    the caller's context (a probe's rows say so, see source())."""
     if (s := store()) is None:
         return
     try:
-        method(s, *args)
-    except (sqlite3.Error, OSError) as e:
-        stop(e)
+        _queue.put_nowait((contextvars.copy_context(), s, method, args))
+    except queue.Full:
+        stop(RuntimeError(f"the disk can't keep up ({MAX_QUEUE} writes waiting)"))
+
+
+def writer():
+    """The one thread that writes, in the order the writes were asked for."""
+    while True:
+        context, s, method, args = _queue.get()
+        try:
+            if not _broken:
+                context.run(method, s, *args)
+        except (sqlite3.Error, OSError) as e:
+            stop(e)
+        finally:
+            _queue.task_done()
 
 
 def source():
