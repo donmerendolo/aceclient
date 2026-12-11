@@ -26,6 +26,7 @@ import time
 from importlib.metadata import version
 
 from .config import cfg, state_path
+from .net import hostport
 
 log = logging.getLogger("ace")
 
@@ -133,7 +134,7 @@ class Recorder:
         body = m[:PIECE_HEADER] if kind == "msg" and m[:1] == bytes([PIECE]) else m
         self.write(
             kind=kind,
-            peer=f"{addr[0]}:{addr[1]}",
+            peer=hostport(addr),
             dir=direction,
             id=m[0] if kind == "msg" and m else None,
             size=len(m),

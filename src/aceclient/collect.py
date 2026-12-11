@@ -33,15 +33,14 @@ import logging
 import queue
 import random
 import sqlite3
-import struct
 import threading
 import time
 import zlib
 
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from .bencode import bdecode
 from .config import cfg, state_path
+from .net import hostport
 
 log = logging.getLogger("ace")
 
@@ -167,12 +166,17 @@ def writer():
             _queue.task_done()
 
 
+def row(table, *values):
+    """One row added to a table, by the writer thread."""
+    write(lambda s: s.add(table, *values))
+
+
 def source():
     return "probe" if probing.get() else "channel"
 
 
 def addrs(peers):
-    return json.dumps([f"{p[0]}:{p[1]}" for p in peers])
+    return json.dumps([hostport(p) for p in peers])
 
 
 # the hooks: one line where each thing is seen
@@ -180,11 +184,7 @@ def addrs(peers):
 
 def index(raw, error=None):
     if raw is None:
-        write(
-            lambda s: s.add(
-                "index_snapshots", time.time(), error[:MAX_TEXT], None, None
-            )
-        )
+        row("index_snapshots", time.time(), error[:MAX_TEXT], None, None)
     else:
         write(lambda s: s.text(("index",), "index_snapshots", raw, None))
 
@@ -220,300 +220,35 @@ def transport(t):
 
 
 def announce(infohash, tracker, secs, peers, error=None):
-    write(
-        lambda s: s.add(
-            "announces",
-            time.time(),
-            infohash.hex(),
-            source(),
-            tracker,
-            round(secs, 3),
-            error and error[:MAX_TEXT],
-            None if peers is None else addrs(peers),
-        )
+    row(
+        "announces",
+        time.time(),
+        infohash.hex(),
+        source(),
+        tracker,
+        round(secs, 3),
+        error and error[:MAX_TEXT],
+        None if peers is None else addrs(peers),
     )
 
 
 def pex(infohash, sender, peers):
-    write(
-        lambda s: s.add(
-            "pex",
-            time.time(),
-            infohash.hex(),
-            source(),
-            f"{sender[0]}:{sender[1]}",
-            addrs(peers),
-        )
-    )
+    row("pex", time.time(), infohash.hex(), source(), hostport(sender), addrs(peers))
 
 
 def node(swarm, peer, nt):
-    write(
-        lambda s: s.add(
-            "nodes",
-            time.time(),
-            swarm.t.infohash.hex(),
-            source(),
-            f"{peer[0]}:{peer[1]}",
-            nt,
-        )
-    )
+    row("nodes", time.time(), swarm.t.infohash.hex(), source(), hostport(peer), nt)
 
 
 def channel(t, opened, video_after, end):
-    write(
-        lambda s: s.add(
-            "channels",
-            opened,
-            time.time(),
-            t.content_id,
-            t.infohash.hex(),
-            video_after,
-            end,
-        )
-    )
-
-
-# the probes
-
-
-class Heard:
-    """What one peer said while listened to: counts and the values that move,
-    every one bounded (a peer can send anything)."""
-
-    def __init__(self):
-        self.counts, self.handshake, self.bitfield = {}, None, None
-        self.have = {"n": 0, "lo": None, "hi": None}
-        self.myinfo = {"n": 0, "first_r": None, "last_r": None}
-        self.last_piece = {"n": 0, "first": None, "last": None}
-
-    def take(self, m):
-        k = m[0]
-        self.counts[k] = self.counts.get(k, 0) + 1
-        try:
-            if k == 4 and len(m) >= 9:  # HAVE
-                (i,) = struct.unpack(">Q", m[1:9])
-                h = self.have
-                h["n"] += 1
-                h["lo"] = i if h["lo"] is None else min(h["lo"], i)
-                h["hi"] = i if h["hi"] is None else max(h["hi"], i)
-            elif k == 5 and len(m) >= 13 and self.bitfield is None:  # BITFIELD
-                first, count = struct.unpack(">QI", m[1:13])
-                bits = m[13:]
-                n = min(count, len(bits) * 8)
-                got = [i for i in range(n) if bits[i >> 3] & (0x80 >> (i & 7))]
-                self.bitfield = {
-                    "first": first,
-                    "count": count,
-                    "n": len(got),
-                    "lo": first + got[0] if got else None,
-                    "hi": first + got[-1] if got else None,
-                }
-            elif k == 0x0B and len(m) < 4096:  # MYINFO
-                info = bdecode(m[1:])
-                r = info.get(b"r") if isinstance(info, dict) else None
-                self.myinfo["n"] += 1
-                if isinstance(r, int):
-                    self.myinfo["last_r"] = r
-                    if self.myinfo["first_r"] is None:
-                        self.myinfo["first_r"] = r
-            elif k == 0x14 and len(m) > 2 and m[1] == 0 and len(m) < 1 << 16:
-                hs = bdecode(m[2:])
-                if isinstance(hs, dict):
-                    self.handshake = {
-                        key: hs.get(key.encode())
-                        for key in ("nt", "lsp", "v", "p")
-                        if isinstance(hs.get(key.encode()), int)
-                    }
-            elif (
-                k == 0x24 and len(m) >= 44 and m[43] == 4
-            ):  # BROADCAST_V2: LAST_PIECE_V2
-                lp = self.last_piece
-                lp["n"] += 1
-                lp["last"] = m[1:].hex()[:MAX_TEXT]
-                if lp["first"] is None:
-                    lp["first"] = lp["last"]
-        except (ValueError, IndexError, TypeError, RecursionError, struct.error):
-            pass  # kept as counted, not decoded
-
-
-class Ear:
-    """A probe swarm's recorder (the hook peer.py calls for every message)."""
-
-    def __init__(self):
-        self.heard = {}  # addr -> Heard
-
-    def wire(self, addr, way, data, kind=None):
-        if way == "in" and kind is None and data:
-            self.heard.setdefault(addr, Heard()).take(data)
-
-    def piece(self, *args):
-        pass
-
-
-class Fetch:
-    """The one piece a probe asks for: its chunks go here instead of the swarm's
-    Pieces (which the rest of the swarm still reads), assembled, checked and
-    thrown away."""
-
-    def __init__(self, t):
-        self.t, self.peer, self.idx, self.parts = t, None, None, {}
-        self.made = self.started = self.finished = self.result = None
-
-    def ask(self, peer, idx):
-        from .peer import Peer
-
-        self.peer, self.idx, self.started = peer, idx, time.monotonic()
-        Peer.request(peer, idx)  # the real one: a probe's peers ask for nothing
-
-    def got_chunk(self, peer, idx, chunk, data, ts=0.0):
-        t = self.t
-        size = min(t.chunk_len, t.piece_len - chunk * t.chunk_len)
-        if peer is not self.peer or idx != self.idx or self.result:
-            return False
-        if not 0 <= chunk < t.n_chunks or len(data) != size:
-            return False
-        self.parts[chunk] = data
-        peer.got_bytes += len(data)  # what remember() keeps good peers by
-        if self.made is None:
-            self.made = ts
-        if len(self.parts) == t.n_chunks:
-            piece = b"".join(self.parts[c] for c in range(t.n_chunks))
-            self.parts = {}
-            peer.forget(idx)
-            self.result = ("whole", t.verify(piece))
-            self.finished = time.monotonic()
-        return False
-
-    def bytes(self):
-        return (
-            sum(map(len, self.parts.values())) if not self.result else self.t.piece_len
-        )
-
-
-def probe_swarm(t):
-    """A channel's own swarm, so it connects as a viewer's would: the same peers
-    (remembered ones, PEX first, incoming ones), limits, retries and deadline.
-    But it asks for nothing but its Fetch's one piece, and plays nothing."""
-    from .channel import Output
-    from .peer import Peer
-    from .swarm import Swarm
-
-    class Quiet(Peer):
-        def request(self, *args, **kwargs):
-            pass
-
-        async def run(self, incoming=None):
-            start, ended = time.monotonic(), "closed by the peer"
-            try:
-                await super().run(incoming)
-            except asyncio.CancelledError:
-                ended = "probe over" + ("" if self.since else ", still connecting")
-                raise
-            except Exception as e:  # whatever it was, it is data
-                ended = repr(e)[:MAX_TEXT]
-                raise
-            finally:
-                if incoming is not None:
-                    ended = f"incoming, {ended}"
-                heard(sw, self.addr, round(time.monotonic() - start, 3), ended)
-
-    sw = Swarm(t, [], Output(t.content_id[:8]))
-    sw.peers.new_peer = lambda addr, incoming: Quiet(sw, addr, incoming)
-    sw.recorder = Ear()
-    sw.fetch = Fetch(t)
-    sw.pieces.got_chunk = sw.fetch.got_chunk
-    sw.schedule = lambda: ask_newest(sw)
-    # the channel's own verdict (no video in time...), or the probe is done
-    sw.dead = lambda now: "got its piece" if sw.fetch.result else Swarm.dead(sw, now)
-    return sw
-
-
-def ask_newest(sw):
-    """Once a connected peer announces a piece (HAVE), ask it for the newest one
-    announced, whole; another peer if that one leaves without it."""
-    f = sw.fetch
-    if f.result or (f.peer and sw.connected.get(f.peer.addr) is f.peer):
-        return
-    newest = [
-        (h.have["hi"], a)
-        for a, h in sw.recorder.heard.items()
-        if h.have["n"] and getattr(sw.connected.get(a), "since", None) is not None
-    ]
-    if newest:
-        idx, addr = max(newest)
-        f.parts = {}
-        f.ask(sw.connected[addr], idx)
-
-
-def write_fetch(sw):
-    f = sw.fetch
-    if f.peer is None:
-        return
-    ended, good = f.result or ("not whole in time", None)
-    write(
-        lambda s: s.add(
-            "pieces",
-            time.time(),
-            sw.t.infohash.hex(),
-            f"{f.peer.addr[0]}:{f.peer.addr[1]}",
-            f.idx,
-            f.made,
-            good,
-            round((f.finished or time.monotonic()) - f.started, 3),
-            f.bytes(),
-            ended,
-        )
-    )
-
-
-def heard(sw, addr, secs, ended):
-    """One peer of a probe, once it is gone: what it said."""
-    h = sw.recorder.heard.get(addr, Heard())
-    write(
-        lambda s: s.add(
-            "probes",
-            time.time(),
-            sw.t.infohash.hex(),
-            f"{addr[0]}:{addr[1]}",
-            secs,
-            ended,
-            json.dumps(h.handshake),
-            json.dumps(h.bitfield),
-            json.dumps(h.have),
-            json.dumps(h.myinfo),
-            json.dumps(h.last_piece),
-            json.dumps({hex(k): n for k, n in h.counts.items()}),
-        )
-    )
-
-
-async def probe(cid):
-    """One channel, opened as for a viewer, until its first piece comes or it
-    gets the verdict a viewer would."""
-    from .listen import swarms
-    from .swarm import ChannelDead
-    from .transport import load_source
-
-    probing.set(True)
-    t = await asyncio.to_thread(load_source, cid)  # kept: no request (see run)
-    if t.infohash in swarms:  # open for a viewer: what it sees is kept already
-        return
-    transport(t)
-    sw, start = probe_swarm(t), time.monotonic()
-    try:
-        await sw.run()
-    except ChannelDead as e:
-        verdict = str(e)[:MAX_TEXT]
-    write_fetch(sw)
-    write(
-        lambda s: s.add(
-            "verdicts",
-            time.time(),
-            t.infohash.hex(),
-            round(time.monotonic() - start, 3),
-            verdict,
-        )
+    row(
+        "channels",
+        opened,
+        time.time(),
+        t.content_id,
+        t.infohash.hex(),
+        video_after,
+        end,
     )
 
 
@@ -565,16 +300,14 @@ async def scrapes():
                 counts = json.dumps({ih.hex(): list(n) for ih, n in got.items()})
             except Exception as e:  # noqa: BLE001 - no answer is data too
                 error = repr(e)[:MAX_TEXT]
-            write(
-                lambda s, b=batch, st=start, c=counts, er=error: s.add(
-                    "scrapes",
-                    st,
-                    url,
-                    round(time.time() - st, 3),
-                    er,
-                    json.dumps([ih.hex() for ih in b]),
-                    c,
-                )
+            row(
+                "scrapes",
+                start,
+                url,
+                round(time.time() - start, 3),
+                error,
+                json.dumps([ih.hex() for ih in batch]),
+                counts,
             )
             await asyncio.sleep(1)  # one packet a second to each tracker at most
 
@@ -593,6 +326,7 @@ async def probes():
     seconds: a steady trickle, not a burst."""
     from . import playlist
     from .index import live_index  # they import this module
+    from .probe import probe
 
     loop = asyncio.get_running_loop()
     tasks = set()

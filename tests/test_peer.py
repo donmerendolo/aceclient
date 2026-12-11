@@ -2,6 +2,7 @@ import struct
 import time
 from types import SimpleNamespace
 
+import fake
 import pytest
 
 from aceclient.bencode import bencode
@@ -10,7 +11,7 @@ from aceclient.peer import BITFIELD, HAVE, INTERESTED, MYINFO, PING, Peer, pex_p
 
 
 def peer(bitrate=100_000):
-    swarm = SimpleNamespace(t=SimpleNamespace(bitrate=bitrate, n_chunks=32))
+    swarm = SimpleNamespace(t=fake.transport(bitrate=bitrate, n_chunks=32))
     p = Peer(swarm, ("192.0.2.1", 8621))
     p.sent = []
     p.send = lambda kind, payload: p.sent.append((kind, payload))

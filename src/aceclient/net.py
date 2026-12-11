@@ -23,6 +23,17 @@ MAX_BODY = (
 USER_AGENT = "Mozilla/5.0 (Linux) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/75.0.1233.67 Safari/537.36"
 
 
+def hostport(addr):
+    """("1.2.3.4", 8621) -> "1.2.3.4:8621", as peers are written down."""
+    return f"{addr[0]}:{addr[1]}"
+
+
+def addr_of(text):
+    """The other way: "1.2.3.4:8621" -> ("1.2.3.4", 8621)."""
+    host, _, port = text.rpartition(":")
+    return host, int(port)
+
+
 def source():
     return (cfg.vpn.source, 0) if cfg.vpn.source else None
 

@@ -14,6 +14,7 @@ import time
 from . import collect
 from .config import cfg, state_path, write_atomic
 from .listen import listener
+from .net import addr_of, hostport
 from .peer import Closed, Duplicate
 from .trackers import announce, usable
 
@@ -59,11 +60,6 @@ def good_peers():
             except (OSError, ValueError) as e:
                 log.warning("ignoring %s: %r", path, e)
     return _good_peers
-
-
-def addr_of(text):
-    host, _, port = text.rpartition(":")
-    return host, int(port)
 
 
 def behind_warp(addr):
@@ -155,7 +151,7 @@ class Connections:
         if not best:
             return
         key, peers = self.t.infohash.hex(), good_peers()
-        new = [f"{p.addr[0]}:{p.addr[1]}" for p in best]
+        new = [hostport(p.addr) for p in best]
         old = [a for a in peers.pop(key, []) if a not in new]
         peers[key] = (new + old)[: cfg.peers.remember]  # last written goes last
         while len(peers) > cfg.peers.remember_channels:

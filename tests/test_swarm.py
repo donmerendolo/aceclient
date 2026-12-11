@@ -2,6 +2,7 @@ import struct
 import time
 from types import SimpleNamespace
 
+import fake
 import pytest
 
 from aceclient.bencode import bdecode, bencode
@@ -9,17 +10,7 @@ from aceclient.config import cfg
 from aceclient.peer import EXTEND, PIECE, Peer
 from aceclient.swarm import HANDSHAKE_STATS, Phase, Swarm
 
-# 1 s per piece (content_len / bitrate); a piece: 8 bytes of video + 4 of signature
-T = SimpleNamespace(
-    infohash=bytes(20),
-    content_id="ab" * 20,
-    content_len=8,
-    bitrate=8,
-    piece_len=12,
-    chunk_len=4,
-    n_chunks=3,
-    verify=lambda piece: True,
-)
+T = fake.transport()
 
 
 def test_myinfo_and_handshake_come_from_the_same_stats():

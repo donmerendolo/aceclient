@@ -38,10 +38,11 @@ Código en `src/aceclient/`:
 | `playlist.py` | listas M3U filtradas a los canales vivos |
 | `resolver.py` | resolución de los content ids de las listas, compartida entre todas: caché, pausas y transportes en segundo plano |
 | `status.py` | la página `/status`: los eventos y datos en vivo de cada canal |
-| `collect.py` | recoger datos de los canales de las listas (`[collect]`): índice, listas, trackers, PEX, canales abiertos y sondas a sus peers |
+| `collect.py` | recoger datos de los canales de las listas (`[collect]`): índice, listas, trackers, PEX, canales abiertos, y cuándo lanzar las sondas |
+| `probe.py` | una sonda de `[collect]`: el canal abierto como para un espectador (un `Swarm` que solo pide una pieza), lo que dice cada peer y el veredicto |
 | `record.py` | grabar un canal para depurar (`log.record`): mensajes, piezas, salida y log |
 | `ts.py` | MPEG-TS: primer fotograma clave, repeticiones del emisor y saltos de tiempo |
-| `net.py` | dirección de salida (`vpn.source`) y HTTP/UDP para trackers, resolución e índice |
+| `net.py` | dirección de salida (`vpn.source`), HTTP/UDP para trackers, resolución e índice, y las direcciones como texto (`hostport`, `addr_of`) |
 | `bencode.py` | bencode |
 
 Las imágenes de `/status` del principio de los READMEs (`docs/img/status-*.png`, en español e inglés, tema claro y oscuro) salen de la página real (`status.html`) con datos inventados (`docs/img/status.json`). Si cambias la página, vuelve a generarlas:

@@ -17,6 +17,7 @@ from .bencode import bencode
 from .config import ago, cfg
 from .connections import Connections
 from .listen import listener, swarms
+from .net import hostport
 from .pace import Pace
 from .peer import Peer
 from .schedule import Pieces
@@ -109,6 +110,8 @@ MOVES = {
 
 
 class Swarm:
+    peer_class = Peer  # a probe's peers are another (probe.py)
+
     def __init__(self, transport, peers, out):
         self.t, self.out = transport, out
         self.recorder = None  # the channel's recording, if any (record.py)
@@ -126,7 +129,7 @@ class Swarm:
         self.peers = Connections(
             transport,
             peers,
-            lambda addr, incoming: Peer(self, addr, incoming),
+            lambda addr, incoming: self.peer_class(self, addr, incoming),
             lambda: self.upload.rechoke(),
         )
         self.connected = self.peers.connected  # the same dict, for every part
@@ -588,7 +591,7 @@ class Swarm:
             "known": len(self.peers.known),
             "peers": [
                 {
-                    "addr": f"{p.addr[0]}:{p.addr[1]}",
+                    "addr": hostport(p.addr),
                     "emitter": p.is_emitter,
                     "incoming": p.incoming,
                     "choked": p.choked,

@@ -1,6 +1,8 @@
 import math
 from types import SimpleNamespace
 
+import fake
+
 from aceclient.config import cfg
 from aceclient.schedule import Pieces
 
@@ -133,10 +135,7 @@ def test_the_window_covers_the_cushion_at_the_measured_pace():
 def test_losing_to_a_bad_piece_is_not_being_slow():
     from aceclient.peer import Peer
 
-    t = SimpleNamespace(
-        piece_len=12, chunk_len=4, n_chunks=3, content_len=8, content_id="ab" * 20
-    )
-    t.verify = lambda piece: False  # its signature doesn't check out
+    t = fake.transport(verify=lambda piece: False)  # its signature doesn't check out
     swarm = SimpleNamespace(t=t)
     p, other = Peer(swarm, ("p", 1)), Peer(swarm, ("other", 1))
     s = Pieces(t, {p.addr: p, other.addr: other}, lambda: 1.0, lambda *a: None)
@@ -150,10 +149,7 @@ def test_losing_to_a_bad_piece_is_not_being_slow():
 def bad_piece_setup():
     from aceclient.peer import Peer
 
-    t = SimpleNamespace(
-        piece_len=12, chunk_len=4, n_chunks=3, content_len=8, content_id="ab" * 20
-    )
-    t.verify = lambda piece: b"bad" not in piece
+    t = fake.transport(verify=lambda piece: b"bad" not in piece)
     swarm = SimpleNamespace(t=t)
     p, q = Peer(swarm, ("10.0.0.1", 1)), Peer(swarm, ("10.0.0.2", 1))
     banned = []
