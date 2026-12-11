@@ -15,7 +15,7 @@ All three must pass. CI runs the same on Linux, Windows and macOS: no POSIX-only
 
 - One test file per module: `src/aceclient/swarm.py` is tested in `tests/test_swarm.py`.
 - New logic that branches, loops or parses gets a test. A bug fix gets the test that would have caught it.
-- `config.example.toml` must list exactly the defaults in `config.py` (`tests/test_config.py` checks it). A new setting goes in both, and in the docs page that owns its topic. A renamed or removed one goes in `RENAMED` / `REMOVED` in `config.py`, so old config files keep loading with a warning, and `contrib/prune_config.py` can fix them.
+- `config.example.toml` (comments in Spanish) and `config.example.en.toml` (the same, in English) must list exactly the defaults in `config.py` (`tests/test_config.py` checks it). A new setting goes in all three, with the same comment in both languages, and in the docs page that owns its topic. A renamed or removed one goes in `RENAMED` / `REMOVED` in `config.py`, so old config files keep loading with a warning, and `contrib/prune_config.py` can fix them.
 
 ## The lab is the user's to start
 

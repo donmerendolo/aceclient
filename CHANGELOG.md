@@ -4,6 +4,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+### Cambiado
+
+- `config.example.toml` tiene ahora los comentarios en español. El mismo fichero en inglés es `config.example.en.toml`. Los nombres de las opciones no cambian.
+
 ### Seguridad
 
 - Un fichero de canal (`.acelive`) hecho a propósito, con listas anidadas miles de veces, se tomaba por una caída de los servidores de resolución: se pausaba la resolución de todos los content ids, una y otra vez. Ahora es un fichero inválido, como cualquier otro.

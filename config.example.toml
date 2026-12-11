@@ -1,282 +1,310 @@
-# aceclient settings. Use with: aceclient -c config.toml
-# Every key is optional; these are the defaults. Command-line flags win over the file.
-# The file is re-read when it changes: values apply from their next use (next channel,
-# next tracker round, next request...) without restarting, except server.port and
-# server.bind, which need a restart.
+# Configuración de aceclient. Se usa con: aceclient -c config.toml
+# (El mismo fichero con los comentarios en inglés: config.example.en.toml.)
+# Ninguna opción es obligatoria; estos son los valores por defecto. Los flags de
+# la línea de comandos mandan sobre el fichero.
+# El fichero se vuelve a leer cuando cambia: cada valor se aplica la próxima vez
+# que se usa (el próximo canal, la próxima ronda de trackers, la próxima
+# petición...) sin reiniciar, salvo server.port y server.bind, que necesitan
+# reiniciar.
 
 [server]
-# HTTP server port (like --http); 0: no server
+# puerto del servidor HTTP (como --http); 0: sin servidor
 port = 0
-# 0.0.0.0 to allow LAN/Docker
+# 0.0.0.0 para aceptar conexiones de la LAN o de Docker
 bind = "127.0.0.1"
-# 503 at once for channels missing from Ace's index
+# 503 en el acto para los canales que no están en el índice de Ace
 require_listed = false
-# seconds a channel keeps downloading after its last viewer leaves
+# segundos que un canal sigue descargando después de que se vaya su último
+# espectador
 idle_close = 30.0
-# /status (a page with what each open channel is doing): log lines kept per
-# channel, closed channels still shown, and seconds between page refreshes
+# /status (una página con lo que hace cada canal abierto): líneas de log que se
+# guardan por canal, canales cerrados que se siguen mostrando, y segundos entre
+# actualizaciones de la página
 status_events = 200
 status_closed = 10
 status_refresh = 2.0
-# seconds a peer that left stays listed, dimmed, in /status: the rows below
-# don't move at once, and you see who left
+# segundos que un peer que se fue sigue en /status, atenuado: las filas de
+# debajo no se mueven de golpe, y se ve quién se fue
 status_gone = 30.0
 
 [stream]
-# player opened when the output is a terminal (like --player); it reads the stream
-# from its stdin, usually with "-". "": the first of mpv, vlc and ffplay found.
-# E.g. "vlc --fullscreen -" or, on Windows, '"C:\Program Files\mpv\mpv.exe" -'
+# reproductor que se abre cuando la salida es un terminal (como --player); lee
+# el stream de su entrada estándar, normalmente con "-". "": el primero que se
+# encuentre de mpv, vlc y ffplay.
+# Por ejemplo "vlc --fullscreen -" o, en Windows, '"C:\Program Files\mpv\mpv.exe" -'
 player = ""
-# seconds behind the newest piece to start playing
+# segundos por detrás de la pieza más nueva a los que se empieza a reproducir
 start_behind = 8.0
-# no video this long after opening: give up (503)
+# sin vídeo tanto tiempo después de abrir: se abandona (503)
 start_deadline = 20.0
-# no video for this long once playing: channel is dead
+# sin vídeo tanto tiempo una vez reproduciendo: el canal está muerto
 dead_after = 60.0
-# skip a piece nobody has after this long
+# una pieza que nadie tiene se salta pasado este tiempo
 stall_skip = 6.0
-# no progress at all for this long: jump to the live edge
+# sin ningún avance tanto tiempo: salto al borde en directo
 stall_resync = 15.0
-# seconds of video a viewer may have waiting before it is dropped (one that
-# reads nothing for dead_after seconds is dropped too)
+# segundos de vídeo que un espectador puede tener pendientes antes de que se le
+# corte (también se corta al que no lee nada durante dead_after segundos)
 viewer_backlog = 120.0
-# leave out stretches the emitter re-sends (the player pauses instead of
-# showing them again); false: pass them on, only log them
+# quitar los tramos que el emisor vuelve a mandar (el reproductor se para en vez
+# de mostrarlos otra vez); false: pasarlos tal cual, solo anotarlos en el log
 skip_repeats = true
-# seconds of stream sent that are remembered, to recognise a repeat
+# segundos de lo enviado que se recuerdan, para reconocer una repetición
 repeat_memory = 300.0
-# timestamps jumping ahead more than this (seconds) are logged as a gap
+# saltos hacia delante de las marcas de tiempo mayores que esto (segundos) se
+# anotan en el log como hueco
 timestamp_gap = 5.0
-# audio timestamps this many seconds from the video's are logged: the
-# stream itself has audio from one moment and video from another
+# marcas de tiempo del audio a tantos segundos de las del vídeo se anotan: el
+# propio stream trae el audio de un momento y el vídeo de otro
 av_apart = 3.0
-# seconds after the first data to wait for a video keyframe to start at
+# segundos que se espera, desde los primeros datos, a un fotograma clave de
+# vídeo por el que empezar
 keyframe_wait = 2.0
-# bytes a viewer may wait on before its first byte (no MPEG-TS: give up)
+# bytes que un espectador puede esperar antes de su primer byte (sin MPEG-TS:
+# se abandona)
 max_start_bytes = 16777216
-# seconds of stream timestamps needed to measure the real pace
+# segundos de marcas de tiempo del stream que hacen falta para medir el ritmo
+# real
 pace_span = 2.0
-# pieces the source made longer ago than this (seconds, by its clock and
-# ours) are not live video, and aren't played (0: no limit). It trusts the
-# emitter's clock: the one measured was within 0.1 s of ours
+# piezas que la fuente hizo hace más de esto (segundos, según su reloj y el
+# nuestro) no son vídeo en directo y no se reproducen (0: sin límite). Se fía
+# del reloj del emisor: el que se midió iba a menos de 0,1 s del nuestro
 max_age = 600.0
-# seconds the first video may wait for that measurement
+# segundos que el primer vídeo puede esperar a esa medida
 pace_wait = 3.0
-# the pace keeps being measured, over this many seconds of the source's own
-# clock (time over pieces made: a burst and the pause before it average out)
+# el ritmo se sigue midiendo, sobre tantos segundos del reloj de la propia
+# fuente (tiempo entre piezas hechas: una ráfaga y la pausa de antes se
+# compensan)
 pace_window = 60.0
-# output gaps shorter than this (or 3 pieces) are jitter, not stalls
+# huecos en la salida más cortos que esto (o que 3 piezas) son variaciones
+# normales, no parones
 stall_min = 2.0
-# seconds after reconnecting in which a jump of the live edge means the
-# old connections were stale
+# segundos después de reconectar en los que un salto del borde en directo
+# significa que las conexiones viejas estaban obsoletas
 reconnect_window = 5.0
-# live edge stuck on every peer: reconnect to this many first (those we get
-# most from); only if they come back further on are the rest reconnected
+# el borde en directo parado en todos los peers: primero se reconecta a estos
+# (de los que más recibimos); solo si vuelven más adelante se reconecta al
+# resto
 reconnect_probe = 2
 
 [peers]
-# ["host:port", ...] tried on every channel
+# ["host:puerto", ...] que se prueban en todos los canales
 extra = []
-# established connections
+# conexiones establecidas
 max_peers = 20
-# connection attempts in flight
+# intentos de conexión en curso
 max_connecting = 60
 connect_timeout = 4.0
-# TCP up but no handshake this long: give up (real peers answer in
-# under 1 s; some VPNs accept connections to unreachable peers)
+# TCP abierto pero sin handshake tanto tiempo: se abandona (los peers de
+# verdad contestan en menos de 1 s; algunas VPN aceptan conexiones a peers
+# inalcanzables)
 handshake_timeout = 5.0
-# wait before retrying a peer that failed
+# espera antes de reintentar un peer que falló
 retry_after = 30.0
-# chunk requests outstanding per peer (the engine uses 50)
+# peticiones de trozos pendientes por peer (el engine usa 50)
 max_inflight = 50
-# give a requested piece to another peer after this
+# una pieza pedida se pide a otro peer pasado este tiempo
 request_timeout = 10.0
-# pieces are shared out as the official engine does: each peer gets them
-# in proportion to how fast it has been delivering lately.
-# seconds a peer's delivery speed is measured over
+# las piezas se reparten como en el engine oficial: cada peer recibe peticiones
+# en proporción a lo rápido que ha entregado últimamente.
+# segundos sobre los que se mide la velocidad de entrega de un peer
 rate_window = 5.0
-# seconds of a peer's speed kept requested from it: enough to cover the time
-# a request takes to come back; more leaves pieces stuck on a peer that slows
-# down. The pieces requested ahead of the playhead are start_behind + this
+# segundos de la velocidad de un peer que se le mantienen pedidos: lo justo para
+# cubrir lo que tarda en volver una petición; más deja piezas atascadas en un
+# peer que se frena. Las piezas pedidas por delante de la reproducción son
+# start_behind + esto
 backlog = 2.0
-# pieces any peer may have requested (new ones included, to measure them)
+# piezas que puede tener pedidas cualquier peer (también los nuevos, para
+# medirlos)
 min_pieces = 1
-# chunk requests any peer may have out at once; past it, as many as it
-# delivers in `backlog` seconds (up to max_inflight). What is still to come
-# from a peer also delays its news (HAVE, MYINFO), which travels behind it
+# peticiones de trozos que puede tener pendientes a la vez cualquier peer; a
+# partir de ahí, tantas como entrega en `backlog` segundos (hasta
+# max_inflight). Lo que aún tiene que llegar de un peer también retrasa sus
+# noticias (HAVE, MYINFO), que viajan detrás
 min_inflight = 2
-# the piece due next, after urgent_min seconds, is asked of a second peer
-# too (first in its queue) when what is left of it would take urgent_factor
-# times longer on its peer than on the best other one, or it is taking that
-# many times longer than its peer usually does; the later one is cancelled
+# la pieza que toca, pasados urgent_min segundos, se pide también a un segundo
+# peer (al principio de su cola) cuando lo que falta de ella tardaría
+# urgent_factor veces más en su peer que en el mejor de los otros, o lleva ya
+# tantas veces más de lo que su peer suele tardar; la que llegue después se
+# cancela
 urgent_factor = 2.0
 urgent_min = 0.5
-# a peer too slow this many times in a row (timed out, or beaten to a
-# piece) is hung up on, if other peers have pieces; 0: never
+# un peer demasiado lento tantas veces seguidas (se le acabó el plazo, o otro
+# le ganó una pieza) se cuelga, si otros peers tienen piezas; 0: nunca
 kick_slow = 10
-# retry interval for peers we hung up on to reconnect
+# cada cuánto se reintenta que vuelvan a conectar los peers que colgamos
 rejoin_every = 3.0
-# longest wait before retrying a peer that never answers
+# espera máxima antes de reintentar un peer que nunca contesta
 max_retry_wait = 600.0
-# good peers kept per channel (peers.json in the state directory)
+# peers buenos que se guardan por canal (peers.json, en el directorio de estado)
 remember = 8
-# channels peers.json keeps peers for
+# canales de los que peers.json guarda peers
 remember_channels = 500
-# seconds a peer's newest piece may be behind the newest one it says
-# exists; further, it is watching in time shift: still downloaded from,
-# but not used to tell where the live edge is
+# segundos que la pieza más nueva de un peer puede ir por detrás de la más
+# nueva que dice que existe; más, y está viendo en diferido: se le sigue
+# descargando, pero no cuenta para saber dónde está el borde en directo
 lagging = 60.0
-# and it counts again once back under this many seconds (so it doesn't flip)
+# y vuelve a contar cuando baja de tantos segundos (para que no vaya y venga)
 lagging_back = 45.0
-# ignore HAVE claims this many seconds beyond what most peers report
+# se ignoran los HAVE que van tantos segundos por delante de lo que dicen la
+# mayoría de peers
 edge_outlier = 30.0
-# largest peer message accepted, bytes
+# mensaje de un peer más grande que se acepta, en bytes
 max_message = 2097152
-# pieces a peer may say it has (BITFIELD and HAVE)
+# piezas que un peer puede decir que tiene (BITFIELD y HAVE)
 max_bitfield = 65536
-# peers PING every ~10 s; more often than this is abuse
+# los peers mandan PING cada ~10 s; más a menudo que esto es un abuso
 min_ping_interval = 5.0
-# incoming connections still sending their handshake
+# conexiones entrantes que aún están mandando su handshake
 max_incoming_handshakes = 64
-# seconds between the keep-alives we send
+# segundos entre los keep-alive que mandamos
 keepalive = 30.0
-# a peer that sends nothing this long is dropped
+# un peer que no manda nada en tanto tiempo se descarta
 read_timeout = 120.0
 
 [trackers]
-# tracker URLs announced on every channel, besides the channel's own
+# URLs de trackers a los que se anuncia cada canal, además de los del propio
+# canal
 extra = []
-# seconds per UDP attempt
+# segundos por intento UDP
 timeouts = [2.0, 3.0]
-# between announce rounds while we have peers
+# entre rondas de anuncios mientras tenemos peers
 interval = 60.0
-# between rounds while we have none
+# entre rondas mientras no tenemos ninguno
 retry_interval = 15.0
-# rounds after which, if no peer ever answered, the channel gives up
+# rondas tras las que, si nunca contestó ningún peer, el canal se abandona
 no_peers_rounds = 1
-# announce threads shared by all channels (a dead tracker blocks one
-# for up to 10 s); needs a restart
+# hilos para los anuncios, compartidos por todos los canales (un tracker
+# caído bloquea uno hasta 10 s); necesita reiniciar
 threads = 16
 
 [index]
-# how long a downloaded copy of Ace's index is used
+# cuánto tiempo se usa una copia descargada del índice de Ace
 ttl = 300.0
-# after a failed download, wait this long before retrying
+# tras una descarga fallida, espera antes de reintentar
 retry_after = 60.0
 
 [vpn]
-# local address all traffic leaves from (peers, trackers, content
-# id resolution, Ace's index), e.g. "10.2.0.2" for a WireGuard
-# interface; "" for the default route. See docs/vpn.md.
+# dirección local desde la que sale todo el tráfico (peers, trackers,
+# resolución de content ids, índice de Ace), por ejemplo "10.2.0.2" para una
+# interfaz WireGuard; "" para la ruta por defecto. Ver docs/vpn.md.
 source = ""
-# ask the VPN for a forwarded port (NAT-PMP, ProtonVPN) and accept
-# incoming peers on it, at `source`. See docs/vpn.md.
+# pedir a la VPN un puerto redirigido (NAT-PMP, ProtonVPN) y aceptar en él
+# peers entrantes, en `source`. Ver docs/vpn.md.
 port_forwarding = false
-# the VPN's NAT-PMP gateway (ProtonVPN: 10.2.0.1)
+# la pasarela NAT-PMP de la VPN (ProtonVPN: 10.2.0.1)
 gateway = "10.2.0.1"
-# local port incoming peers are forwarded to; 0: any free one. A fixed
-# one lets the firewall open just that port on the tunnel (see docs/vpn.md)
+# puerto local al que se redirigen los peers entrantes; 0: cualquiera libre. Uno
+# fijo permite que el firewall abra solo ese puerto en el túnel (ver
+# docs/vpn.md)
 listen_port = 0
-# connect to peers through `source` as well; false: directly (only
-# trackers, resolution, the index and incoming peers use the VPN)
+# conectar también con los peers a través de `source`; false: directamente
+# (solo los trackers, la resolución, el índice y los peers entrantes usan la
+# VPN)
 peers = true
-# seconds a forwarded port is asked for; renewed at half of what the gateway
-# grants (RFC 6886)
+# segundos que se pide un puerto redirigido; se renueva a la mitad de lo que
+# conceda la pasarela (RFC 6886)
 mapping_lifetime = 60
-# after a failed request, try again this soon
+# tras una petición fallida, se reintenta en este tiempo
 mapping_retry = 15.0
 
 [playlists]
-# true: only the channels in Ace's index of live channels. Off by default: the
-# index leaves out some live channels, and the filter would drop them
+# true: solo los canales que están en el índice de canales en directo de Ace.
+# Desactivado por defecto: el índice deja fuera algunos canales en directo, y el
+# filtro los quitaría
 filter = false
-# content ids resolved in parallel the first time a list is filtered
+# content ids que se resuelven en paralelo la primera vez que se filtra una
+# lista
 workers = 8
-# seconds before asking again about an id no server knew (or that isn't a
-# live stream); twice as long after each such answer, up to unknown_max_wait.
-# Kept across restarts, next to the resolved ids. Not about servers failing:
-# that is outage_backoff
+# segundos antes de volver a preguntar por un id que ningún servidor conocía (o
+# que no es un stream en directo); el doble tras cada respuesta así, hasta
+# unknown_max_wait. Se guarda entre reinicios, junto a los ids resueltos. No
+# es para cuando fallan los servidores: eso es outage_backoff
 unknown_retry = 21600.0
 unknown_max_wait = 604800.0
-# resolved ids kept across restarts; "" uses $STATE_DIRECTORY
-# (systemd StateDirectory=) if set, else memory only
+# ids resueltos que se guardan entre reinicios; "" usa $STATE_DIRECTORY
+# (StateDirectory= de systemd) si existe, si no, solo en memoria
 cache_file = ""
-# the servers that resolve ids failing (no answer, errors): nothing is asked
-# of them for a while, neither for the lists nor for transport files:
-# outage_backoff seconds, twice as long after each failure in a row, up to
-# outage_max_wait; from the start again once they answer. A server asking
-# for a wait (Retry-After) gets it, up to outage_max_wait. Not about ids no server knows: that is
+# los servidores que resuelven ids fallan (no contestan, dan errores): durante
+# un tiempo no se les pide nada, ni para las listas ni para los ficheros de
+# transporte: outage_backoff segundos, el doble tras cada fallo seguido, hasta
+# outage_max_wait; cuando vuelven a contestar, se empieza de nuevo. Si un
+# servidor pide esperar (Retry-After), se espera lo que pide, hasta
+# outage_max_wait. No es para los ids que ningún servidor conoce: eso es
 # unknown_retry
 outage_backoff = 60.0
 outage_max_wait = 900.0
-# seconds between background passes over the lists
+# segundos entre los repasos de las listas en segundo plano
 refresh_every = 600.0
-# fetch the transport file of every id in the lists (not only of the channels
-# opened), one at a time, kept in $STATE_DIRECTORY/transports
+# descargar el fichero de transporte de cada id de las listas (no solo de los
+# canales que se abren), de uno en uno, y guardarlo en
+# $STATE_DIRECTORY/transports
 keep_transports = true
-# seconds between those requests (servers failing: see outage_backoff)
+# segundos entre esas peticiones (si fallan los servidores: ver outage_backoff)
 transport_every = 2.0
 
-# lists not in [playlists.sources]: an http(s) URL with {name} where the name
-# goes; /ace/playlist/canal.m3u fetches "http://127.0.0.1:10000/canal.m3u".
-# Only names of letters, digits, "_" and "-" (up to 64) are taken
+# listas que no están en [playlists.sources]: una URL http(s) con {name} donde
+# va el nombre; /ace/playlist/canal.m3u descarga "http://127.0.0.1:10000/canal.m3u".
+# Solo se aceptan nombres de letras, dígitos, "_" y "-" (hasta 64)
 pattern = ""
 
-# name = "URL or file of an M3U with Ace channels"; each one is served
-# at /ace/playlist/<name>.m3u with only the channels that are live
+# nombre = "URL o fichero de una M3U con canales de Ace"; cada una se sirve en
+# /ace/playlist/<nombre>.m3u solo con los canales que están en directo
 [playlists.sources]
 # lista = "https://example.org/lista.m3u"
 
 [upload]
-# serve the pieces we have to other peers (they serve us better)
+# servir a otros peers las piezas que tenemos (así nos sirven mejor)
 enabled = true
-# seconds of the latest pieces kept to serve; memory: this times the bitrate
-# (30 s of an 8 Mbit/s channel: 30 MB)
+# segundos de las últimas piezas que se guardan para servir; memoria: esto por
+# el bitrate (30 s de un canal de 8 Mbit/s: 30 MB)
 keep = 30.0
-# peers allowed to download from us at once
+# peers que pueden descargar de nosotros a la vez
 slots = 4
-# KB/s for all channels together; 0: no limit
+# KB/s para todos los canales juntos; 0: sin límite
 max_rate = 0.0
-# chunk requests a peer may have queued with us
+# peticiones de trozos que un peer puede tener en cola con nosotros
 max_requests = 256
-# who gets the slots, as the official engine: those sending us the most
-# right now, all slots but one; that one, and any left free, in turn among
-# the rest, moving on every optimistic_every seconds (newcomers get to show
-# whether they give back). Slots are reconsidered every rechoke_every
-# seconds (a free one is filled at once), not every second
+# quién se queda los huecos, como en el engine oficial: los que más nos mandan
+# ahora mismo, todos los huecos menos uno; ese, y los que queden libres, por
+# turnos entre el resto, cambiando cada optimistic_every segundos (los nuevos
+# tienen ocasión de demostrar si corresponden). Los huecos se reconsideran
+# cada rechoke_every segundos (uno libre se ocupa en el acto), no cada segundo
 rechoke_every = 10.0
 optimistic_every = 30.0
-# KB/s a peer must be sending us to be preferred
+# KB/s que un peer tiene que estar mandándonos para tener preferencia
 min_rate = 1.0
 
 [log]
-# warning, info or debug (-v / -vv override it)
+# warning, info o debug (-v / -vv mandan sobre esto)
 level = "warning"
-# seconds between a channel's status lines (info level)
+# segundos entre las líneas de estado de un canal (nivel info)
 status_every = 30.0
-# channels to record for debugging, everything they do: their messages with
-# each peer, the pieces, the video that went out and their log, debug lines
-# included (docs/parones.md). Content ids or their start (as /status shows
-# them: ["e8cd9088"]), or ["all"]; read when a channel opens. Takes a lot of disk:
-# about twice the channel's bitrate, for record_minutes
+# canales que se graban para depurar, todo lo que hacen: sus mensajes con cada
+# peer, las piezas, el vídeo que salió y su log, también las líneas de debug
+# (docs/parones.md). Content ids o su principio (como los muestra /status:
+# ["e8cd9088"]), o ["all"]; se lee al abrir un canal. Ocupa mucho disco: más o
+# menos el doble del bitrate del canal, durante record_minutes
 record = []
-# where: "" is a "records" folder in the state directory (the service's), or
-# "aceclient-records" in the current one without it
+# dónde: "" es una carpeta "records" en el directorio de estado (el del
+# servicio), o "aceclient-records" en el directorio actual si no lo hay
 record_dir = ""
-# each recording keeps its last minutes, the older ones are deleted as it goes
+# cada grabación guarda sus últimos minutos; las partes más viejas se borran
+# sobre la marcha
 record_minutes = 10.0
 
 [collect]
-# gather data on every channel in the lists, to learn to tell the live ones
-# from the dead without Ace's index (docs/servidor.md). Server mode only
+# recoger datos de todos los canales de las listas, para aprender a distinguir
+# los vivos de los muertos sin el índice de Ace (docs/servidor.md). Solo en
+# modo servidor
 enabled = false
-# seconds between scrapes: each tracker asked how many peers each channel
-# has, many channels per request (counts only)
+# segundos entre scrapes: se pregunta a cada tracker cuántos peers tiene cada
+# canal, muchos canales por petición (solo cuentas)
 scrape_every = 1800.0
-# seconds a round of probes takes: each channel in turn, spread evenly over
-# it, opened as for a viewer until it gives one piece of video, or for as long
-# as a viewer would wait (stream.start_deadline)
+# segundos que dura una ronda de sondas: cada canal por turno, repartidos por
+# igual, abierto como para un espectador hasta que da una pieza de vídeo, o
+# durante lo que esperaría un espectador (stream.start_deadline)
 every = 14400.0
-# the SQLite file: "" is collect.sqlite in the state directory (the service's),
-# or aceclient-collect.sqlite in the current one without it
+# el fichero SQLite: "" es collect.sqlite en el directorio de estado (el del
+# servicio), o aceclient-collect.sqlite en el directorio actual si no lo hay
 db = ""

@@ -1,0 +1,283 @@
+# aceclient settings. Use with: aceclient -c config.toml
+# (The same file with its comments in Spanish: config.example.toml.)
+# Every key is optional; these are the defaults. Command-line flags win over the file.
+# The file is re-read when it changes: values apply from their next use (next channel,
+# next tracker round, next request...) without restarting, except server.port and
+# server.bind, which need a restart.
+
+[server]
+# HTTP server port (like --http); 0: no server
+port = 0
+# 0.0.0.0 to allow LAN/Docker
+bind = "127.0.0.1"
+# 503 at once for channels missing from Ace's index
+require_listed = false
+# seconds a channel keeps downloading after its last viewer leaves
+idle_close = 30.0
+# /status (a page with what each open channel is doing): log lines kept per
+# channel, closed channels still shown, and seconds between page refreshes
+status_events = 200
+status_closed = 10
+status_refresh = 2.0
+# seconds a peer that left stays listed, dimmed, in /status: the rows below
+# don't move at once, and you see who left
+status_gone = 30.0
+
+[stream]
+# player opened when the output is a terminal (like --player); it reads the stream
+# from its stdin, usually with "-". "": the first of mpv, vlc and ffplay found.
+# E.g. "vlc --fullscreen -" or, on Windows, '"C:\Program Files\mpv\mpv.exe" -'
+player = ""
+# seconds behind the newest piece to start playing
+start_behind = 8.0
+# no video this long after opening: give up (503)
+start_deadline = 20.0
+# no video for this long once playing: channel is dead
+dead_after = 60.0
+# skip a piece nobody has after this long
+stall_skip = 6.0
+# no progress at all for this long: jump to the live edge
+stall_resync = 15.0
+# seconds of video a viewer may have waiting before it is dropped (one that
+# reads nothing for dead_after seconds is dropped too)
+viewer_backlog = 120.0
+# leave out stretches the emitter re-sends (the player pauses instead of
+# showing them again); false: pass them on, only log them
+skip_repeats = true
+# seconds of stream sent that are remembered, to recognise a repeat
+repeat_memory = 300.0
+# timestamps jumping ahead more than this (seconds) are logged as a gap
+timestamp_gap = 5.0
+# audio timestamps this many seconds from the video's are logged: the
+# stream itself has audio from one moment and video from another
+av_apart = 3.0
+# seconds after the first data to wait for a video keyframe to start at
+keyframe_wait = 2.0
+# bytes a viewer may wait on before its first byte (no MPEG-TS: give up)
+max_start_bytes = 16777216
+# seconds of stream timestamps needed to measure the real pace
+pace_span = 2.0
+# pieces the source made longer ago than this (seconds, by its clock and
+# ours) are not live video, and aren't played (0: no limit). It trusts the
+# emitter's clock: the one measured was within 0.1 s of ours
+max_age = 600.0
+# seconds the first video may wait for that measurement
+pace_wait = 3.0
+# the pace keeps being measured, over this many seconds of the source's own
+# clock (time over pieces made: a burst and the pause before it average out)
+pace_window = 60.0
+# output gaps shorter than this (or 3 pieces) are jitter, not stalls
+stall_min = 2.0
+# seconds after reconnecting in which a jump of the live edge means the
+# old connections were stale
+reconnect_window = 5.0
+# live edge stuck on every peer: reconnect to this many first (those we get
+# most from); only if they come back further on are the rest reconnected
+reconnect_probe = 2
+
+[peers]
+# ["host:port", ...] tried on every channel
+extra = []
+# established connections
+max_peers = 20
+# connection attempts in flight
+max_connecting = 60
+connect_timeout = 4.0
+# TCP up but no handshake this long: give up (real peers answer in
+# under 1 s; some VPNs accept connections to unreachable peers)
+handshake_timeout = 5.0
+# wait before retrying a peer that failed
+retry_after = 30.0
+# chunk requests outstanding per peer (the engine uses 50)
+max_inflight = 50
+# give a requested piece to another peer after this
+request_timeout = 10.0
+# pieces are shared out as the official engine does: each peer gets them
+# in proportion to how fast it has been delivering lately.
+# seconds a peer's delivery speed is measured over
+rate_window = 5.0
+# seconds of a peer's speed kept requested from it: enough to cover the time
+# a request takes to come back; more leaves pieces stuck on a peer that slows
+# down. The pieces requested ahead of the playhead are start_behind + this
+backlog = 2.0
+# pieces any peer may have requested (new ones included, to measure them)
+min_pieces = 1
+# chunk requests any peer may have out at once; past it, as many as it
+# delivers in `backlog` seconds (up to max_inflight). What is still to come
+# from a peer also delays its news (HAVE, MYINFO), which travels behind it
+min_inflight = 2
+# the piece due next, after urgent_min seconds, is asked of a second peer
+# too (first in its queue) when what is left of it would take urgent_factor
+# times longer on its peer than on the best other one, or it is taking that
+# many times longer than its peer usually does; the later one is cancelled
+urgent_factor = 2.0
+urgent_min = 0.5
+# a peer too slow this many times in a row (timed out, or beaten to a
+# piece) is hung up on, if other peers have pieces; 0: never
+kick_slow = 10
+# retry interval for peers we hung up on to reconnect
+rejoin_every = 3.0
+# longest wait before retrying a peer that never answers
+max_retry_wait = 600.0
+# good peers kept per channel (peers.json in the state directory)
+remember = 8
+# channels peers.json keeps peers for
+remember_channels = 500
+# seconds a peer's newest piece may be behind the newest one it says
+# exists; further, it is watching in time shift: still downloaded from,
+# but not used to tell where the live edge is
+lagging = 60.0
+# and it counts again once back under this many seconds (so it doesn't flip)
+lagging_back = 45.0
+# ignore HAVE claims this many seconds beyond what most peers report
+edge_outlier = 30.0
+# largest peer message accepted, bytes
+max_message = 2097152
+# pieces a peer may say it has (BITFIELD and HAVE)
+max_bitfield = 65536
+# peers PING every ~10 s; more often than this is abuse
+min_ping_interval = 5.0
+# incoming connections still sending their handshake
+max_incoming_handshakes = 64
+# seconds between the keep-alives we send
+keepalive = 30.0
+# a peer that sends nothing this long is dropped
+read_timeout = 120.0
+
+[trackers]
+# tracker URLs announced on every channel, besides the channel's own
+extra = []
+# seconds per UDP attempt
+timeouts = [2.0, 3.0]
+# between announce rounds while we have peers
+interval = 60.0
+# between rounds while we have none
+retry_interval = 15.0
+# rounds after which, if no peer ever answered, the channel gives up
+no_peers_rounds = 1
+# announce threads shared by all channels (a dead tracker blocks one
+# for up to 10 s); needs a restart
+threads = 16
+
+[index]
+# how long a downloaded copy of Ace's index is used
+ttl = 300.0
+# after a failed download, wait this long before retrying
+retry_after = 60.0
+
+[vpn]
+# local address all traffic leaves from (peers, trackers, content
+# id resolution, Ace's index), e.g. "10.2.0.2" for a WireGuard
+# interface; "" for the default route. See docs/vpn.md.
+source = ""
+# ask the VPN for a forwarded port (NAT-PMP, ProtonVPN) and accept
+# incoming peers on it, at `source`. See docs/vpn.md.
+port_forwarding = false
+# the VPN's NAT-PMP gateway (ProtonVPN: 10.2.0.1)
+gateway = "10.2.0.1"
+# local port incoming peers are forwarded to; 0: any free one. A fixed
+# one lets the firewall open just that port on the tunnel (see docs/vpn.md)
+listen_port = 0
+# connect to peers through `source` as well; false: directly (only
+# trackers, resolution, the index and incoming peers use the VPN)
+peers = true
+# seconds a forwarded port is asked for; renewed at half of what the gateway
+# grants (RFC 6886)
+mapping_lifetime = 60
+# after a failed request, try again this soon
+mapping_retry = 15.0
+
+[playlists]
+# true: only the channels in Ace's index of live channels. Off by default: the
+# index leaves out some live channels, and the filter would drop them
+filter = false
+# content ids resolved in parallel the first time a list is filtered
+workers = 8
+# seconds before asking again about an id no server knew (or that isn't a
+# live stream); twice as long after each such answer, up to unknown_max_wait.
+# Kept across restarts, next to the resolved ids. Not about servers failing:
+# that is outage_backoff
+unknown_retry = 21600.0
+unknown_max_wait = 604800.0
+# resolved ids kept across restarts; "" uses $STATE_DIRECTORY
+# (systemd StateDirectory=) if set, else memory only
+cache_file = ""
+# the servers that resolve ids failing (no answer, errors): nothing is asked
+# of them for a while, neither for the lists nor for transport files:
+# outage_backoff seconds, twice as long after each failure in a row, up to
+# outage_max_wait; from the start again once they answer. A server asking
+# for a wait (Retry-After) gets it, up to outage_max_wait. Not about ids no
+# server knows: that is unknown_retry
+outage_backoff = 60.0
+outage_max_wait = 900.0
+# seconds between background passes over the lists
+refresh_every = 600.0
+# fetch the transport file of every id in the lists (not only of the channels
+# opened), one at a time, kept in $STATE_DIRECTORY/transports
+keep_transports = true
+# seconds between those requests (servers failing: see outage_backoff)
+transport_every = 2.0
+
+# lists not in [playlists.sources]: an http(s) URL with {name} where the name
+# goes; /ace/playlist/canal.m3u fetches "http://127.0.0.1:10000/canal.m3u".
+# Only names of letters, digits, "_" and "-" (up to 64) are taken
+pattern = ""
+
+# name = "URL or file of an M3U with Ace channels"; each one is served
+# at /ace/playlist/<name>.m3u with only the channels that are live
+[playlists.sources]
+# lista = "https://example.org/lista.m3u"
+
+[upload]
+# serve the pieces we have to other peers (they serve us better)
+enabled = true
+# seconds of the latest pieces kept to serve; memory: this times the bitrate
+# (30 s of an 8 Mbit/s channel: 30 MB)
+keep = 30.0
+# peers allowed to download from us at once
+slots = 4
+# KB/s for all channels together; 0: no limit
+max_rate = 0.0
+# chunk requests a peer may have queued with us
+max_requests = 256
+# who gets the slots, as the official engine: those sending us the most
+# right now, all slots but one; that one, and any left free, in turn among
+# the rest, moving on every optimistic_every seconds (newcomers get to show
+# whether they give back). Slots are reconsidered every rechoke_every
+# seconds (a free one is filled at once), not every second
+rechoke_every = 10.0
+optimistic_every = 30.0
+# KB/s a peer must be sending us to be preferred
+min_rate = 1.0
+
+[log]
+# warning, info or debug (-v / -vv override it)
+level = "warning"
+# seconds between a channel's status lines (info level)
+status_every = 30.0
+# channels to record for debugging, everything they do: their messages with
+# each peer, the pieces, the video that went out and their log, debug lines
+# included (docs/parones.md). Content ids or their start (as /status shows
+# them: ["e8cd9088"]), or ["all"]; read when a channel opens. Takes a lot of disk:
+# about twice the channel's bitrate, for record_minutes
+record = []
+# where: "" is a "records" folder in the state directory (the service's), or
+# "aceclient-records" in the current one without it
+record_dir = ""
+# each recording keeps its last minutes, the older ones are deleted as it goes
+record_minutes = 10.0
+
+[collect]
+# gather data on every channel in the lists, to learn to tell the live ones
+# from the dead without Ace's index (docs/servidor.md). Server mode only
+enabled = false
+# seconds between scrapes: each tracker asked how many peers each channel
+# has, many channels per request (counts only)
+scrape_every = 1800.0
+# seconds a round of probes takes: each channel in turn, spread evenly over
+# it, opened as for a viewer until it gives one piece of video, or for as long
+# as a viewer would wait (stream.start_deadline)
+every = 14400.0
+# the SQLite file: "" is collect.sqlite in the state directory (the service's),
+# or aceclient-collect.sqlite in the current one without it
+db = ""

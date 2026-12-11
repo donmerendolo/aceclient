@@ -69,7 +69,7 @@ aceclient --http 6878
 aceclient -c config.toml --http 6878
 ```
 
-[`config.example.toml`](https://github.com/donmerendolo/aceclient/blob/main/config.example.toml) lists every setting with its default, and every one is optional. Command-line flags win over the file. The file is re-read when it changes, without a restart, except `server.port` and `server.bind`.
+[`config.example.en.toml`](https://github.com/donmerendolo/aceclient/blob/main/config.example.en.toml) lists every setting with its default, and every one is optional. Command-line flags win over the file. The file is re-read when it changes, without a restart, except `server.port` and `server.bind`.
 
 To send all of aceclient's traffic through a WireGuard VPN, accept incoming peers through a forwarded port, or run it as a sandboxed systemd service, see [`docs/vpn.md`](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md).
 

@@ -77,7 +77,7 @@ aceclient --http 6878
 aceclient -c config.toml --http 6878
 ```
 
-`config.example.toml` lista todas las opciones con sus valores por defecto: puertos, plazos (`start_deadline`, `dead_after`, `idle_close`...), límites de peers, trackers y peers extra, el índice de Ace, la VPN y el nivel de log. Todas son opcionales. Los flags de la línea de comandos mandan sobre el fichero.
+[`config.example.toml`](https://github.com/donmerendolo/aceclient/blob/main/config.example.toml) lista todas las opciones con sus valores por defecto, explicadas en español (en inglés: [`config.example.en.toml`](https://github.com/donmerendolo/aceclient/blob/main/config.example.en.toml)): puertos, plazos (`start_deadline`, `dead_after`, `idle_close`...), límites de peers, trackers y peers extra, el índice de Ace, la VPN y el nivel de log. Todas son opcionales. Los flags de la línea de comandos mandan sobre el fichero.
 
 El fichero se vuelve a leer cuando cambia (se mira cada segundo). Cada valor se aplica desde su siguiente uso (siguiente canal, siguiente ronda de trackers, siguiente petición...) sin reiniciar. La excepción son `server.port` y `server.bind`, que necesitan reinicio. Si el fichero nuevo tiene un error, se avisa en el log y se siguen usando los valores anteriores. Cada cambio aplicado se registra en el log (`config: stream.start_deadline = 15.0 (was 20.0)`).
 

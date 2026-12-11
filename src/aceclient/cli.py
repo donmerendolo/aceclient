@@ -164,7 +164,7 @@ def main():
         "-c",
         "--config",
         metavar="FILE",
-        help="TOML settings file (see config.example.toml); re-read when it changes",
+        help="TOML settings file (see config.example.en.toml); re-read when it changes",
     )
     ap.add_argument("-o", "--output", help="output file ('-': stdout, even a terminal)")
     ap.add_argument(

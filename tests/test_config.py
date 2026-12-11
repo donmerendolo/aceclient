@@ -1,12 +1,16 @@
 import tomllib
 from pathlib import Path
 
+import pytest
+
 from aceclient.config import Settings, parse
 
 
-def test_example_config_is_the_defaults():
-    example = Path(__file__).parent.parent / "config.example.toml"
-    assert parse(tomllib.loads(example.read_text())) == Settings()
+@pytest.mark.parametrize("name", ["config.example.toml", "config.example.en.toml"])
+def test_example_config_is_the_defaults(name):
+    # one with its comments in Spanish, one in English: both list every default
+    example = Path(__file__).parent.parent / name
+    assert parse(tomllib.loads(example.read_text(encoding="utf-8"))) == Settings()
 
 
 def test_removed_keys_are_ignored_with_a_warning(caplog):
@@ -17,14 +21,12 @@ def test_removed_keys_are_ignored_with_a_warning(caplog):
 
 
 def test_unknown_keys_are_still_errors():
-    import pytest
 
     with pytest.raises(ValueError, match=r"unknown key peers\.windw"):
         parse({"peers": {"windw": 16}})
 
 
 def test_a_string_for_a_list_is_a_clear_error():
-    import pytest
 
     with pytest.raises(ValueError, match=r"log\.record: expected list"):
         parse({"log": {"record": "all"}})
