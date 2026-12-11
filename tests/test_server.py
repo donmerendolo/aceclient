@@ -1,9 +1,12 @@
 import asyncio
+import contextlib
 import gc
 import json
 from types import SimpleNamespace
 
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 from netutil import connect, free_port
 
 from aceclient import server
@@ -329,3 +332,16 @@ def test_shutting_down_with_a_viewer_leaves_no_task_behind(api, caplog):
     api(test)
     gc.collect()  # a task left pending is reported when it is collected
     assert "Task was destroyed but it is pending" not in caplog.text
+
+
+@given(st.binary(max_size=300))
+def test_fuzz_request_head(raw):
+    async def read():
+        reader = asyncio.StreamReader()
+        reader.feed_data(raw + b"\r\n\r\n")
+        reader.feed_eof()
+        writer = SimpleNamespace(get_extra_info=lambda key: ("127.0.0.1", 1))
+        with contextlib.suppress(ValueError):  # answered 400 by the caller
+            await server.Request(reader, writer).head()
+
+    asyncio.run(read())

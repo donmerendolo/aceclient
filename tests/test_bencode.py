@@ -1,4 +1,8 @@
+import contextlib
+
 import pytest
+from fuzz import hostile
+from hypothesis import given
 
 from aceclient.bencode import bdecode, bencode
 
@@ -23,3 +27,9 @@ def test_malformed_is_a_value_error(bad):
     # nested this deep once read as the resolving servers failing, pausing them all
     with pytest.raises(ValueError, match="malformed"):
         bdecode(bad)
+
+
+@given(hostile())
+def test_fuzz_bdecode(data):
+    with contextlib.suppress(ValueError):
+        bdecode(data)

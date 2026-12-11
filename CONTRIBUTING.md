@@ -14,6 +14,14 @@ uv run pytest
 
 Los tests (`tests/`, uno por módulo: `test_swarm.py` prueba `swarm.py`, y así) cubren lo que parsea datos de fuera (mensajes de peers, respuestas de `gettorrent`, URLs, el `id=` del servidor, las listas, el MPEG-TS), el planificador y el ritmo, la reproducción (arranque, saltos, resincronización, cambio de numeración), el diagnóstico de parones, MYINFO, la subida, el reenvío de puertos, `/status` y los estados de cada máquina (`Swarm.phase`, `Output.state`). Se ejecutan con `uv run pytest`.
 
+Los tests `test_fuzz_*` (con [Hypothesis](https://hypothesis.readthedocs.io/)) dan a cada parser de datos de fuera entradas inventadas: ruido, bencode válido de cualquier forma, casi válido o MPEG-TS desordenado. Comprueban que nada cuelga ni tarda, y que lo malformado acaba en el error que su llamador espera (casi siempre `ValueError`). En cada ejecución prueban 200 entradas por test. Para una pasada larga, de unas 200 000 por test (alrededor de una hora):
+
+```bash
+uv run pytest -k fuzz --hypothesis-profile=long
+```
+
+Un fallo sale con la entrada mínima que lo provoca; ponla en un test normal junto con el arreglo. Hypothesis guarda las entradas que fallaron en `.hypothesis/` y las prueba primero la próxima vez.
+
 El laboratorio (`lab/`) prueba el conjunto contra el engine oficial, todo en `127.0.0.1`: emite un vídeo de prueba, aceclient lo reproduce y se compara byte a byte (también con el emisor congelado a mitad, con un cliente oficial que solo puede recibirlo a través de aceclient, con el emisor lleno y con un emisor que repite trozos). `lab/run.sh` lo descarga, comprueba su SHA-256 y lo ejecuta con un Python 3.10 que pone uv; tarda unos 10 minutos. Ejecuta el engine oficial, así que hazlo en una máquina de pruebas. Detalles en [`lab/README.md`](lab/README.md).
 
 Código en `src/aceclient/`:

@@ -1,3 +1,7 @@
+import time
+
+from hypothesis import given
+from hypothesis import strategies as st
 from tsdata import IDR, P_SLICE, PAT, PMT, VIDEO_PID, packet, pes, pes_with_pts
 
 from aceclient.ts import H264, HEVC, KeyframeFinder, Timeline, is_keyframe
@@ -230,3 +234,42 @@ def test_a_stream_without_sync_is_passed_on_once_in_small_reads():
         out += t.feed(stream[i : i + n])[0]
         i += n
     assert len(out) <= len(stream) and stream.startswith(out)  # nothing twice
+
+
+def _ts():
+    """Streams as an emitter's could go wrong: real packets with any timestamps,
+    in any order, mixed with noise, read in pieces of any size."""
+    frame = st.builds(
+        pes,
+        st.sampled_from([VIDEO_PID, VIDEO_PID + 1, 0x1FFF]),
+        st.sampled_from([0xE0, 0xC0, 0xBD]),
+        st.floats(0, 95443, allow_nan=False),  # PTS wraps at 2**33 / 90 kHz
+        st.one_of(st.none(), st.floats(0, 95443, allow_nan=False)),
+    )
+    packets = st.one_of(
+        st.sampled_from([PAT, PMT, IDR, P_SLICE]), frame, st.binary(max_size=400)
+    )
+    return st.lists(packets, max_size=80).map(b"".join)
+
+
+@given(_ts(), st.lists(st.integers(1, 3000), max_size=12), st.booleans())
+def test_fuzz_timeline(stream, reads, jump):
+    t, out, i = Timeline(), b"", 0
+    t0 = time.monotonic()
+    for n in [*reads, len(stream)]:
+        out += t.feed(stream[i : i + n])[0]
+        i += n
+        if jump and i > len(stream) // 2:
+            t.jumped()
+            jump = False
+    # it only leaves things out (repeats, what comes before a keyframe)
+    assert len(out) <= len(stream)
+    assert time.monotonic() - t0 < 2.0
+
+
+@given(_ts())
+def test_fuzz_keyframe_finder(stream):
+    f = KeyframeFinder()
+    for i in range(0, len(stream), 500):
+        f.feed(stream[i : i + 500])
+    f.first_sync()

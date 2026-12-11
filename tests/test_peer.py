@@ -1,9 +1,12 @@
+import contextlib
 import struct
 import time
 from types import SimpleNamespace
 
 import fake
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
 from aceclient.bencode import bencode
 from aceclient.config import cfg
@@ -213,3 +216,24 @@ def test_myinfo_keeps_only_its_letters():
     p.on_message(bytes([MYINFO]) + bencode({"r": 5, "made_up": 1}))
     p.on_message(bytes([MYINFO]) + bencode({f"x{i}": 1 for i in range(100)}))
     assert p.info == {b"r": 5}
+
+
+@given(st.lists(st.tuples(st.integers(0, 255), st.binary(max_size=80)), max_size=20))
+def test_fuzz_messages(msgs):
+    # an exception closes that one connection, which is fine; taking long is not
+    p = peer()
+    p.swarm.pieces = SimpleNamespace(got_chunk=lambda *a: False)
+    p.swarm.upload = SimpleNamespace(rechoke=lambda: None, chunk=lambda i, c: None)
+    p.swarm.peers = SimpleNamespace(from_pex=lambda *a: None)
+    p.pump = lambda: None
+    for k, body in msgs:
+        t0 = time.monotonic()
+        with contextlib.suppress(Exception):  # see above
+            p.on_message(bytes([k]) + body)
+        assert time.monotonic() - t0 < 0.5
+
+
+@given(st.binary(max_size=400))
+def test_fuzz_pex(m):
+    for _host, port, _pid in pex_peers(m):
+        assert 0 <= port < 1 << 16

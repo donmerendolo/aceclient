@@ -3,6 +3,9 @@ import struct
 from ipaddress import ip_address
 
 import pytest
+from fuzz import hostile
+from hypothesis import given
+from hypothesis import strategies as st
 
 from aceclient import trackers
 from aceclient.bencode import bencode
@@ -104,3 +107,91 @@ def test_an_http_scrape_uses_the_scrape_url(monkeypatch):
     assert asked[0].startswith("http://t.example/x/scrape?k=1&info_hash=aaaa")
     with pytest.raises(ValueError):
         trackers.scrape("http://t.example/tracker", [b"a" * 20])
+
+
+def _peer_lists():
+    value = st.one_of(
+        st.integers(-5, 70000),
+        st.binary(max_size=16),
+        st.lists(st.integers(), max_size=2),
+    )
+    entry = st.dictionaries(st.sampled_from([b"ip", b"port"]), value, max_size=2)
+    peers = st.one_of(st.binary(max_size=60), st.lists(entry, max_size=3))
+    return st.builds(lambda p: bencode({b"peers": p}), peers)
+
+
+def _dialable(peers):
+    for host, port in peers:
+        assert isinstance(host, str) and isinstance(port, int)
+        assert 1024 <= port <= 65535
+
+
+@given(st.one_of(_peer_lists(), hostile()))
+def test_fuzz_http_announce(body):
+    # any error is a tracker failing (the caller logs it); what comes back must be
+    # peers worth dialling
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(trackers, "http_get", lambda *a, **k: body)
+        try:
+            peers = trackers.announce(
+                "http://192.0.2.1/announce", bytes(20), bytes(20), 1
+            )
+        except Exception:  # noqa: BLE001 - see above
+            return
+    _dialable(peers)
+
+
+class _UDP:
+    """A UDP tracker answering with made-up data, to the right transaction id."""
+
+    def __init__(self, replies):
+        self.replies, self.tid = list(replies), 0
+
+    def settimeout(self, t):
+        pass
+
+    def send(self, d):
+        self.tid = struct.unpack(">I", d[12:16])[0]
+
+    def recv(self, n):
+        action, rest = self.replies.pop(0) if self.replies else (0, b"")
+        return (struct.pack(">II", action, self.tid) + rest)[:n]
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
+
+@given(
+    st.binary(max_size=8),
+    st.integers(0, 3),
+    st.binary(max_size=200),
+    st.sampled_from([socket.AF_INET, socket.AF_INET6]),
+)
+def test_fuzz_udp_announce(conn, action, body, family):
+    s = _UDP([(0, conn), (action, body)])
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(trackers, "udp_socket", lambda host, port: (s, family))
+        try:
+            peers = trackers.announce(
+                "udp://192.0.2.1:1/announce", bytes(20), bytes(20), 1
+            )
+        except Exception:  # noqa: BLE001 - a tracker failing
+            return
+    _dialable(peers)
+
+
+@given(hostile())
+def test_fuzz_http_scrape(body):
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(trackers, "http_get", lambda *a, **k: body)
+        try:
+            counts = trackers.scrape("http://192.0.2.1/announce", [bytes(20)])
+        except ValueError:
+            return
+    assert all(isinstance(n, int) for c in counts.values() for n in c)

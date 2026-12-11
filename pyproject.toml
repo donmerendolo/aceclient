@@ -44,6 +44,7 @@ extend-select = ["I", "SIM", "UP", "BLE", "RUF", "ASYNC", "B"]
 
 [dependency-groups]
 dev = [
+    "hypothesis>=6.173.0",
     "pytest>=9.1.1",
     "ruff>=0.17.0",
 ]

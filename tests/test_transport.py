@@ -1,9 +1,13 @@
 import base64
+import contextlib
 import hashlib
 from pathlib import Path
 
 import pytest
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from fuzz import hostile, mutated
+from hypothesis import given
+from hypothesis import strategies as st
 
 from aceclient import transport
 from aceclient.bencode import bencode
@@ -162,3 +166,27 @@ def encrypted(m):
 )
 def test_infohash_is_the_engines(extra, engine):
     assert Transport(encrypted({**SYNTHETIC, **extra})).infohash.hex() == engine
+
+
+def _acelive_fields():
+    value = st.one_of(
+        st.integers(-5, 10**7),
+        st.binary(max_size=10),
+        st.lists(st.binary(max_size=30), max_size=3),
+    )
+    keys = [b"name", b"piece_length", b"chunk_length", b"bitrate", b"trackers"]
+    keys += [b"authmethod", b"pubkey"]
+    return st.fixed_dictionaries({}, optional=dict.fromkeys(keys, value)).map(bencode)
+
+
+@given(st.one_of(_acelive_fields(), mutated(st.just(bencode(SYNTHETIC))), hostile()))
+def test_fuzz_transport_file(plain):
+    # anything but ValueError: the resolver would take it for the servers failing
+    with contextlib.suppress(ValueError):
+        transport.Transport(encrypted(plain))
+
+
+@given(st.binary(max_size=300))
+def test_fuzz_transport_file_not_encrypted_right(raw):
+    with contextlib.suppress(ValueError):
+        transport.Transport(TRANSPORT_MAGIC + raw)
