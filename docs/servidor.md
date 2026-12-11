@@ -115,7 +115,7 @@ Con el servidor HTTP activo, `http://<máquina>:<puerto>/status` muestra los can
 
 - estado (abriendo: aún ningún peer ha dicho qué piezas tiene; cargando: ya ha elegido dónde empezar, pero no ha salido vídeo; reproduciendo; parado; o cerrado), cada uno con su símbolo, espectadores, retraso (segundos por detrás de la pieza más nueva que se conoce), bajada y subida, y lo recibido y enviado en total desde que se abrió;
 - ritmo real del emisor frente al declarado;
-- un parón en curso, con su causa; y por qué terminó, si está cerrado;
+- un parón en curso, con su causa; y por qué terminó, si está cerrado (sus datos se quedan como estaban al cerrarse, en gris);
 - la antigüedad del vídeo que sale (cuánto hace que el emisor hizo esa pieza) y, si no se reproduce, por qué;
 - todos los peers conectados: cuál es el emisor, entrantes, choked, atrasados, velocidad de bajada y de subida, lo recibido y enviado, y la antigüedad de lo que manda;
 - sus últimas líneas del log (`server.status_events`, 200) en una caja con scroll, las nuevas abajo (sigue a las nuevas mientras estés al final; si subes a leer algo, se queda donde lo dejaste), de nivel info en adelante, aunque `log.level` sea `warning`. Solo las del canal: las tareas de cada canal llevan su marca, así que no se mezclan ni hay que separarlas por el texto.

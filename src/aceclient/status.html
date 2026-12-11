@@ -91,6 +91,8 @@ h2 { font-size: 16px; font-weight: 600; margin: 0; min-width: 0; line-height: 1.
   gap: 6px 12px; margin: 10px 0 6px; }
 .fact span { display: block; font-size: 11px; color: var(--muted); }
 .fact b { display: block; font-weight: 600; white-space: nowrap; }
+/* a closed channel's last figures (not when it opened and closed) */
+.facts.old .fact:nth-child(n+3) b { color: var(--muted); }
 .line { min-height: 2.9em; color: var(--muted); overflow-wrap: break-word; }
 .line.bad { color: var(--bad); }
 h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 8px 0 2px; }
@@ -347,20 +349,23 @@ function card(c) {
     facts.append(f);
   };
   const live = !c.closed;
+  // a closed one keeps its last figures, greyed out; a dash if it never had any
+  const has = c.state != null;
+  if (!live) facts.classList.add("old");
   fact(T("opened"), clock(c.opened));
   fact(T(live ? "viewers" : "closed"), live ? fmt(c.viewers ?? 0, 0) : clock(c.closed));
-  fact(T("behind"), live ? unit(c.behind_live, 0, "s") : DASH);
-  fact(T("down"), live ? unit(kb(c.down), 0, "KB/s") : DASH);
-  fact(T("up"), live ? unit(kb(c.up), 0, "KB/s") : DASH);
-  fact(T("gotTotal"), live ? unit(c.got / 1e6, 1, "MB") : DASH);
-  fact(T("sentTotal"), live ? unit(c.sent / 1e6, 1, "MB") : DASH);
-  fact(T("pace"), live ? unit(c.pace, 2, "s") : DASH);
-  fact(T("declared"), live ? unit(c.declared_pace, 2, "s") : DASH);
-  fact(T("peers"), live ? fmt(c.peers.length, 0) : DASH);
-  fact(T("connecting"), live ? fmt(c.connecting, 0) : DASH);
-  fact(T("known"), live ? fmt(c.known, 0) : DASH);
-  fact(T("repeating"), live && c.repeating_for > 5 ? unit(c.repeating_for, 0, "s") : DASH);
-  fact(T("age"), live ? ago(c.video_age) : DASH);
+  fact(T("behind"), has ? unit(c.behind_live, 0, "s") : DASH);
+  fact(T("down"), has ? unit(kb(c.down), 0, "KB/s") : DASH);
+  fact(T("up"), has ? unit(kb(c.up), 0, "KB/s") : DASH);
+  fact(T("gotTotal"), has ? unit(c.got / 1e6, 1, "MB") : DASH);
+  fact(T("sentTotal"), has ? unit(c.sent / 1e6, 1, "MB") : DASH);
+  fact(T("pace"), has ? unit(c.pace, 2, "s") : DASH);
+  fact(T("declared"), has ? unit(c.declared_pace, 2, "s") : DASH);
+  fact(T("peers"), has ? fmt(c.peers.length, 0) : DASH);
+  fact(T("connecting"), has ? fmt(c.connecting, 0) : DASH);
+  fact(T("known"), has ? fmt(c.known, 0) : DASH);
+  fact(T("repeating"), has && c.repeating_for > 5 ? unit(c.repeating_for, 0, "s") : DASH);
+  fact(T("age"), has ? ago(c.video_age) : DASH);
   body.append(facts);
 
   // always there, at least two lines: a stall or an end doesn't push the rest

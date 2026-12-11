@@ -9,7 +9,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Cuando el emisor reenvía de golpe un trozo que ya mandó y luego sigue por donde iba, aceclient ya no descarga la repetición: calcula dónde sigue el vídeo nuevo y salta directamente allí. El reproductor ve el vídeo seguido, sin volver atrás y sin quedarse esperando, también con repeticiones largas, que antes pasaban tal cual. Ver [Parones](https://github.com/donmerendolo/aceclient/blob/main/docs/parones.md).
 - Recoger datos de los canales de las listas (`[collect]`, desactivado por defecto): el índice de Ace, las listas, lo que dicen los trackers y los peers, cuántos peers tiene cada canal cada 30 min (pedido en lote) y sondas a cada canal cada 4 h, que comprueban con una pieza que hay vídeo de verdad, en una base de datos SQLite. Es para aprender a distinguir los canales vivos de los muertos sin el índice. Ver [Recoger datos de los canales](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#recoger-datos-de-los-canales-collect).
 - Un aviso si, al saltarse una repetición del emisor, el vídeo sigue más adelante de donde iba (`after skipping the emitter's repeat, the video goes on …`): sería vídeo nuevo saltado con ella. No ha pasado en ninguna grabación.
-- `/status` enseña, junto a la bajada y la subida, lo recibido y enviado en total desde que se abrió el canal.
+- `/status` enseña, junto a la bajada y la subida, lo recibido y enviado en total desde que se abrió el canal. Un canal cerrado conserva sus datos de cuando se cerró, en gris, en vez de guiones.
 
 ### Cambiado
 

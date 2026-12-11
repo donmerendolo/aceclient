@@ -106,3 +106,16 @@ def test_the_newest_channels_go_first(monkeypatch):
     # open: the newest first; then closed: the latest first
     assert [c["id"][0] for c in v["channels"]] == ["d", "b", "c", "a"]
     assert v["now"] == clock[0]
+
+
+def test_a_closed_channel_keeps_its_last_figures(monkeypatch):
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(status, "records", {})
+    r, _ = status.opened(transport("e" * 40))
+    r.swarm = SimpleNamespace(status=lambda now: {"state": "playing", "got": 5})
+    r.out = SimpleNamespace(queues={}, repeating_for=lambda now: 0.0)
+    r.close("closed: no viewers left")
+    assert r.swarm is None  # its memory goes, its figures stay
+    (c,) = status.view()["channels"]
+    assert c["got"] == 5 and c["viewers"] == 0 and c["closed"]

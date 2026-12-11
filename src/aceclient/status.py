@@ -25,8 +25,10 @@ class Record:
         self.events = collections.deque(maxlen=max(1, cfg.server.status_events))
         self.swarm = self.out = None  # set once they exist
         self.recorder = None  # its recording (record.Recorder), if asked for
+        self.last = {}  # its figures when it closed: still shown, greyed out
 
     def close(self, end):
+        self.last = self.figures(time.monotonic())
         self.closed, self.end = time.time(), end
         if self.recorder:
             self.recorder.close()
@@ -50,8 +52,11 @@ class Record:
                 for at, level, text in self.events  # oldest first
             ],
         }
-        if self.swarm:
-            d |= self.swarm.status(now)
+        return d | (self.last if self.closed else self.figures(now))
+
+    def figures(self, now):
+        """How it is going: the swarm's figures and the output's."""
+        d = self.swarm.status(now) if self.swarm else {}
         if self.out:
             d["viewers"] = len(self.out.queues)
             d["repeating_for"] = round(self.out.repeating_for(now), 1)
