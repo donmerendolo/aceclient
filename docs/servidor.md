@@ -113,7 +113,7 @@ Diferencias con el engine, a propósito:
 
 Con el servidor HTTP activo, `http://<máquina>:<puerto>/status` muestra los canales abiertos y los últimos cerrados, y se actualiza solo cada `server.status_refresh` segundos (2). De cada canal enseña:
 
-- estado (abriendo: aún ningún peer ha dicho qué piezas tiene; cargando: ya ha elegido dónde empezar, pero no ha salido vídeo; reproduciendo; parado; o cerrado), cada uno con su símbolo, espectadores, retraso (segundos por detrás de la pieza más nueva que se conoce), bajada y subida;
+- estado (abriendo: aún ningún peer ha dicho qué piezas tiene; cargando: ya ha elegido dónde empezar, pero no ha salido vídeo; reproduciendo; parado; o cerrado), cada uno con su símbolo, espectadores, retraso (segundos por detrás de la pieza más nueva que se conoce), bajada y subida, y lo recibido y enviado en total desde que se abrió;
 - ritmo real del emisor frente al declarado;
 - un parón en curso, con su causa; y por qué terminó, si está cerrado;
 - la antigüedad del vídeo que sale (cuánto hace que el emisor hizo esa pieza) y, si no se reproduce, por qué;

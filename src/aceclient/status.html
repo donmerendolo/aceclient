@@ -156,7 +156,7 @@ const TEXT = {
     copyId: id => "copy the content id: " + id, copyIdLabel: id => "copy content id " + id,
     playing: "playing", stalled: "stalled", starting: "starting", buffering: "buffering",
     closed: "closed", opened: "opened", viewers: "viewers", behind: "behind live",
-    down: "down", up: "up", pace: "pace", declared: "declared pace", peers: "peers",
+    down: "down", up: "up", gotTotal: "received", sentTotal: "sent", pace: "pace", declared: "declared pace", peers: "peers",
     connecting: "connecting", known: "known", repeating: "repeating", age: "video age",
     noStall: "no stall", stopped: "stopped", notPlaying: "not playing",
     noPeer: "no peer connected", peer: "peer", left: a => "left " + a + " ago",
@@ -179,7 +179,7 @@ const TEXT = {
     copyId: id => "copiar el content id: " + id, copyIdLabel: id => "copiar el content id " + id,
     playing: "reproduciendo", stalled: "parado", starting: "abriendo", buffering: "cargando",
     closed: "cerrado", opened: "abierto", viewers: "espectadores", behind: "retraso",
-    down: "bajada", up: "subida", pace: "ritmo", declared: "ritmo declarado", peers: "peers",
+    down: "bajada", up: "subida", gotTotal: "recibido", sentTotal: "enviado", pace: "ritmo", declared: "ritmo declarado", peers: "peers",
     connecting: "conectando", known: "conocidos", repeating: "repitiendo", age: "antigüedad",
     noStall: "sin parones", stopped: "parado", notPlaying: "no se reproduce",
     noPeer: "ningún peer conectado", peer: "peer", left: a => "se fue hace " + a,
@@ -352,6 +352,8 @@ function card(c) {
   fact(T("behind"), live ? unit(c.behind_live, 0, "s") : DASH);
   fact(T("down"), live ? unit(kb(c.down), 0, "KB/s") : DASH);
   fact(T("up"), live ? unit(kb(c.up), 0, "KB/s") : DASH);
+  fact(T("gotTotal"), live ? unit(c.got / 1e6, 1, "MB") : DASH);
+  fact(T("sentTotal"), live ? unit(c.sent / 1e6, 1, "MB") : DASH);
   fact(T("pace"), live ? unit(c.pace, 2, "s") : DASH);
   fact(T("declared"), live ? unit(c.declared_pace, 2, "s") : DASH);
   fact(T("peers"), live ? fmt(c.peers.length, 0) : DASH);

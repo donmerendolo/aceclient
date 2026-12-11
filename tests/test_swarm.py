@@ -247,7 +247,9 @@ def test_each_peer_says_how_old_what_it_sends_is():
     s, p, _ = playing_swarm(range(1000, 1100))
     p.since = time.monotonic()  # handshake done: listed
     p.on_message(chunk_msg(5, 0, time.time() - 3600))  # unasked: shown, not used
-    (row,) = s.status(time.monotonic())["peers"]
+    st = s.status(time.monotonic())
+    (row,) = st["peers"]
+    assert st["got"] == 0 and st["sent"] == 0  # unasked: not counted
     assert 3599 < row["age"] < 3602
     assert s.pace.made == {}
 

@@ -576,6 +576,8 @@ class Swarm:
             "declared_pace": self.t.content_len / self.t.bitrate,
             "down": rate(self.rates),
             "up": self.upload.rate(),
+            "got": self.pieces.received,  # bytes, since the channel opened
+            "sent": self.upload.uploaded,
             "stall": stall
             and {"for": now - stall.since, "cause": self.stalls.cause(now)},
             "held": self.held,
