@@ -159,8 +159,8 @@ class Resolver:
         """The servers failed (no answer, errors): pause asking them, the lists and
         the transport files alike. outage_backoff the first time, twice as long
         each time in a row, up to outage_max_wait; what a server asks for
-        (Retry-After) if it does, up to that as well. Requests that were out together and fail
-        together count once. Returns the pause."""
+        (Retry-After) if it does, up to that as well. Requests that were out
+        together and fail together count once. Returns the pause."""
         with self.lock:
             now = time.monotonic()
             if now < self.down_until:  # another one's failure paused it already
