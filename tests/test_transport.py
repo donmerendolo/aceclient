@@ -4,7 +4,9 @@ import hashlib
 from pathlib import Path
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from fuzz import hostile, mutated
 from hypothesis import given
 from hypothesis import strategies as st
@@ -69,6 +71,13 @@ def test_deeply_nested_transport_file_is_a_value_error():
     # anything else and the resolver takes it for the servers failing, and pauses
     with pytest.raises(ValueError):
         transport.Transport(encrypted(b"l" * 5000))
+
+
+def test_a_key_that_is_not_rsa_is_refused():
+    key = ec.generate_private_key(ec.SECP256R1()).public_key()
+    der = key.public_bytes(Encoding.DER, PublicFormat.SubjectPublicKeyInfo)
+    with pytest.raises(ValueError, match="not an RSA key"):
+        transport.Transport(encrypted(SYNTHETIC | {b"pubkey": der}))
 
 
 def test_trackers_are_capped():

@@ -13,7 +13,7 @@ import xml.etree.ElementTree as ET
 
 from cryptography.exceptions import InvalidSignature, UnsupportedAlgorithm
 from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import padding
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
@@ -113,6 +113,12 @@ class Transport:
         self.pubkey, self.sig_len = None, 0
         if m.get(b"authmethod") == b"RSA":
             self.pubkey = load_der_public_key(m[b"pubkey"])
+            # another kind of key (EC, say) would fail every piece's check with a
+            # TypeError, hanging up on every peer that delivers one
+            if not isinstance(self.pubkey, rsa.RSAPublicKey):
+                raise ValueError(
+                    f"authmethod RSA, but not an RSA key: {type(self.pubkey)}"
+                )
             self.sig_len = self.pubkey.key_size // 8
         elif m.get(b"authmethod") not in (None, b"None"):
             raise ValueError(f"unsupported authmethod {m.get(b'authmethod')!r}")

@@ -12,6 +12,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Corregido
 
+- Un fichero de canal firmado con una clave que no es RSA se aceptaba, y luego cada pieza que llegaba hacía colgar al peer que la mandó: el canal no se podía ver. Ahora se rechaza al abrirlo, como fichero inválido.
 - Con un flujo que pierde la sincronía MPEG-TS para siempre y llega en trozos pequeños, parte de lo recibido se mandaba al reproductor dos veces.
 
 ## [0.4.1] - 2026-12-11
