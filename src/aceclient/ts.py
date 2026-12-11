@@ -199,7 +199,9 @@ class Timeline:
     from there. So the last bytes passed on before a repeat are looked for in
     it, and the stream goes on right after them: the frame the repeat cut in two
     goes out whole, with the packet left short, instead of its first part alone.
-    A repeat that isn't a copy (re-encoded) ends at its first new frame instead.
+    If that tail never shows up (a repeat that stops short of the cut, never
+    seen), it ends at its first frame not sent before instead: leaving it out
+    must end somewhere.
 
     When the swarm jumps over pieces it couldn't get, it says so (`jumped`): what
     comes next starts mid-frame, its frames referring to ones never received, so
@@ -443,7 +445,7 @@ class Timeline:
         """Where in the stream, in bytes from the start of the piece going out, a
         repeat starting with frame `pts` reaches the tail passed on before it.
         It is a byte copy, so it reaches it as far from that frame as the tail
-        was from it when it went out; if it isn't, it's a guess. Anything left
+        was from it when it went out. Anything left
         out in between (an earlier repeat) only brings this closer."""
         return into + (end - self.seen[pts][2]) - TAIL
 
