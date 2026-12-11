@@ -136,7 +136,6 @@ class KeyframeFinder:
 
 TICKS = 90000  # PTS clock: ticks per second
 TAIL = 4 * PACKET  # bytes passed on that a repeat which is a copy ends with
-JUMP_WAIT = 1 << 24  # after a jump, bytes looked through for a keyframe at most
 WRAP = 1 << 33  # PTS is 33 bits
 # bytes of a frame's start that must match for it to be a frame already sent:
 # all its first packet holds. The same timestamps alone aren't enough: an
@@ -186,15 +185,13 @@ class Timeline:
     We pass each piece on once and in order, so timestamps going back come from
     the stream itself. When they go back to frames already sent (an emitter
     re-sending a stretch, typically after its own source stalled: the same PTS
-    and the same first SAME bytes), the repeat is left out
-    until the stream gets past where it was: the player sees a pause, which a
-    cushion hides, instead of seconds it already showed. `skip_ahead(seconds, ends)`
-    is told of each repeat as it starts, and where it ends (see `ends`), and says
-    whether the rest of it need not be
-    waited for (the swarm skips its pieces, see Swarm.skip_repeat); if not, a
-    repeat longer than `max_skip` passes through: leaving it out would starve the
-    player. Going back to timestamps never sent (a new source, its own clock)
-    passes through too.
+    and the same first SAME bytes), the repeat is left out: `skip_ahead(seconds,
+    ends)` is told of it as it starts, and where it ends (see `ends`), and says
+    whether the swarm skips the rest of its pieces (see Swarm.skip_repeat), so
+    the player gets the stream going on instead of seconds it already showed. If
+    not, the repeat passes through: waiting it out would starve the player; and
+    if the swarm can't skip it after all, it says so (`pass_on`). Going back to
+    timestamps never sent (a new source, its own clock) passes through too.
 
     A repeat that is a byte copy (every one recorded) ends where the stream was
     cut off: the emitter re-sends from a while back, up to the very byte it had
@@ -225,17 +222,17 @@ class Timeline:
         memory=300.0,
         gap=5.0,
         apart=3.0,
-        max_skip=20.0,
         pid_switch=3.0,
         skip_ahead=None,
+        jump_wait=1 << 24,
     ):
         self.skip_repeats = skip_repeats  # else only report them
         self.keep = memory * TICKS  # how much of the stream sent is remembered
         self.gap = gap * TICKS  # jumping ahead more: reported
         self.apart = apart * TICKS  # audio this far from the video: reported
-        self.max_skip = max_skip * TICKS  # longer repeats aren't left out
+        self.jump_wait = jump_wait  # after a jump, bytes looked through for a keyframe
         self.pid_switch = pid_switch * TICKS  # video elsewhere this long: follow it
-        self.skip_ahead = skip_ahead or (lambda seconds, ends: False)
+        self.skip_ahead = skip_ahead or (lambda seconds, ends: True)
         self.elsewhere = {}  # other video PID -> first PTS since ours had a frame
         self.apid = None  # the audio PID followed: the first one with a PTS
         self.av_apart = False  # audio and video are apart right now
@@ -248,7 +245,6 @@ class Timeline:
         self.seen = {}
         self.order = collections.deque()  # (self.sent, PTS) as they went out
         self.dropping = None  # PTS where the repeat being left out started
-        self.skipping = False  # and the swarm skips the rest of its pieces
         self.fresh = 0  # frames that went out never sent before (not repeats)
         self.offset = 0  # bytes passed on so far
         self.tail = b""  # the last bytes passed on
@@ -264,7 +260,7 @@ class Timeline:
         vs video)."""
         if self.finder is not None:
             if (start := self.finder.feed(data)) is None:
-                if len(self.finder.buf) <= JUMP_WAIT:
+                if len(self.finder.buf) <= self.jump_wait:
                     return b"", []
                 start = self.finder.first_sync() or 0  # no keyframe: go on as is
             data, self.finder = self.finder.buf[start:], None
@@ -346,6 +342,15 @@ class Timeline:
         self.offset += len(sent)
         return sent, events
 
+    def pass_on(self):
+        """The repeat being left out can't be skipped after all (the rest of it
+        isn't out yet): leaving it out would starve the player for as long as it
+        lasts. What is left of it goes on, from its next keyframe; the stream
+        after it is taken as it comes."""
+        if self.dropping is not None:
+            self.jumped()
+            self.top = None
+
     def jumped(self):
         """The data from now on doesn't follow what came before: pieces between
         were skipped. Goes on at the next keyframe; a repeat being left out ends
@@ -410,7 +415,7 @@ class Timeline:
                 self.top = dts
             elif d > self.gap:  # past where it was, by more: frames went missing
                 # after skipping the repeat's pieces: maybe more than its rest
-                events.append(("overshot" if self.skipping else "ahead", d / TICKS))
+                events.append(("overshot", d / TICKS))
                 self.top = dts
             # else past where the stream was: go on
         elif self.top is not None:
@@ -418,11 +423,10 @@ class Timeline:
             if d < 0:
                 if not self.was_sent(pts, start):
                     events.append(("back", d / TICKS))
-                elif self.skip_repeats and (
-                    (skip := self.skip_ahead(-d / TICKS, self.ends(pts, end, into)))
-                    or -d <= self.max_skip
+                elif self.skip_repeats and self.skip_ahead(
+                    -d / TICKS, self.ends(pts, end, into)
                 ):
-                    self.dropping, self.skipping = pts, skip
+                    self.dropping = pts
                     return [("repeat", -d / TICKS)]
                 else:
                     events.append(("repeat shown", -d / TICKS))

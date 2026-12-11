@@ -489,9 +489,12 @@ class Swarm:
             elif now > until:
                 self.skip_wait = None
                 log.info(
-                    "%s: the rest of the emitter's repeat isn't out: downloading it",
+                    "%s: the rest of the emitter's repeat isn't out: downloading "
+                    "it, and passing it on",
                     self.t.content_id[:8],
                 )
+                if hasattr(self.out, "pass_repeat"):
+                    self.out.pass_repeat()  # else the player waits it all out
         pacing = (
             self.phase is Phase.BUFFERING
             and self.pace.piece_secs is None

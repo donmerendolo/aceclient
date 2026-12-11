@@ -48,17 +48,22 @@ class Output:
         # told of each repeat as it starts: whether the swarm skips the rest of it
         self.on_repeat = None
         self.timeline = Timeline(
-            s.skip_repeats,
-            s.repeat_memory,
-            s.timestamp_gap,
-            s.av_apart,
-            s.repeat_max_skip or s.start_behind,
-            s.pid_switch,
-            lambda secs, ends: bool(self.on_repeat and self.on_repeat(secs, ends)),
+            skip_repeats=s.skip_repeats,
+            memory=s.repeat_memory,
+            gap=s.timestamp_gap,
+            apart=s.av_apart,
+            pid_switch=s.pid_switch,
+            skip_ahead=lambda secs, ends: bool(
+                self.on_repeat and self.on_repeat(secs, ends)
+            ),
+            jump_wait=s.max_start_bytes,
         )
 
     def jumped(self):
         self.timeline.jumped()
+
+    def pass_repeat(self):
+        self.timeline.pass_on()
 
     def __call__(self, data):
         data, events = self.timeline.feed(data)
@@ -76,8 +81,8 @@ class Output:
                 )
             elif event == "repeat shown":
                 log.warning(
-                    "%s: the emitter re-sent %.1fs it had already sent: too long "
-                    "to leave out (stream.repeat_max_skip), passed on",
+                    "%s: the emitter re-sent %.1fs it had already sent: passed "
+                    "on (its pieces can't be skipped)",
                     self.name,
                     secs,
                 )

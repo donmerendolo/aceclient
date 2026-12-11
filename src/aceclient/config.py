@@ -51,10 +51,6 @@ class Stream:
     # showing them again); false: pass them on, only log them
     skip_repeats: bool = True
     repeat_memory: float = 300.0  # seconds of stream sent remembered, for repeats
-    # longer repeats pass through, unless their pieces are skipped (all out
-    # already): leaving them out would starve the player.
-    # 0: as long as the cushion viewers start with (start_behind)
-    repeat_max_skip: float = 0.0
     timestamp_gap: float = 5.0  # timestamps jumping ahead more than this: logged
     # audio timestamps this many seconds from the video's: logged (the stream
     # has audio from one moment and video from another)
@@ -339,6 +335,7 @@ REMOVED = {
     "peers.numbering_gap": "now peers.numbering_span, in seconds",
     "upload.pieces": "now upload.keep, in seconds",
     "server.status_fold_after": "a closed channel's card is folded at once",
+    "stream.repeat_max_skip": "a repeat is passed on when its rest can't be skipped",
     "stream.repeat_match_bytes": "a repeat always has the same bytes as well",
     "stream.reorder_tolerance": "frames are followed by their decoding timestamps, "
     "which never go back in order",
