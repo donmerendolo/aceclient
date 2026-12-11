@@ -159,7 +159,7 @@ class Resolver:
         """The servers failed (no answer, errors): pause asking them, the lists and
         the transport files alike. outage_backoff the first time, twice as long
         each time in a row, up to outage_max_wait; what a server asks for
-        (Retry-After) if it does. Requests that were out together and fail
+        (Retry-After) if it does, up to that as well. Requests that were out together and fail
         together count once. Returns the pause."""
         with self.lock:
             now = time.monotonic()
@@ -167,13 +167,14 @@ class Resolver:
                 return self.down_until - now
             self.failures += 1
             asked = getattr(e, "retry_after", None)
-            pause = (
+            # what a server asks for, but never longer than the longest wait of
+            # our own: "Retry-After: inf" (plain HTTP: anyone on the path could
+            # send it) would stop resolving until restarted
+            pause = min(
                 asked
                 if asked is not None
-                else min(
-                    cfg.playlists.outage_backoff * 2 ** (self.failures - 1),
-                    cfg.playlists.outage_max_wait,
-                )
+                else cfg.playlists.outage_backoff * 2 ** (self.failures - 1),
+                cfg.playlists.outage_max_wait,
             )
             self.pause(pause)
             return pause

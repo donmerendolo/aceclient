@@ -194,7 +194,7 @@ class Playlists:
     # of them for a while, neither for the lists nor for transport files:
     # outage_backoff seconds, twice as long after each failure in a row, up to
     # outage_max_wait; from the start again once they answer. A server asking
-    # for a wait (Retry-After) gets it. Not about ids no server knows: that is
+    # for a wait (Retry-After) gets it, up to outage_max_wait. Not about ids no server knows: that is
     # unknown_retry
     outage_backoff: float = 60.0
     outage_max_wait: float = 900.0

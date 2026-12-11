@@ -4,6 +4,8 @@ import threading
 import time
 from pathlib import Path
 
+import pytest
+
 from aceclient import resolver as res
 from aceclient.transport import (
     ResolveFailed,
@@ -292,6 +294,16 @@ def test_requests_failing_together_count_once(monkeypatch):
 def test_a_wait_asked_for_is_what_is_waited(monkeypatch):
     r = res.resolver
     assert r.outage(ResolveFailed("busy", retry_after=7.0)) == 7.0
+
+
+@pytest.mark.parametrize("asked", ["inf", "99999999"])
+def test_a_wait_asked_for_is_capped(monkeypatch, asked):
+    # one answer must not stop resolving for good (the servers are plain HTTP)
+    from aceclient.config import cfg
+
+    monkeypatch.setattr(cfg.playlists, "outage_max_wait", 900.0)
+    pause = res.resolver.outage(ResolveFailed("busy", retry_after=float(asked)))
+    assert pause == 900.0
 
 
 def test_a_failure_while_filtering_lists_pauses_the_transport_files(monkeypatch):
