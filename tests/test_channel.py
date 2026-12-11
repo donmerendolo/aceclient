@@ -1,11 +1,12 @@
 import asyncio
 import contextlib
+from types import SimpleNamespace
 
 import pytest
 from tsdata import IDR, P_SLICE, PAT, PMT, pes_with_pts
 
 from aceclient import channel
-from aceclient.channel import Output, Watched
+from aceclient.channel import Channel, Output, Watched
 
 
 def first_send(pieces):
@@ -94,3 +95,20 @@ def test_a_viewer_after_the_end_is_turned_away_at_once():
 
     with pytest.raises(ConnectionError):
         asyncio.run(asyncio.wait_for(out.consume(send), 1))
+
+
+def test_another_content_id_of_an_open_stream_shares_its_channel(monkeypatch):
+    def transport(cid):  # the same stream, another file: another content id
+        return SimpleNamespace(content_id=cid, infohash=b"i" * 20, name="x")
+
+    monkeypatch.setattr(channel, "load_source", transport)
+    monkeypatch.setattr(channel, "live_index", lambda: None)
+    record = SimpleNamespace(ids=["a" * 40])
+    open_chan = SimpleNamespace(t=transport("a" * 40), record=record)
+    open_chan.also = lambda t: Channel.also(open_chan, t)
+
+    async def run():
+        return await Channel.open("b" * 40, False, lambda ih: open_chan)
+
+    assert asyncio.run(run()) is open_chan
+    assert record.ids == ["a" * 40, "b" * 40]  # /status shows both

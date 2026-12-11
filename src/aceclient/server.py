@@ -299,7 +299,7 @@ class Server:
             or (old.done() and old.result().task.done())  # died: start over
         ):
             self.channels[cid] = asyncio.create_task(
-                Channel.open(cid, cfg.server.require_listed)
+                Channel.open(cid, cfg.server.require_listed, self.open_one)
             )
         task = self.channels[cid]
         try:
@@ -308,6 +308,15 @@ class Server:
             if self.channels.get(cid) is task:
                 del self.channels[cid]  # the next request tries again
             raise
+
+    def open_one(self, infohash):
+        """The open channel of that infohash (under another content id), if any."""
+        for task in self.channels.values():
+            if task.done() and not task.exception():
+                chan = task.result()
+                if not chan.task.done() and chan.t.infohash == infohash:
+                    return chan
+        return None
 
     async def stream(self, r, method, chan):
         if method == "HEAD":
@@ -367,10 +376,18 @@ class Server:
             and not task.exception()
             and not task.result().out.queues
         ):
+            chan = task.result()
             log.warning("closing idle channel %s", cid)
-            task.result().task.cancel()
-            del self.channels[cid]
-            for sid in [k for k, s in self.sessions.items() if s.cid == cid]:
+            chan.task.cancel()
+            # every content id of it (the same stream under other ids)
+            ids = {
+                c
+                for c, t in self.channels.items()
+                if t.done() and not t.exception() and t.result() is chan
+            }
+            for c in ids:
+                del self.channels[c]
+            for sid in [k for k, s in self.sessions.items() if s.cid in ids]:
                 del self.sessions[sid]  # the engine's sessions end with their channel
 
 

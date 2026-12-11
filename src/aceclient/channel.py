@@ -255,8 +255,22 @@ class Channel:
         self.record.close(end)
         self.out.close()
 
+    def also(self, t):
+        """Another content id for the same stream: its transport file differs
+        only in what the infohash leaves out (categories, trackers...), so it is
+        the same swarm, and its viewers share this channel."""
+        if t.content_id not in self.record.ids:
+            self.record.ids.append(t.content_id)
+            log.info(
+                "%s: %s is the same stream (the same infohash): shared",
+                self.t.content_id[:8],
+                t.content_id[:8],
+            )
+
     @classmethod
-    async def open(cls, source, require_listed=False):
+    async def open(cls, source, require_listed=False, open_one=None):
+        """The channel of `source`: `open_one(infohash)`, an open channel of the
+        same stream, if it gives one (see also), else a new one."""
         # the index is downloaded alongside the transport file (or comes from the
         # cache), so looking the channel up costs no extra wait
         t, index = await asyncio.gather(
@@ -264,4 +278,7 @@ class Channel:
         )
         if require_listed and index is not None and t.infohash.hex() not in index:
             raise ChannelDead(f"{t.name.strip()}: not in Ace's index of live channels")
+        if open_one and (chan := open_one(t.infohash)):
+            chan.also(t)
+            return chan
         return cls(t, index)

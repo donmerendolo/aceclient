@@ -91,6 +91,33 @@ def test_only_a_channel_nobody_watches_is_closed(monkeypatch):
     assert asyncio.run(run()) == ({"a"}, {"b"})
 
 
+def test_content_ids_of_one_stream_share_a_channel_and_close_with_it(monkeypatch):
+    monkeypatch.setattr(cfg.server, "idle_close", 0)
+    made = []
+
+    async def fake_open(cid, listed, open_one):  # every id: the same infohash
+        if chan := open_one(IH):
+            return chan
+        made.append(cid)
+        return SimpleNamespace(
+            t=SimpleNamespace(infohash=IH),
+            task=asyncio.create_task(asyncio.sleep(60)),
+            out=SimpleNamespace(queues={}),
+        )
+
+    monkeypatch.setattr(server.Channel, "open", fake_open)
+
+    async def run():
+        s = server.Server()
+        a = await s.channel("a")
+        b = await s.channel("b")
+        await s.close_if_idle("b")
+        await asyncio.sleep(0)
+        return a is b, made, set(s.channels), a.task.cancelled()
+
+    assert asyncio.run(run()) == (True, ["a"], set(), True)
+
+
 # The engine's playback sessions (docs/protocolo.md, "La API HTTP del engine")
 
 CID = "c" * 40

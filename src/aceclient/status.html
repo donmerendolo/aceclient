@@ -70,7 +70,7 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 @media (max-width: 640px) {
   .head { flex-wrap: wrap; gap: 4px 12px; }
   .toggle { flex-basis: 100%; }
-  .head .id { margin-left: 20px; }
+  .head .toggle + .id { margin-left: 20px; }
   .head .id + .badge { margin-left: auto; }
 }
 h2 { font-size: 16px; font-weight: 600; margin: 0; min-width: 0; line-height: 1.4;
@@ -304,11 +304,15 @@ function card(c) {
   const box = el("section");
   const head = el("div", "head");
   const state = c.closed ? "closed" : c.state;
-  const id = el("button", "id", c.id.slice(0, 8));
-  id.type = "button";
-  id.title = T("copyId", c.id);
-  id.setAttribute("aria-label", T("copyIdLabel", c.id));
-  id.onclick = () => copy(c.id, id);
+  // every content id of it: other ids of the same stream share the channel
+  const ids = (c.ids || [c.id]).map(cid => {
+    const id = el("button", "id", cid.slice(0, 8));
+    id.type = "button";
+    id.title = T("copyId", cid);
+    id.setAttribute("aria-label", T("copyIdLabel", cid));
+    id.onclick = e => { e.stopPropagation(); copy(cid, id); };  // doesn't fold
+    return id;
+  });
   // a hyphen is a place to break a line: keep arrows like "-->" whole
   const name = c.name.replace(/-(?=[->])/g, "-\u2060");
   // folded: as you left it, else once it has been closed
@@ -329,11 +333,10 @@ function card(c) {
   };
   head.onclick = flip;  // anywhere on the header
   toggle.onclick = e => { e.stopPropagation(); flip(); };
-  id.addEventListener("click", e => e.stopPropagation());  // copies, doesn't fold
   const badge = el("span", "badge " + state);
   badge.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true">' + SHAPE[state] + "</svg>";
   badge.append(T(state));
-  head.append(toggle, id, badge);
+  head.append(toggle, ...ids, badge);
   box.append(head, body);
   box.body = body;
 

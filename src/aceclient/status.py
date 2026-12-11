@@ -20,6 +20,7 @@ records = {}  # content id -> Record: the open channels and the last closed ones
 class Record:
     def __init__(self, t):
         self.cid, self.name = t.content_id, t.name.strip()
+        self.ids = [t.content_id]  # and any other content id of the same stream
         self.opened, self.closed, self.end = time.time(), None, None
         self.events = collections.deque(maxlen=max(1, cfg.server.status_events))
         self.swarm = self.out = None  # set once they exist
@@ -39,6 +40,7 @@ class Record:
     def view(self, now):
         d = {
             "id": self.cid,
+            "ids": self.ids,
             "name": self.name,
             "opened": self.opened,
             "closed": self.closed,
