@@ -7,6 +7,7 @@ from tsdata import IDR, P_SLICE, PAT, PMT, pes_with_pts
 
 from aceclient import channel
 from aceclient.channel import Channel, Output, Watched
+from aceclient.swarm import ChannelDead
 
 
 def first_send(pieces):
@@ -111,3 +112,23 @@ def test_another_content_id_of_an_open_stream_shares_its_channel(monkeypatch):
 
     assert asyncio.run(run()) is open_chan
     assert record.ids == ["a" * 40, "b" * 40]  # /status shows both
+
+
+def test_an_id_no_server_knows_is_not_asked_about_again(monkeypatch, tmp_path):
+    from aceclient.resolver import Resolver
+    from aceclient.transport import UnknownContentId
+
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(channel, "resolver", Resolver())
+    monkeypatch.setattr(channel, "live_index", lambda: None)
+    asked = []
+
+    def unknown(cid):
+        asked.append(cid)
+        raise UnknownContentId(cid)
+
+    monkeypatch.setattr(channel, "load_source", unknown)
+    for error in (UnknownContentId, ChannelDead):  # asked once, then known
+        with pytest.raises(error):
+            asyncio.run(Channel.open("c" * 40))
+    assert asked == ["c" * 40]

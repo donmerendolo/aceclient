@@ -50,9 +50,6 @@ timestamp_gap = 5.0
 # audio timestamps this many seconds from the video's are logged: the
 # stream itself has audio from one moment and video from another
 av_apart = 3.0
-# seconds of video on another PID, with none on the one followed, before
-# following it instead (the emitter restarted with its video elsewhere)
-pid_switch = 3.0
 # seconds after the first data to wait for a video keyframe to start at
 keyframe_wait = 2.0
 # bytes a viewer may wait on before its first byte (no MPEG-TS: give up)
@@ -133,9 +130,6 @@ lagging = 60.0
 lagging_back = 45.0
 # ignore HAVE claims this many seconds beyond what most peers report
 edge_outlier = 30.0
-# peers whose newest pieces are farther apart than this many seconds number
-# pieces differently (a channel can have several sources)
-numbering_span = 600.0
 # largest peer message accepted, bytes
 max_message = 2097152
 # pieces a peer may say it has (BITFIELD and HAVE)

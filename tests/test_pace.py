@@ -47,9 +47,9 @@ def test_a_stamp_out_of_place_ages_out_by_time():
     assert len(p.made) < 100
 
 
-def test_a_new_numbering_measures_its_own_pace():
+def test_starting_over_measures_the_pace_again():
     p = Pace(T)
     honest(p, 100_000, 30, 1e9, 0.5)
-    p.reset()  # Swarm.schedule, switching numbering
+    p.reset()  # Swarm.start_over
     honest(p, 10, 600, 1e9 + 20, 1.0)
     assert p.piece_secs == pytest.approx(1.0) and len(p.made) < 100

@@ -55,16 +55,6 @@ def test_a_peer_far_behind_the_newest_piece_does_not_set_the_live_edge():
     assert not lagging(q)
 
 
-def test_numberings_are_told_apart_in_seconds(monkeypatch):
-    monkeypatch.setattr(cfg.peers, "numbering_span", 600.0)
-    s = Swarm(T, [], None)
-    a, b = SimpleNamespace(have={1000}), SimpleNamespace(have={2400})  # 1400 apart
-    s.pace.piece_secs = 0.4  # 560 s apart: the same source
-    assert len(s.numberings([a, b])) == 1
-    s.pace.piece_secs = 2.0  # 2800 s apart: another one
-    assert len(s.numberings([a, b])) == 2
-
-
 def chunk_msg(idx, chunk, ts):
     return bytes([PIECE]) + struct.pack(">QdH", idx, ts, chunk) + b"\x00" * 4
 
@@ -180,20 +170,6 @@ def test_no_progress_for_long_resyncs_near_the_edge():
     s.edge_resumed_at = s.progress_at
     s.schedule()
     assert s.pieces.next == 1099 - int(cfg.stream.start_behind)
-
-
-def test_a_new_numbering_starts_over_in_it_but_keeps_playing():
-    s, p, _ = playing_swarm(range(1000, 1100))
-    old = s.pieces.next
-    p.pending[old] = 0.0
-    s.pace.note(old - 1, time.time())  # a stamp of the old numbering
-    p.have = set(range(10, 110))  # the emitter restarted: pieces numbered anew
-    s.progress_at -= cfg.stream.stall_resync + 1  # and ours stalled
-    s.schedule()
-    assert s.pace.made == {}  # the old numbering's stamps say nothing now
-    assert old not in p.pending  # what was asked in the old one is forgotten
-    assert s.pieces.next == 109 - int(cfg.stream.start_behind)
-    assert s.phase is Phase.PLAYING  # not starting over: no "no video" deadline
 
 
 def swarm_with(*peers_have, lag=0):

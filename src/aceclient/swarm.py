@@ -85,7 +85,7 @@ class ChannelDead(Exception):
 class Phase(enum.Enum):
     """Where the playback of a channel is (its value is what /status shows).
 
-    STARTING   no piece numbering chosen yet: no peer has told us its pieces
+    STARTING   no start piece chosen yet: no peer has told us its pieces
     BUFFERING  a start piece chosen; nothing gone out yet (the first pieces may
                wait for the real pace, and the start move back with it)
     PLAYING    pieces go out in order
@@ -303,60 +303,9 @@ class Swarm:
             )
         return True
 
-    def numberings(self, peers):
-        """Peers that have pieces, grouped by piece numbering. Unmeasured: no
-        channel with two has been seen (an official emitter goes on from its
-        last piece when it restarts), so this guards against what may not
-        happen."""
-        groups = []
-        span = self.numbering_span()
-        for p in sorted((p for p in peers if p.have), key=lambda p: max(p.have)):
-            if groups and max(p.have) - max(groups[-1][-1].have) <= span:
-                groups[-1].append(p)
-            else:
-                groups.append([p])
-        return groups
-
-    def numbering_span(self):
-        """peers.numbering_span seconds, in pieces at the measured pace."""
-        return math.ceil(cfg.peers.numbering_span / self.pace.secs())
-
-    def live(self, group):
-        """Whether some peer in the group is at the live edge (not in time shift)."""
-        return any(not self.lagging(p) for p in group)
-
-    def ours(self, group):
-        span = self.numbering_span()
-        return self.pieces.next is not None and any(
-            abs(max(p.have) - self.pieces.next) <= span for p in group
-        )
-
-    def pick_numbering(self, groups, now):
-        """Stay with the numbering we are playing unless it stalled (or holds only
-        peers in time shift while a live one is there); else the one whose peers
-        are giving the most (unchoked, data received, size). Never, once playing,
-        one with only peers in time shift: that is old video. None: no choice."""
-        mine = [g for g in groups if self.ours(g)]
-        others_live = any(self.live(g) for g in groups if g not in mine)
-        if (
-            mine
-            and now - self.progress_at <= cfg.stream.stall_resync
-            and (self.live(mine[0]) or not others_live)
-        ):
-            return mine[0]
-        choices = [g for g in groups if self.live(g)]
-        if not choices:
-            if self.phase in (Phase.PLAYING, Phase.STALLED):
-                return mine[0] if mine else None
-            choices = groups  # starting: read them, but held back (see not_live)
-        return max(
-            choices,
-            key=lambda g: (
-                sum(not p.choked for p in g),
-                sum(p.got_bytes for p in g),
-                len(g),
-            ),
-        )
+    def live(self, peers):
+        """Whether some of these peers are at the live edge (not in time shift)."""
+        return any(not self.lagging(p) for p in peers)
 
     def edge(self, peers):
         """The newest piece there is. The emitter's, when it is one of them:
@@ -426,21 +375,10 @@ class Swarm:
 
     def schedule(self):
         now = time.monotonic()
-        groups = self.numberings(p for p in self.connected.values() if p.writer)
-        if not groups:
+        peers = [p for p in self.connected.values() if p.writer and p.have]
+        if not peers:
             return
-        peers = self.pick_numbering(groups, now)
-        if peers is None:  # only old video around: nothing to do but wait
-            return
-        if self.pieces.next is not None and not self.ours(peers):
-            log.warning(
-                "switching to the peers numbering pieces around %d (%d peers; ours "
-                "stalled or only in time shift)",
-                max(max(p.have) for p in peers),
-                len(peers),
-            )
-            self.start_over()  # chosen again right below, in the new numbering
-        elif self.phase is Phase.BUFFERING and not self.start_live and self.live(peers):
+        if self.phase is Phase.BUFFERING and not self.start_live and self.live(peers):
             log.warning(
                 "%s: a peer with the live stream: starting again from the live edge",
                 self.t.content_id[:8],

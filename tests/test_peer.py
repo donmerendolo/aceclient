@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import pytest
 
+from aceclient.bencode import bencode
 from aceclient.config import cfg
-from aceclient.peer import BITFIELD, HAVE, INTERESTED, PING, Peer, pex_peers
+from aceclient.peer import BITFIELD, HAVE, INTERESTED, MYINFO, PING, Peer, pex_peers
 
 
 def peer(bitrate=100_000):
@@ -204,3 +205,10 @@ def test_a_close_hangs_up_at_once():
     p.seen[PEERS] += 1  # it passed on its peers first, as a full engine does
     with pytest.raises(Closed):
         p.on_message(bytes([CLOSE]))
+
+
+def test_myinfo_keeps_only_its_letters():
+    p = peer()
+    p.on_message(bytes([MYINFO]) + bencode({"r": 5, "made_up": 1}))
+    p.on_message(bytes([MYINFO]) + bencode({f"x{i}": 1 for i in range(100)}))
+    assert p.info == {b"r": 5}

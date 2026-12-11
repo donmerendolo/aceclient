@@ -50,6 +50,8 @@ INFOHASH_KEYS = (
     b"license",
 )
 
+MAX_CHUNKS = 1024  # chunks in a piece at most
+
 # content_id -> transport file: GET http://sN.torrentstream.*/gettorrent, request and response are
 # "signed" with sha1(payload + fixed secret)
 RESOLVE_HOSTS = [
@@ -112,6 +114,10 @@ class Transport:
             raise ValueError(f"unsupported authmethod {m.get(b'authmethod')!r}")
         self.content_len = self.piece_len - self.sig_len  # piece = content + signature
         self.n_chunks = -(-self.piece_len // self.chunk_len)
+        # every piece is asked for chunk by chunk: a made-up file must not have
+        # millions of them (real ones have 64 or fewer)
+        if self.content_len <= 0 or self.n_chunks > MAX_CHUNKS:
+            raise ValueError(f"{self.name.strip()!r}: nonsensical piece size")
 
     def verify(self, piece):
         if not self.pubkey:

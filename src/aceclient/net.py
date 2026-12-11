@@ -17,6 +17,9 @@ import urllib.request
 
 from .config import cfg
 
+MAX_BODY = (
+    32 << 20
+)  # bytes of a response at most (Ace's index, the largest, is ~0.4 MB)
 USER_AGENT = "Mozilla/5.0 (Linux) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/75.0.1233.67 Safari/537.36"
 
 
@@ -91,7 +94,10 @@ def http_get(url, timeout=10, lan_direct=False):
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     opener = _lan_opener if lan_direct else _opener
     with opener.open(req, timeout=timeout) as r:
-        return r.read()
+        data = r.read(MAX_BODY + 1)
+    if len(data) > MAX_BODY:  # a tracker or server from anywhere: never without end
+        raise ValueError(f"response over {MAX_BODY} bytes from {url!r}")
+    return data
 
 
 def udp_socket(host, port):

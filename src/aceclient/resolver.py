@@ -8,7 +8,6 @@ the servers fail or ask us to wait, everything pauses together."""
 
 import asyncio
 import concurrent.futures
-import contextlib
 import json
 import logging
 import os
@@ -86,16 +85,11 @@ class Resolver:
         resolved = {cid: ih for cid, (ih, _) in self.infohashes.items() if ih}
         if not path or len(resolved) == self.saved:
             return
-        tmp = f"{path}.{threading.get_ident()}.tmp"  # lists may be filtered at once
         try:
-            with open(tmp, "w", encoding="utf-8") as f:
-                json.dump(resolved, f)
-            os.replace(tmp, path)  # never leave a half-written cache behind
+            write_atomic(path, json.dumps(resolved).encode())
             self.saved = len(resolved)
         except OSError as e:
             log.warning("can't write the id cache %s: %r", path, e)
-            with contextlib.suppress(OSError):
-                os.remove(tmp)
 
     def unknown_file(self):
         path = cache_file()

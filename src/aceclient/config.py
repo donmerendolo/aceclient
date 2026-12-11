@@ -11,6 +11,7 @@ import dataclasses
 import logging
 import os
 import re
+import threading
 import tomllib
 from dataclasses import dataclass, field
 from typing import get_args, get_origin
@@ -55,9 +56,6 @@ class Stream:
     # audio timestamps this many seconds from the video's: logged (the stream
     # has audio from one moment and video from another)
     av_apart: float = 3.0
-    # seconds of video on another PID, with none on the one followed, before
-    # following that one (the emitter's new mux put the video elsewhere)
-    pid_switch: float = 3.0
     keyframe_wait: float = 2.0  # seconds after the first data to wait for a keyframe
     max_start_bytes: int = 1 << 24  # data a viewer may wait on before its first byte
     pace_span: float = 2.0  # seconds of stream timestamps needed to measure the pace
@@ -124,9 +122,6 @@ class Peers:
     edge_outlier: float = (
         30.0  # ignore HAVE claims this many seconds beyond most peers'
     )
-    # peers whose newest pieces are farther apart than this many seconds number
-    # pieces differently (a channel can have several sources)
-    numbering_span: float = 600.0
     max_message: int = 1 << 21  # largest peer message accepted, bytes
     max_bitfield: int = 1 << 16  # pieces a peer may say it has (BITFIELD and HAVE)
     min_ping_interval: float = 5.0  # peers PING every ~10 s; more often is abuse
@@ -292,8 +287,9 @@ def state_path(name):
 
 def write_atomic(path, data):
     """Replace a file in one step, so a crash never leaves half of it behind."""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.{id(data)}.tmp"
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    # its own name: lists filtered at once, in threads, may write the same file
+    tmp = f"{path}.{os.getpid()}.{threading.get_ident()}.tmp"
     try:
         with open(tmp, "wb") as f:
             f.write(data)
@@ -332,13 +328,15 @@ REMOVED = {
     "peers.window": "now as many pieces as start_behind + backlog seconds take",
     "peers.outlier": "now peers.edge_outlier, in seconds",
     "vpn.mapping_renew": "renewed at half the lifetime the gateway grants",
-    "peers.numbering_gap": "now peers.numbering_span, in seconds",
+    "peers.numbering_gap": "peers are no longer grouped by piece numbering",
     "upload.pieces": "now upload.keep, in seconds",
     "server.status_fold_after": "a closed channel's card is folded at once",
     "stream.repeat_max_skip": "a repeat is passed on when its rest can't be skipped",
     "stream.repeat_match_bytes": "a repeat always has the same bytes as well",
     "stream.reorder_tolerance": "frames are followed by their decoding timestamps, "
     "which never go back in order",
+    "stream.pid_switch": "the video is followed on its first PID only",
+    "peers.numbering_span": "peers are no longer grouped by piece numbering",
 }
 
 

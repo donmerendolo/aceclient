@@ -211,11 +211,7 @@ class Timeline:
     more than `apart` seconds, the stream itself has audio from one moment and
     video from another (after a cut in it, say), and the player shows that.
 
-    The video and audio followed are the first PIDs that carry them. If the video
-    moves to another PID (an emitter restarting with another mux) and `pid_switch`
-    seconds of it go by there with nothing on ours, that one is followed instead:
-    otherwise every new frame would go unseen, and the stream taken for one that
-    only repeats itself."""
+    The video and audio followed are the first PIDs that carry them."""
 
     def __init__(
         self,
@@ -223,7 +219,6 @@ class Timeline:
         memory=300.0,
         gap=5.0,
         apart=3.0,
-        pid_switch=3.0,
         skip_ahead=None,
         jump_wait=1 << 24,
     ):
@@ -232,9 +227,7 @@ class Timeline:
         self.gap = gap * TICKS  # jumping ahead more: reported
         self.apart = apart * TICKS  # audio this far from the video: reported
         self.jump_wait = jump_wait  # after a jump, bytes looked through for a keyframe
-        self.pid_switch = pid_switch * TICKS  # video elsewhere this long: follow it
         self.skip_ahead = skip_ahead or (lambda seconds, ends: True)
-        self.elsewhere = {}  # other video PID -> first PTS since ours had a frame
         self.apid = None  # the audio PID followed: the first one with a PTS
         self.av_apart = False  # audio and video are apart right now
         self.rest = b""
@@ -302,7 +295,8 @@ class Timeline:
             if buf[i + 1] & 0x40:  # a PES starts here
                 found = pes_start(payload(buf[i : i + PACKET])[0])
                 was = self.dropping
-                if found and is_video(found[0]) and self.follow(pid, found[1], events):
+                if found and is_video(found[0]) and self.pid in (None, pid):
+                    self.pid = pid
                     # where buf's bytes go out, if they do: buf[x] at at + x
                     at = self.offset + sum(map(len, out)) - kept_from
                     events += self.frame(
@@ -361,24 +355,6 @@ class Timeline:
             return None
         at = buf.find(self.splice, start)
         return None if at < 0 else at + TAIL - before
-
-    def follow(self, pid, pts, events):
-        """Whether this video frame is on the PID followed; moves to its PID if
-        only that one has carried video for pid_switch seconds."""
-        if self.pid in (None, pid):
-            self.pid = pid
-            self.elsewhere.clear()
-            return True
-        first = self.elsewhere.setdefault(pid, pts)
-        if ahead(pts, first) < self.pid_switch:
-            return False
-        # a new mux: its own clock, maybe its own audio PID; a repeat being left
-        # out is over (the new frames are not it)
-        self.pid, self.apid, self.av_apart = pid, None, False
-        self.top, self.dropping = None, None
-        self.elsewhere.clear()
-        events.append(("pid", pid))
-        return True
 
     def sound(self, pts):
         if self.dropping is not None or self.top is None:

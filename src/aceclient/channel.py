@@ -11,8 +11,15 @@ from . import collect, status
 from .config import cfg
 from .index import describe, live_index
 from .record import Recorder, wanted
+from .resolver import resolver
 from .swarm import ChannelDead, Swarm
-from .transport import load_source
+from .transport import (
+    ResolveFailed,
+    UnknownContentId,
+    content_id,
+    have_transport,
+    load_source,
+)
 from .ts import KeyframeFinder, Timeline
 
 log = logging.getLogger("ace")
@@ -52,7 +59,6 @@ class Output:
             memory=s.repeat_memory,
             gap=s.timestamp_gap,
             apart=s.av_apart,
-            pid_switch=s.pid_switch,
             skip_ahead=lambda secs, ends: bool(
                 self.on_repeat and self.on_repeat(secs, ends)
             ),
@@ -100,12 +106,6 @@ class Output:
                 )
             elif event == "ahead":
                 log.info("%s: the video timestamps jumped %.1fs ahead", self.name, secs)
-            elif event == "pid":
-                log.warning(
-                    "%s: the video moved to PID %#x: following it there",
-                    self.name,
-                    int(secs),
-                )
             elif event == "apart":
                 log.warning(
                     "%s: the stream's audio is %.1fs %s its video",
@@ -160,8 +160,7 @@ class Output:
     def close(self):  # stream is over: disconnect every consumer, and any later one
         for q in list(self.queues):
             self.drop(q, "stream ended")
-        if self.state is not Watched.CLOSED:
-            self.state = Watched.CLOSED
+        self.state = Watched.CLOSED
 
     @staticmethod
     async def start(get):
@@ -273,11 +272,27 @@ class Channel:
     async def open(cls, source, require_listed=False, open_one=None):
         """The channel of `source`: `open_one(infohash)`, an open channel of the
         same stream, if it gives one (see also), else a new one."""
+        # what the lists learnt of this id counts here too: one no server knows
+        # isn't asked about again yet, nor are servers that asked us to wait
+        cid = content_id(source)
+        if cid and resolver.is_unknown(cid):
+            raise ChannelDead(f"content id {cid}: no server knew it lately")
+        wait = resolver.down_until - time.monotonic()
+        if cid and wait > 0 and not have_transport(cid):
+            raise ResolveFailed(f"content id {cid}: resolving paused for {wait:.0f}s")
         # the index is downloaded alongside the transport file (or comes from the
         # cache), so looking the channel up costs no extra wait
-        t, index = await asyncio.gather(
-            asyncio.to_thread(load_source, source), asyncio.to_thread(live_index)
-        )
+        try:
+            t, index = await asyncio.gather(
+                asyncio.to_thread(load_source, source), asyncio.to_thread(live_index)
+            )
+        except (UnknownContentId, ValueError):  # unknown, or not a live stream
+            if cid:
+                resolver.mark_unknown(cid)
+            raise
+        except ResolveFailed as e:
+            resolver.outage(e)
+            raise
         if require_listed and index is not None and t.infohash.hex() not in index:
             raise ChannelDead(f"{t.name.strip()}: not in Ace's index of live channels")
         if open_one and (chan := open_one(t.infohash)):

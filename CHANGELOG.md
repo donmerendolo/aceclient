@@ -18,10 +18,12 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Un peer que manda piezas con la firma mal acaba colgado. Una pieza mala se vuelve a pedir entera a un solo peer, así que se sabe quién fue: si todos sus trozos eran de uno, ese; si venían de varios, los trozos que no coinciden con la copia buena. La primera vez sale un aviso; a la segunda pieza, se le cuelga y no se le vuelve a llamar ni a aceptar en 10 min. Antes solo se olvidaba que ese peer tenía la pieza, y podía seguir mandando basura.
 - Dos content ids que son el mismo stream (el mismo infohash: sus `.acelive` solo cambian en la categoría o los trackers) comparten un canal en vez de descargarlo dos veces, y su tarjeta en `/status` muestra los dos. Antes, además, las conexiones entrantes iban solo a uno de los dos.
 - Con el emisor entre los peers, por dónde va el directo lo marcan sus piezas: lo que otro peer diga tener más allá no cuenta. Antes, con uno o dos peers, uno que anunciara piezas inexistentes decidía dónde empezar.
+- Abrir un canal cuyo content id ningún servidor conocía hace poco responde 503 al momento, sin volver a preguntar; y mientras los servidores fallan o piden esperar, uno aún sin resolver responde 502 al momento, en vez de tardar hasta un minuto y medio. Es lo mismo que ya hacían las listas. Ver [Listas](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md).
 
 ### Eliminado
 
 - `stream.repeat_max_skip`: una repetición ya no pasa tal cual por ser larga. Se salta siempre: si la pieza donde sigue el vídeo aún no ha salido, se espera a ella como a cualquier otra, sin descargar la repetición. El reproductor ve una pausa, nunca vídeo repetido. Si lo tienes en tu `config.toml`, se ignora con un aviso.
+- `peers.numbering_span` y `stream.pid_switch`: seguir a un emisor que reinicia con otra numeración de piezas o que pasa el vídeo a otro PID. Ninguna grabación lo ha mostrado, y el emisor oficial sigue la numeración al reiniciar. Si pasara, el canal se cerraría sin vídeo y al reabrirlo seguiría bien. Si los tienes en tu `config.toml`, se ignoran con un aviso.
 - `stream.repeat_match_bytes` y `stream.reorder_tolerance`: una repetición tiene siempre que tener los mismos bytes, y las marcas de tiempo se siguen por las de decodificación, que no retroceden con los fotogramas B, así que ya no hace falta un margen. Con esto también se quitan repeticiones de menos de 1 s, que antes pasaban. Si los tienes en tu `config.toml`, se ignoran con un aviso.
 
 ### Corregido
@@ -32,6 +34,9 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - `[collect]` se paraba al empezar (`collecting data stopped: OperationalError('disk I/O error')`) si el directorio de estado es una carpeta compartida con una máquina virtual (9p, como `/var/lib` de una VM en unraid): la base de datos usaba un modo de SQLite que necesita memoria compartida. Si la tienes de antes, borra `collect.sqlite`, `collect.sqlite-wal` y `collect.sqlite-shm` con aceclient parado.
 - Al quitar una repetición del emisor ya no se ve un salto de imagen (bloques de la imagen nueva con la de antes) justo después. El emisor corta el stream a mitad de un fotograma, reenvía el trozo y sigue con el resto de ese fotograma; aceclient quitaba la repetición por fotogramas enteros y con ella se iba ese resto. Ahora el stream sigue justo en el byte donde se cortó. En una grabación de 6 min con cuatro repeticiones, el decodificador veía un fotograma roto tras cada una; ahora, ninguno.
 - Cuando aceclient se salta piezas (`piece … unavailable, skipping to …`, `stalled … resyncing at …`), el vídeo sigue en el siguiente fotograma clave en vez de en mitad de uno: el reproductor ve una pausa breve en vez de imagen rota hasta el siguiente fotograma clave.
+- Un peer ya no puede llenar la memoria de aceclient mandando estadísticas (MYINFO) con claves inventadas: solo se guardan las que tienen sentido.
+- Un tracker o servidor que conteste con una respuesta enorme ya no llena la memoria: más de 32 MB se rechaza (el índice de Ace, lo más grande que se descarga, ocupa unos 0,4 MB).
+- Un `.acelive` con tamaños de pieza absurdos (millones de trozos por pieza, o una pieza más pequeña que su firma) se rechaza al abrirlo, en vez de poder colgar el servidor entero en cuanto un peer anunciaba una pieza.
 - Ya no salen ráfagas de `socket.send() raised exception.` en el log cuando un peer corta la conexión justo cuando se le piden piezas.
 
 ## [0.3.0] - 2026-12-10

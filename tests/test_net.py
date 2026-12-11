@@ -3,6 +3,7 @@ import threading
 
 import pytest
 
+from aceclient import net
 from aceclient.net import http_get
 
 
@@ -29,6 +30,29 @@ def test_redirect_to_ftp_refused():
     try:
         with pytest.raises(ValueError, match="redirect"):
             http_get(f"http://127.0.0.1:{srv.server_port}/")
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_a_response_too_big_is_refused(monkeypatch):
+    monkeypatch.setattr(net, "MAX_BODY", 10)
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"x" * (10 if self.path == "/fits" else 11))
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        assert http_get(f"http://127.0.0.1:{srv.server_port}/fits") == b"x" * 10
+        with pytest.raises(ValueError, match="over 10 bytes"):
+            http_get(f"http://127.0.0.1:{srv.server_port}/big")
     finally:
         srv.shutdown()
         srv.server_close()

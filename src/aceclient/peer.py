@@ -291,8 +291,8 @@ class Peer:
                 info = bdecode(m[1:])
             except (ValueError, IndexError, TypeError, RecursionError):
                 info = None
-            if isinstance(info, dict):
-                self.info.update(info)
+            if isinstance(info, dict):  # its letters only: new keys can't pile up
+                self.info.update((k, v) for k, v in info.items() if len(k) == 1)
             return False
         if k == EXTEND and len(m) > 2 and m[1] == 0 and len(m) < 1 << 16:
             # its handshake says the source's newest piece (lsp) before its first

@@ -56,16 +56,19 @@ def test_unreachable_servers_are_not_unknown(monkeypatch):
 
 
 def test_malformed_transport_file_is_a_value_error():
-    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
-
-    body = transport.bencode({"piece_length": 65536})  # no chunk_length, bitrate
-    body += bytes([16 - len(body) % 16]) * (16 - len(body) % 16)
-    enc = Cipher(
-        algorithms.AES(transport.TRANSPORT_KEY), modes.CBC(transport.TRANSPORT_IV)
-    ).encryptor()
-    raw = transport.TRANSPORT_MAGIC + enc.update(body) + enc.finalize()
+    raw = encrypted({"piece_length": 65536})  # no chunk_length, bitrate
     with pytest.raises(ValueError, match="malformed"):
         transport.Transport(raw)
+
+
+@pytest.mark.parametrize(
+    "piece, chunk",
+    [(1 << 31, 1), (64, 16)],  # 2**31 chunks a piece; RSA's 96-byte signature alone
+)
+def test_absurd_piece_sizes_are_refused(piece, chunk):
+    d = SYNTHETIC | {b"piece_length": piece, b"chunk_length": chunk}
+    with pytest.raises(ValueError, match="piece size"):
+        transport.Transport(encrypted(d))
 
 
 def test_transport_kept_after_first_resolution(monkeypatch, tmp_path):

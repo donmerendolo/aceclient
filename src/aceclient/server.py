@@ -208,14 +208,10 @@ class Server:
         try:
             chan = await self.channel(cid)
         except Exception as e:  # noqa: BLE001 - reported to the HTTP client
-            log.warning("cannot open %s: %s", cid, e)
             if as_json:
+                log.warning("cannot open %s: %s", cid, e)
                 return await r.json(None, "failed to load content")
-            dead = isinstance(e, ChannelDead)
-            return await r.status(
-                b"503 Service Unavailable" if dead else b"502 Bad Gateway",
-                f"cannot open: {e}",
-            )
+            return await cannot_open(r, cid, e)
         s = self.session_for(cid, chan.t.infohash.hex(), pid)
         base = f"http://{r.host or f'{cfg.server.bind}:{cfg.server.port}'}/ace"
         where = f"{s.infohash}/{s.id}"
@@ -277,12 +273,7 @@ class Server:
         try:
             chan = await self.channel(s.cid)
         except Exception as e:  # noqa: BLE001 - reported to the HTTP client
-            log.warning("cannot open %s: %s", s.cid, e)
-            dead = isinstance(e, ChannelDead)
-            return await r.status(
-                b"503 Service Unavailable" if dead else b"502 Bad Gateway",
-                f"cannot open: {e}",
-            )
+            return await cannot_open(r, s.cid, e)
         s.readers.add(r)
         try:
             await self.stream(r, method, chan)
@@ -389,6 +380,17 @@ class Server:
                 del self.channels[c]
             for sid in [k for k, s in self.sessions.items() if s.cid in ids]:
                 del self.sessions[sid]  # the engine's sessions end with their channel
+
+
+async def cannot_open(r, cid, e):
+    """A channel that can't be opened: 503 if it is dead (players and Dispatcharr
+    try another source), 502 if what failed is on the way to it."""
+    log.warning("cannot open %s: %s", cid, e)
+    dead = isinstance(e, ChannelDead)
+    return await r.status(
+        b"503 Service Unavailable" if dead else b"502 Bad Gateway",
+        f"cannot open: {e}",
+    )
 
 
 def stat(swarm, s):

@@ -31,6 +31,13 @@ def test_timeline_tells_repeats_and_gaps_apart_from_reordering():
     assert t.feed(pes_with_pts(110))[1] == [("ahead", 9.88)]
 
 
+def test_a_second_video_pid_alongside_ours_is_not_followed():
+    t = Timeline()
+    for k in range(250):
+        t.feed(pes(0x100, 0xE0, k * 0.04) + pes(0x300, 0xE0, k * 0.04))
+    assert t.pid == 0x100
+
+
 def test_a_repeated_stretch_is_left_out():
     t = Timeline()
     first = b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
@@ -100,41 +107,6 @@ def test_repeats_not_skipped_pass_through_and_memory_survives_them():
     # back to frames only the first run had: still remembered, so left out
     out, events = t.feed(pes_with_pts(100.2))
     assert out == b"" and events == [("repeat", 1.28)]
-
-
-def test_video_moving_to_another_pid_is_followed():
-    t = Timeline(pid_switch=3.0)
-    for k in range(25):
-        t.feed(pes(0x100, 0xE0, k * 0.04) + pes(0x101, 0xC0, k * 0.04))
-    before, events = t.fresh, []
-    for k in range(250):  # 10 s of the new mux, its own clock
-        _, ev = t.feed(
-            pes(0x200, 0xE0, 50 + k * 0.04) + pes(0x201, 0xC0, 50 + k * 0.04)
-        )
-        events += ev
-    assert ("pid", 0x200) in events
-    assert t.pid == 0x200 and t.apid == 0x201
-    assert t.fresh - before > 150  # seen as new video: not a stream repeating
-
-
-def test_a_second_video_pid_alongside_ours_is_not_followed():
-    t = Timeline(pid_switch=3.0)
-    for k in range(250):
-        t.feed(pes(0x100, 0xE0, k * 0.04) + pes(0x300, 0xE0, k * 0.04))
-    assert t.pid == 0x100
-
-
-def test_a_repeat_being_left_out_ends_with_the_new_pid():
-    t = Timeline(pid_switch=1.0)
-    for k in range(100):
-        t.feed(pes(0x100, 0xE0, k * 0.04))
-    t.feed(pes(0x100, 0xE0, 1.0))  # back 3 s to frames sent: left out
-    assert t.dropping is not None
-    out = b""
-    for k in range(50):
-        data, _ = t.feed(pes(0x200, 0xE0, 80 + k * 0.04))
-        out += data
-    assert t.dropping is None and out  # it goes out again
 
 
 def test_a_long_repeat_is_left_out_when_its_rest_is_skipped():
