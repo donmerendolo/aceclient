@@ -31,18 +31,26 @@ def video(nal):
 P_SLICE, IDR = video(0x41), video(0x65)  # 0x41 would be an HEVC VPS header
 
 
-def pes(pid, sid, seconds):
-    """A PES start with a PTS: video (sid 0xE0) or audio (0xC0)."""
-    pts = int(seconds * 90000)
-    stamp = [
-        0x21 | (pts >> 29 & 0x0E),
-        pts >> 22 & 0xFF,
-        pts >> 14 & 0xFE | 1,
-        pts >> 7 & 0xFF,
-        pts << 1 & 0xFE | 1,
+def stamp(seconds, prefix):
+    t = int(seconds * 90000)
+    return [
+        prefix | (t >> 29 & 0x0E),
+        t >> 22 & 0xFF,
+        t >> 14 & 0xFE | 1,
+        t >> 7 & 0xFF,
+        t << 1 & 0xFE | 1,
     ]
-    return packet(pid, bytes([0, 0, 1, sid, 0, 0, 0x80, 0x80, 5, *stamp]))
 
 
-def pes_with_pts(seconds):
-    return pes(VIDEO_PID, 0xE0, seconds)
+def pes(pid, sid, seconds, dts=None):
+    """A PES start with a PTS (and a DTS, if given): video (sid 0xE0) or audio
+    (0xC0)."""
+    if dts is None:
+        head = [0x80, 0x80, 5, *stamp(seconds, 0x21)]
+    else:
+        head = [0x80, 0xC0, 10, *stamp(seconds, 0x31), *stamp(dts, 0x11)]
+    return packet(pid, bytes([0, 0, 1, sid, 0, 0, *head]))
+
+
+def pes_with_pts(seconds, dts=None):
+    return pes(VIDEO_PID, 0xE0, seconds, dts)

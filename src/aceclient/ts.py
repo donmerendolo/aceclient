@@ -138,6 +138,10 @@ TICKS = 90000  # PTS clock: ticks per second
 TAIL = 4 * PACKET  # bytes passed on that a repeat which is a copy ends with
 JUMP_WAIT = 1 << 24  # after a jump, bytes looked through for a keyframe at most
 WRAP = 1 << 33  # PTS is 33 bits
+# bytes of a frame's start that must match for it to be a frame already sent:
+# all its first packet holds. The same timestamps alone aren't enough: an
+# emitter whose clock starts over reaches them again with new video
+SAME = 184
 
 
 def ahead(a, b):
@@ -154,28 +158,35 @@ def is_audio(sid):
     return 0xC0 <= sid <= 0xDF or sid == 0xBD  # MPEG audio/AAC; AC-3 and the like
 
 
-def pes_start(pl, same):
-    """(stream id, PTS, first `same` bytes of the elementary stream) of a PES
-    start that carries a PTS, or None."""
+def stamp(b):
+    """A 33-bit PTS or DTS from its 5 bytes in a PES header."""
+    return (
+        (b[0] >> 1 & 7) << 30 | b[1] << 22 | (b[2] >> 1) << 15 | b[3] << 7 | b[4] >> 1
+    )
+
+
+def pes_start(pl):
+    """(stream id, PTS, DTS, first SAME bytes of the elementary stream) of a PES
+    start that carries a PTS, or None. Without a DTS, it is the PTS."""
     if len(pl) < 14 or pl[:3] != b"\x00\x00\x01" or not pl[7] & 0x80:
         return None
-    pts = (
-        (pl[9] >> 1 & 7) << 30
-        | pl[10] << 22
-        | (pl[11] >> 1) << 15
-        | pl[12] << 7
-        | pl[13] >> 1
-    )
-    return pl[3], pts, bytes(pl[9 + pl[8] :][:same])
+    pts = stamp(pl[9:14])
+    dts = stamp(pl[14:19]) if pl[7] & 0x40 and len(pl) >= 19 else pts
+    return pl[3], pts, dts, bytes(pl[9 + pl[8] :][:SAME])
 
 
 class Timeline:
-    """Follows the video timestamps (PTS) of the stream as it goes out.
+    """Follows the video timestamps of the stream as it goes out.
+
+    Frames go out in the order they are decoded, which isn't the order they are
+    shown in (B-frames), so their presentation stamps (PTS) go back a little all
+    the time; their decoding stamps (DTS) don't: in every recording they went back
+    only at a repeat or a clock starting over. So that is what is followed.
 
     We pass each piece on once and in order, so timestamps going back come from
     the stream itself. When they go back to frames already sent (an emitter
-    re-sending a stretch, typically after its own source stalled: the same
-    timestamps and, with `same`, the same first bytes), the repeat is left out
+    re-sending a stretch, typically after its own source stalled: the same PTS
+    and the same first SAME bytes), the repeat is left out
     until the stream gets past where it was: the player sees a pause, which a
     cushion hides, instead of seconds it already showed. `skip_ahead(seconds)` is
     told of each repeat as it starts, and says whether the rest of it need not be
@@ -211,8 +222,6 @@ class Timeline:
         self,
         skip_repeats=True,
         memory=300.0,
-        same=0,
-        back=1.0,
         gap=5.0,
         apart=3.0,
         max_skip=20.0,
@@ -221,8 +230,6 @@ class Timeline:
     ):
         self.skip_repeats = skip_repeats  # else only report them
         self.keep = memory * TICKS  # how much of the stream sent is remembered
-        self.same = same  # bytes of a frame's start that must match too (0: none)
-        self.back = back * TICKS  # going back less: frames out of order (B-frames)
         self.gap = gap * TICKS  # jumping ahead more: reported
         self.apart = apart * TICKS  # audio this far from the video: reported
         self.max_skip = max_skip * TICKS  # longer repeats aren't left out
@@ -234,7 +241,7 @@ class Timeline:
         self.rest = b""
         self.synced = False
         self.pid = None  # the video PID: the first one whose PES has a PTS
-        self.top = None  # newest PTS of the stretch going out
+        self.top = None  # newest DTS of the stretch going out
         self.sent = 0  # ticks of stream sent so far, to know what is old
         self.seen = {}  # PTS -> (self.sent then, start of that frame)
         self.order = collections.deque()  # (self.sent, PTS) as they went out
@@ -292,7 +299,7 @@ class Timeline:
             pid = (buf[i + 1] & 0x1F) << 8 | buf[i + 2]
             cut = frame_from
             if buf[i + 1] & 0x40:  # a PES starts here
-                found = pes_start(payload(buf[i : i + PACKET])[0], self.same)
+                found = pes_start(payload(buf[i : i + PACKET])[0])
                 was = self.dropping
                 if found and is_video(found[0]) and self.follow(pid, found[1], events):
                     events += self.frame(*found[1:])
@@ -379,24 +386,24 @@ class Timeline:
             return [("together", off / TICKS)]
         return []
 
-    def frame(self, pts, start):
+    def frame(self, pts, dts, start):
         events = []
         if self.dropping is not None:
             if self.was_sent(pts, start):
                 return []  # still the repeat
-            d = ahead(pts, self.top)
+            d = ahead(dts, self.top)
             self.dropping = None
-            if d <= -self.back:  # frames never sent, well back: a new stretch
+            if d < 0:  # frames never sent, back: a new stretch
                 events.append(("back", d / TICKS))
-                self.top = pts
+                self.top = dts
             elif d > self.gap:  # past where it was, by more: frames went missing
                 # after skipping the repeat's pieces: maybe more than its rest
                 events.append(("overshot" if self.skipping else "ahead", d / TICKS))
-                self.top = pts
-            # else past (or just around, B-frames) where the stream was: go on
+                self.top = dts
+            # else past where the stream was: go on
         elif self.top is not None:
-            d = ahead(pts, self.top)
-            if d < -self.back:
+            d = ahead(dts, self.top)
+            if d < 0:
                 if not self.was_sent(pts, start):
                     events.append(("back", d / TICKS))
                 elif self.skip_repeats and (
@@ -406,25 +413,25 @@ class Timeline:
                     return [("repeat", -d / TICKS)]
                 else:
                     events.append(("repeat shown", -d / TICKS))
-                self.top = pts
+                self.top = dts
             elif d > self.gap:
                 events.append(("ahead", d / TICKS))
-                self.top = pts
+                self.top = dts
         if not self.was_sent(pts, start):
             self.fresh += 1
-        self.remember(pts, start)
+        self.remember(pts, dts, start)
         return events
 
     def was_sent(self, pts, start):
         entry = self.seen.get(pts)
-        return entry is not None and (self.same == 0 or entry[1] == start)
+        return entry is not None and entry[1] == start
 
-    def remember(self, pts, start):
+    def remember(self, pts, dts, start):
         if self.top is None:
-            self.top = pts
-        elif (d := ahead(pts, self.top)) > 0:
+            self.top = dts
+        elif (d := ahead(dts, self.top)) > 0:
             self.sent += d
-            self.top = pts
+            self.top = dts
         self.seen[pts] = (self.sent, start)
         self.order.append((self.sent, pts))
         while self.order and self.sent - self.order[0][0] > self.keep:

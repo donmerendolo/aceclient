@@ -14,12 +14,21 @@ def test_keyframes_are_judged_by_the_codec():
 
 def test_timeline_tells_repeats_and_gaps_apart_from_reordering():
     t = Timeline()
-    frames = [pes_with_pts(s) for s in (100, 100.2, 100.12, 100.24)]  # B-frames
+    # B-frames: shown before the frame sent ahead of them, decoded after it
+    frames = [
+        pes_with_pts(pts, dts)
+        for pts, dts in (
+            (100, 100),
+            (100.2, 100.04),
+            (100.12, 100.08),
+            (100.24, 100.12),
+        )
+    ]
     stream = PAT + PMT + b"".join(frames)
     a, events = t.feed(stream[:500])
     b, more = t.feed(stream[500:])
     assert a + b == stream and events == more == []  # split packets: all of it
-    assert t.feed(pes_with_pts(110))[1] == [("ahead", 9.76)]
+    assert t.feed(pes_with_pts(110))[1] == [("ahead", 9.88)]
 
 
 def test_a_repeated_stretch_is_left_out():
@@ -36,7 +45,7 @@ def test_a_clock_that_starts_over_is_new_video_not_a_repeat():
     def frame(seconds, content):  # a frame whose first bytes say what it shows
         return packet(VIDEO_PID, pes_with_pts(seconds)[4:18] + content)
 
-    t = Timeline(same=184)
+    t = Timeline()
     t.feed(PAT + PMT + b"".join(frame(100 + i / 25, b"old %d" % i) for i in range(50)))
     restart = frame(0.04, b"new 0")  # the emitter's clock starts over
     assert t.feed(restart)[1] == [("back", -101.92)]
@@ -67,7 +76,8 @@ def test_new_frames_just_before_the_top_end_a_repeat_quietly():
     t = Timeline()
     t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(50)))
     repeat = b"".join(pes_with_pts(100.8 + i / 25) for i in range(30))
-    b_frame = pes_with_pts(101.94) + P_SLICE  # never sent, just before the top
+    # never sent, shown just before the top but decoded after it
+    b_frame = pes_with_pts(101.94, 102.0) + P_SLICE
     out, events = t.feed(repeat + b_frame)
     assert out == b_frame and [e for e, _ in events] == ["repeat"]
 
@@ -79,16 +89,6 @@ def test_audio_drifting_from_the_video_is_reported():
     assert t.feed(PAT + PMT + pes_with_pts(100) + audio(100.1))[1] == []
     assert t.feed(audio(104))[1] == [("apart", 4.0)]  # video stopped, audio didn't
     assert t.feed(pes_with_pts(104) + audio(104.1))[1] == [("together", 0.1)]
-
-
-def test_a_re_encoded_repeat_is_still_a_repeat():
-    t = Timeline()
-    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + IDR for i in range(50)))
-    # the same timestamps, different bytes: re-encoded on the way back
-    repeat = b"".join(pes_with_pts(100.8 + i / 25) + P_SLICE for i in range(30))
-    new = pes_with_pts(102) + P_SLICE
-    out, events = t.feed(repeat + new)
-    assert out == new and events == [("repeat", 1.16)]
 
 
 def test_long_repeats_pass_through_and_memory_survives_them():
@@ -204,3 +204,14 @@ def test_after_a_jump_the_stream_goes_on_at_a_keyframe():
     assert t.feed(mid)[0] == b""  # nothing until a keyframe
     out, events = t.feed(keyframe)
     assert out == keyframe and [e for e, _ in events] == ["ahead"]
+
+
+def test_a_repeat_shorter_than_a_second_is_left_out_too():
+    t = Timeline()
+    t.feed(
+        PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    )
+    repeat = b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(40, 50))
+    new = pes_with_pts(102) + P_SLICE
+    out, events = t.feed(repeat + new)
+    assert out == new and events == [("repeat", 0.36)]

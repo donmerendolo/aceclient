@@ -55,8 +55,6 @@ class Output:
         self.timeline = Timeline(
             s.skip_repeats,
             s.repeat_memory,
-            s.repeat_match_bytes,
-            s.reorder_tolerance,
             s.timestamp_gap,
             s.av_apart,
             s.repeat_max_skip or s.start_behind,
