@@ -8,6 +8,11 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - `[collect]`: las sondas no empezaban hasta 4 h después de arrancar, porque la primera vuelta salía vacía (las listas aún no se habían leído). Ahora empiezan en cuanto se leen. Y el índice de Ace solo se guardaba al abrir un canal: ahora se guarda cada 5 min mientras hay sondas, para poder compararlo con lo que vieron.
 
+### Cambiado
+
+- `[collect]`: cada sonda abre el canal como lo haría un espectador (los mismos peers, límites y plazo) y guarda el veredicto: si consiguió una pieza de vídeo o lo que se le habría dicho al espectador. Antes probaba 5 peers al azar de los que da el tracker, y en los canales con muchos peers casi nunca daba con uno que contestara. Los peers que dan la pieza se recuerdan, así que el siguiente espectador arranca antes. `collect.peers` y `collect.listen` ya no se usan: si los tienes en tu `config.toml`, se ignoran con un aviso.
+- Al abrir un canal, los peers que están detrás de la VPN WARP de Cloudflare se prueban los últimos: no aceptan conexiones, y probarlos primero gastaba los primeros intentos. Siguen pudiendo conectarse a nosotros.
+
 ## [0.4.0] - 2026-12-11
 
 ### Añadido

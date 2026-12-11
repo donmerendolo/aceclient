@@ -55,6 +55,18 @@ def test_pex_peers_are_filtered_and_tried_first():
     assert dialled[0] == ("8.8.8.8", 8621)
 
 
+def test_peers_behind_warp_are_tried_last_but_tried(monkeypatch):
+    monkeypatch.setattr(cfg.peers, "max_connecting", 100)
+    warp, other = ("104.28.1.2", 8621), ("8.8.4.4", 8621)
+    s = Connections(SimpleNamespace(infohash=bytes(20)), [warp, other], None, None)
+    s.known.add(("2001:db8::1", 8621))  # IPv6, and not an IP at all: no error
+    s.known.add(("not-an-ip", 8621))
+    dialled = []
+    s.connect, s.spawn = (lambda addr: addr), dialled.append
+    s.dial(1e9)
+    assert dialled[-1] == warp and other in dialled
+
+
 def test_a_banned_peer_is_hung_up_on_and_kept_away(monkeypatch):
     from aceclient import connections
 

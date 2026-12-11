@@ -274,12 +274,9 @@ enabled = false
 # has, many channels per request (counts only)
 scrape_every = 1800.0
 # seconds a round of probes takes: each channel in turn, spread evenly over
-# it, its trackers asked for peers and a few of these listened to for some
-# seconds, never asking them for video
+# it, opened as for a viewer until it gives one piece of video, or for as long
+# as a viewer would wait (stream.start_deadline)
 every = 14400.0
-# peers listened to per channel and round, and for how many seconds each
-peers = 5
-listen = 10.0
 # the SQLite file: "" is collect.sqlite in the state directory (the service's),
 # or aceclient-collect.sqlite in the current one without it
 db = ""

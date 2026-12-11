@@ -21,6 +21,11 @@ log = logging.getLogger("ace")
 
 MAX_PEXED = 1000  # peers known through PEX at most: they come from anyone
 BAN = 600.0  # seconds a peer that sent bad data is kept away (the engine: 300-600)
+# Cloudflare's (ARIN: CLOUDFLARENET) but not its published CDN ranges: WARP's
+# exits, which take no incoming connections. In the first [collect] database
+# (Dec 2026), 634 attempts to them and none answered; they did connect to us.
+# Tried last, not left out: one database is not proof
+WARP = ipaddress.ip_network("104.28.0.0/16")
 
 _announce_pool = None
 
@@ -59,6 +64,13 @@ def good_peers():
 def addr_of(text):
     host, _, port = text.rpartition(":")
     return host, int(port)
+
+
+def behind_warp(addr):
+    try:
+        return ipaddress.ip_address(addr[0]) in WARP
+    except ValueError:
+        return False
 
 
 class Connections:
@@ -107,7 +119,7 @@ class Connections:
             and now >= self.banned.get(a[0], 0)
         ]
         # peers others are connected to first: most a tracker lists are long gone
-        idle.sort(key=lambda a: a not in self.pexed)
+        idle.sort(key=lambda a: (a not in self.pexed, behind_warp(a)))
         established = self.established()
         slots = min(
             cfg.peers.max_peers - established,

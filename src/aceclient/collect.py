@@ -12,13 +12,14 @@ Raw observations only, in an SQLite file; nothing here decides anything:
   has (counts only), every `scrape_every`;
 - every PEERS (PEX) message and every node type (EXTEND `nt`) a peer states;
 - each opened channel: when, how long until video, how it ended;
-- the probes: each listed channel, in turn, spread evenly over a round. Its
-  trackers are asked, and a few of the peers they give are listened to for a
-  few seconds, as aceclient connects to them but never asking for a piece:
-  what each one says (handshake, BITFIELD, HAVE, MYINFO, LAST_PIECE_V2...).
-  And one piece, the newest one a peer announced (HAVE), whole: its signature
-  checked against the channel's key, and its time as the emitter stamped it.
-  The piece itself is thrown away: only that is kept.
+- the probes: each listed channel, in turn, spread evenly over a round, opened
+  as for a viewer (its swarm connects as a channel's does) but asking for just
+  one piece: the newest one a peer announced (HAVE), whole. Kept: what each
+  peer said (handshake, BITFIELD, HAVE, MYINFO, LAST_PIECE_V2...), whether the
+  piece came whole, signed with the channel's key, and its time as the emitter
+  stamped it (the piece itself is thrown away), and the verdict: "got its
+  piece", or what a viewer would have been told (no video in time...). The
+  peers that sent it are remembered for the next viewer, as a channel's are.
 
 A disk error stops the collecting, with a warning; aceclient goes on. The
 writes are made by a thread of their own, in order: a slow disk never holds up
@@ -68,6 +69,7 @@ CREATE TABLE IF NOT EXISTS channels (
 CREATE TABLE IF NOT EXISTS pieces (
     at REAL, infohash TEXT, peer TEXT, idx INTEGER, made REAL, good INTEGER,
     secs REAL, bytes INTEGER, ended TEXT);
+CREATE TABLE IF NOT EXISTS verdicts (at REAL, infohash TEXT, secs REAL, verdict TEXT);
 CREATE TABLE IF NOT EXISTS probes (
     at REAL, infohash TEXT, peer TEXT, secs REAL, ended TEXT, handshake TEXT,
     bitfield TEXT, have TEXT, myinfo TEXT, last_piece TEXT, counts TEXT);
@@ -372,6 +374,7 @@ class Fetch:
         if not 0 <= chunk < t.n_chunks or len(data) != size:
             return False
         self.parts[chunk] = data
+        peer.got_bytes += len(data)  # what remember() keeps good peers by
         if self.made is None:
             self.made = ts
         if len(self.parts) == t.n_chunks:
@@ -389,8 +392,9 @@ class Fetch:
 
 
 def probe_swarm(t):
-    """A swarm that connects and listens like a channel's, but only asks for the
-    one piece its Fetch does, and plays nothing."""
+    """A channel's own swarm, so it connects as a viewer's would: the same peers
+    (remembered ones, PEX first, incoming ones), limits, retries and deadline.
+    But it asks for nothing but its Fetch's one piece, and plays nothing."""
     from .channel import Output
     from .peer import Peer
     from .swarm import Swarm
@@ -399,30 +403,47 @@ def probe_swarm(t):
         def request(self, *args, **kwargs):
             pass
 
+        async def run(self, incoming=None):
+            start, ended = time.monotonic(), "closed by the peer"
+            try:
+                await super().run(incoming)
+            except asyncio.CancelledError:
+                ended = "probe over" + ("" if self.since else ", still connecting")
+                raise
+            except Exception as e:  # whatever it was, it is data
+                ended = repr(e)[:MAX_TEXT]
+                raise
+            finally:
+                if incoming is not None:
+                    ended = f"incoming, {ended}"
+                heard(sw, self.addr, round(time.monotonic() - start, 3), ended)
+
     sw = Swarm(t, [], Output(t.content_id[:8]))
-    sw.schedule = lambda *args, **kwargs: None
+    sw.peers.new_peer = lambda addr, incoming: Quiet(sw, addr, incoming)
     sw.recorder = Ear()
-    sw.quiet_peer = Quiet
     sw.fetch = Fetch(t)
     sw.pieces.got_chunk = sw.fetch.got_chunk
-    sw.probed = {}  # addr -> its Quiet peer
+    sw.schedule = lambda: ask_newest(sw)
+    # the channel's own verdict (no video in time...), or the probe is done
+    sw.dead = lambda now: "got its piece" if sw.fetch.result else Swarm.dead(sw, now)
     return sw
 
 
-async def fetch(sw):
-    """As soon as a peer announces a new piece, ask it for that piece whole: it
-    has until the end of its listening to send it."""
-    f, deadline = sw.fetch, time.monotonic() + cfg.collect.listen
-    while f.peer is None and time.monotonic() < deadline:
-        await asyncio.sleep(0.5)
-        newest = [
-            (h.have["hi"], a)
-            for a, h in sw.recorder.heard.items()
-            if h.have["n"] and getattr(sw.probed.get(a), "since", None) is not None
-        ]
-        if newest:
-            idx, addr = max(newest)
-            f.ask(sw.probed[addr], idx)
+def ask_newest(sw):
+    """Once a connected peer announces a piece (HAVE), ask it for the newest one
+    announced, whole; another peer if that one leaves without it."""
+    f = sw.fetch
+    if f.result or (f.peer and sw.connected.get(f.peer.addr) is f.peer):
+        return
+    newest = [
+        (h.have["hi"], a)
+        for a, h in sw.recorder.heard.items()
+        if h.have["n"] and getattr(sw.connected.get(a), "since", None) is not None
+    ]
+    if newest:
+        idx, addr = max(newest)
+        f.parts = {}
+        f.ask(sw.connected[addr], idx)
 
 
 def write_fetch(sw):
@@ -446,17 +467,8 @@ def write_fetch(sw):
     )
 
 
-async def listen_to(sw, addr):
-    p = sw.probed[addr] = sw.quiet_peer(sw, addr)
-    start = time.monotonic()
-    secs = cfg.collect.listen
-    try:
-        await asyncio.wait_for(p.run(), secs)
-        ended = "closed by the peer"
-    except TimeoutError:
-        ended = "listened" if time.monotonic() - start >= secs - 0.5 else "timeout"
-    except Exception as e:  # noqa: BLE001 - whatever it was, it is data
-        ended = repr(e)[:MAX_TEXT]
+def heard(sw, addr, secs, ended):
+    """One peer of a probe, once it is gone: what it said."""
     h = sw.recorder.heard.get(addr, Heard())
     write(
         lambda s: s.add(
@@ -464,7 +476,7 @@ async def listen_to(sw, addr):
             time.time(),
             sw.t.infohash.hex(),
             f"{addr[0]}:{addr[1]}",
-            round(time.monotonic() - start, 3),
+            secs,
             ended,
             json.dumps(h.handshake),
             json.dumps(h.bitfield),
@@ -477,24 +489,32 @@ async def listen_to(sw, addr):
 
 
 async def probe(cid):
-    """One channel: its trackers, then a few of the peers they list."""
+    """One channel, opened as for a viewer, until its first piece comes or it
+    gets the verdict a viewer would."""
+    from .listen import swarms
+    from .swarm import ChannelDead
     from .transport import load_source
 
     probing.set(True)
     t = await asyncio.to_thread(load_source, cid)  # kept: no request (see run)
+    if t.infohash in swarms:  # open for a viewer: what it sees is kept already
+        return
     transport(t)
-    sw = probe_swarm(t)
+    sw, start = probe_swarm(t), time.monotonic()
     try:
-        urls = dict.fromkeys(t.trackers + cfg.trackers.extra)
-        got = await asyncio.gather(*(sw.peers.announce(u) for u in urls))
-        listed = list(dict.fromkeys(a for g in got if g for a in g))
-        random.shuffle(listed)
-        await asyncio.gather(
-            fetch(sw), *(listen_to(sw, a) for a in listed[: cfg.collect.peers])
+        await sw.run()
+    except ChannelDead as e:
+        verdict = str(e)[:MAX_TEXT]
+    write_fetch(sw)
+    write(
+        lambda s: s.add(
+            "verdicts",
+            time.time(),
+            t.infohash.hex(),
+            round(time.monotonic() - start, 3),
+            verdict,
         )
-        write_fetch(sw)
-    finally:
-        sw.peers.close()
+    )
 
 
 def quiet(record):

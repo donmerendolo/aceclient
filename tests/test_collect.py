@@ -151,7 +151,7 @@ def test_a_probe_keeps_only_whether_its_piece_was_whole_and_signed():
     t = SimpleNamespace(
         chunk_len=4, piece_len=10, n_chunks=3, verify=lambda p: p == b"0123456789"
     )
-    peer, other = SimpleNamespace(forget=lambda idx: None), object()
+    peer, other = SimpleNamespace(forget=lambda idx: None, got_bytes=0), object()
     f = collect.Fetch(t)
     f.peer, f.idx = peer, 7
     assert not f.got_chunk(other, 7, 0, b"0123")  # not the peer asked
@@ -162,6 +162,7 @@ def test_a_probe_keeps_only_whether_its_piece_was_whole_and_signed():
     f.got_chunk(peer, 7, 1, b"4567")
     f.got_chunk(peer, 7, 0, b"0123")
     assert f.result == ("whole", True) and f.made == 1000.0 and f.bytes() == 10
+    assert peer.got_bytes == 10  # remembered as a good peer, as a channel's
 
 
 def test_writes_wait_for_the_disk_in_their_own_thread(db, monkeypatch):
@@ -213,3 +214,38 @@ def test_probes_wait_for_the_lists_and_keep_the_index_as_it_was(db, monkeypatch)
     # not loaded, then empty: a minute each, not a whole round (cfg.collect.every)
     assert sleeps[:2] == [60, 60]
     assert seen == ["index", "a"]
+
+
+def test_a_probe_is_a_channel_that_asks_for_one_piece_and_stops_there(monkeypatch):
+    import time
+
+    t = SimpleNamespace(
+        infohash=bytes(20),
+        content_id="ab" * 20,
+        content_len=8,
+        bitrate=8,
+        piece_len=12,
+        chunk_len=4,
+        n_chunks=3,
+        verify=lambda piece: True,
+    )
+    sw = collect.probe_swarm(t)
+    asked = []
+    monkeypatch.setattr(collect.Fetch, "ask", lambda f, p, i: asked.append((p, i)))
+    a, b, c = (sw.peers.new_peer((x, 1), False) for x in "abc")
+    a.request(5)  # a probe's peers ask for nothing themselves
+    for p, have in ((a, 7), (b, 9), (c, 30)):
+        sw.connected[p.addr] = p
+        sw.recorder.wire(p.addr, "in", struct.pack(">BQ", 4, have))
+    a.since = b.since = time.monotonic()  # c is still connecting
+    sw.schedule()
+    assert asked == [(b, 9)]  # the newest of the peers it can ask
+    sw.fetch.peer = b
+    del sw.connected[b.addr]  # it left without sending it: another one
+    sw.schedule()
+    assert asked[-1] == (a, 7)
+    # the verdict is the channel's own: the one a viewer would get
+    now = sw.opened_at + cfg.stream.start_deadline + 1
+    assert sw.dead(now).startswith("no video within")
+    sw.fetch.result = ("whole", True)
+    assert sw.dead(now) == "got its piece"
