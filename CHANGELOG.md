@@ -4,6 +4,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-11
+
 ### Cambiado
 
 - `config.example.toml` tiene ahora los comentarios en español. El mismo fichero en inglés es `config.example.en.toml`. Los nombres de las opciones no cambian.
