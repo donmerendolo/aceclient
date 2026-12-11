@@ -3,6 +3,7 @@ import sqlite3
 import zlib
 from types import SimpleNamespace
 
+import fake
 import pytest
 
 from aceclient import collect
@@ -62,6 +63,9 @@ def test_what_peers_and_trackers_say_is_kept_as_given(db):
     collect.announce(ih, "udp://t:1", 10.0, None, "TimeoutError()")
     collect.pex(ih, ("5.6.7.8", 9), [("1.1.1.1", 2, b"x" * 20)])
     collect.node(SimpleNamespace(t=SimpleNamespace(infohash=ih)), ("5.6.7.8", 9), 2)
+    collect.broadcast(
+        SimpleNamespace(t=SimpleNamespace(infohash=ih)), ("5.6.7.8", 9), fake.BROADCAST
+    )
     t = SimpleNamespace(content_id="c" * 40, infohash=ih)
     collect.channel(t, 100.0, 1.5, "closed: no viewers left")
     collect.transport(
@@ -75,6 +79,9 @@ def test_what_peers_and_trackers_say_is_kept_as_given(db):
     assert a[1] == ("channel", None, "TimeoutError()")
     assert db("SELECT sender, peers FROM pex") == [("5.6.7.8:9", '["1.1.1.1:2"]')]
     assert db("SELECT peer, nt FROM nodes") == [("5.6.7.8:9", 2)]
+    assert db("SELECT sender, origin, origin_id, kind, ttl FROM broadcasts") == [
+        ("5.6.7.8:9", "10.0.0.1:8621", "ab" * 20, 4, 63)
+    ]
     assert db("SELECT video_after, end_ FROM channels") == [
         (1.5, "closed: no viewers left")
     ]

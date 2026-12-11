@@ -36,6 +36,7 @@ CLOSE = 0x0D  # peer is hanging up (no payload)
 MYINFO = 0x0B  # bencoded stats, sent about once a second
 LOST = 0x0A  # peer hasn't (or no longer has) a piece: asked or announced before
 PEERS = 0x0C  # the peers it is connected to (PEX), about once a minute
+BROADCAST_V2 = 0x24  # a notice passed on through the swarm, with who originated it
 GET_PEERS = 0x26  # ask for a PEERS now: version 1, max count, use cache, external port, extended
 PEX_V5 = 3012599  # engine versions above this answer GET_PEERS (docs/protocolo.md)
 
@@ -95,6 +96,7 @@ class Peer:
         )  # (piece, chunk) assigned but not yet requested
         self.inflight = set()  # (piece, chunk) requested, awaiting data
         self.seen = collections.Counter()  # message ids received, for diagnostics
+        self.origins = set()  # BROADCAST_V2 originators (and kinds) it passed on
         self.started = time.monotonic()  # connection attempt began
         self.last_ping = -cfg.peers.min_ping_interval
         self.tcp_at = None  # when the TCP connection was up
@@ -318,6 +320,14 @@ class Peer:
             return False
         if k == PEERS:
             self.swarm.peers.from_pex(self.addr, pex_peers(m[1:]))
+            return False
+        if k == BROADCAST_V2:
+            # nothing uses them: [collect] keeps who originated each kind, the first
+            # time this peer passes it on (the emitter's come with every piece)
+            key = m[9:35] + m[43:44]  # originator's address and peer id, kind
+            if len(m) >= 44 and key not in self.origins and len(self.origins) < 8:
+                self.origins.add(key)
+                collect.broadcast(self.swarm, self.addr, m)
             return False
         if k == CLOSE:  # we hang up now: it won't send anything more
             log.info(

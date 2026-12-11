@@ -8,6 +8,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from aceclient import collect
 from aceclient.bencode import bencode
 from aceclient.config import cfg
 from aceclient.peer import BITFIELD, HAVE, INTERESTED, MYINFO, PING, Peer, pex_peers
@@ -237,3 +238,15 @@ def test_fuzz_messages(msgs):
 def test_fuzz_pex(m):
     for _host, port, _pid in pex_peers(m):
         assert 0 <= port < 1 << 16
+
+
+def test_a_broadcast_is_kept_once_per_originator_and_kind(monkeypatch):
+    kept = []
+    monkeypatch.setattr(collect, "broadcast", lambda sw, sender, m: kept.append(m))
+    p = peer()
+    m = fake.BROADCAST
+    p.on_message(m)
+    p.on_message(m)  # the emitter's next piece: the same originator
+    p.on_message(m[:43] + bytes([7]) + m[44:])  # another kind
+    p.on_message(m[:30])  # too short to say who: ignored
+    assert len(kept) == 2

@@ -31,6 +31,7 @@ import hashlib
 import json
 import logging
 import random
+import socket
 import sqlite3
 import threading
 import time
@@ -62,6 +63,9 @@ CREATE TABLE IF NOT EXISTS pex (
     at REAL, infohash TEXT, source TEXT, sender TEXT, peers TEXT);
 CREATE TABLE IF NOT EXISTS nodes (
     at REAL, infohash TEXT, source TEXT, peer TEXT, nt INTEGER);
+CREATE TABLE IF NOT EXISTS broadcasts (
+    at REAL, infohash TEXT, source TEXT, sender TEXT, origin TEXT, origin_id TEXT,
+    kind INTEGER, ttl INTEGER);
 CREATE TABLE IF NOT EXISTS channels (
     opened REAL, closed REAL, content_id TEXT, infohash TEXT, video_after REAL,
     end_ TEXT);
@@ -227,6 +231,24 @@ def pex(infohash, sender, peers):
 
 def node(swarm, peer, nt):
     row("nodes", time.time(), swarm.t.infohash.hex(), source(), hostport(peer), nt)
+
+
+def broadcast(swarm, sender, m):
+    """A BROADCAST_V2 (docs/protocolo.md) a peer passed on: who originated it (the
+    emitter, for LAST_PIECE_V2, kind 4), of what kind, and how many hops it has left.
+    m is at least 44 bytes."""
+    port = int.from_bytes(m[13:15], "big")
+    row(
+        "broadcasts",
+        time.time(),
+        swarm.t.infohash.hex(),
+        source(),
+        hostport(sender),
+        f"{socket.inet_ntoa(m[9:13])}:{port}",
+        m[15:35].hex(),
+        m[43],
+        int.from_bytes(m[5:7], "big"),
+    )
 
 
 def channel(t, opened, video_after, end):
