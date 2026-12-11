@@ -18,6 +18,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tomllib
@@ -132,6 +133,13 @@ def overrides(args):
     return override
 
 
+def stop_on_sigterm():
+    """SIGTERM (systemctl stop, docker stop) stops aceclient as Ctrl-C does:
+    asyncio cancels every task, so channels close and save what they keep,
+    and the writers finish (writer.py). Without it the process just dies."""
+    signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
+
+
 def main():
     ap = argparse.ArgumentParser(
         prog="aceclient",
@@ -238,6 +246,7 @@ def main():
                 f"no player found ({', '.join(PLAYERS)}): give one with --player, "
                 "pipe the output (| mpv -) or use -o FILE"
             )
+    stop_on_sigterm()
     with contextlib.suppress(KeyboardInterrupt, BrokenPipeError):
         try:
             asyncio.run(main_async(args, config))

@@ -1,5 +1,6 @@
 import asyncio
 import os
+import signal
 import sys
 import time
 from types import SimpleNamespace
@@ -34,3 +35,24 @@ def test_closing_the_player_ends_a_stalled_channel_at_once():
     with pytest.raises(BrokenPipeError):
         asyncio.run(go())
     assert time.monotonic() - t0 < 10
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="SIGTERM kills at once there")
+def test_sigterm_stops_as_ctrl_c_does_so_channels_close():
+    old = signal.getsignal(signal.SIGTERM)
+    closed = []
+
+    async def serving():
+        try:
+            os.kill(os.getpid(), signal.SIGTERM)
+            await asyncio.sleep(10)
+        finally:
+            closed.append(True)  # a channel's cleanup: it ran
+
+    try:
+        cli.stop_on_sigterm()
+        with pytest.raises(KeyboardInterrupt):
+            asyncio.run(serving())
+    finally:
+        signal.signal(signal.SIGTERM, old)
+    assert closed == [True]
