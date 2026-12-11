@@ -147,6 +147,21 @@ def test_a_repeat_is_cut_out_with_the_packets_its_frames_start_with():
     assert out == new and [e for e, _ in events] == ["repeat"]  # its audio is it too
 
 
+def test_a_repeats_audio_says_nothing_about_the_stream_going_on():
+    def frame(i, sound=None):  # PAT and audio, then the video
+        at = 100 + i / 25
+        return PAT + pes(0x101, 0xC0, at if sound is None else sound) + pes_with_pts(at)
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(frame(i) for i in range(150)))  # up to 105.96 s
+    assert [e for e, _ in t.feed(pes(0x101, 0xC0, 110.5))[1]] == ["apart"]
+    # a repeat, its audio with its video: the stream's audio is still apart
+    repeat = b"".join(frame(i) for i in range(140, 150))
+    out, events = t.feed(repeat)
+    assert out == b"" and [e for e, _ in events] == ["repeat"]
+    assert t.av_apart
+
+
 def test_a_repeat_that_cut_a_frame_short_gives_the_frame_back_whole():
     def frame(i):  # a frame of three packets, each with bytes of its own
         rest = b"".join(

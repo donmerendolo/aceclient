@@ -153,6 +153,9 @@ def is_video(sid):
     return 0xE0 <= sid <= 0xEF
 
 
+AV_EVENTS = ("apart", "together")  # from the audio: a repeat's say nothing
+
+
 def is_audio(sid):
     return 0xC0 <= sid <= 0xDF or sid == 0xBD  # MPEG audio/AAC; AC-3 and the like
 
@@ -308,7 +311,7 @@ class Timeline:
                         self.splice = tail if len(tail) == TAIL else None
                         resume = self.find_end(buf, max(kept_from, cut))
                         events[mark:-1] = [
-                            e for e in events[mark:-1] if e[0] != "apart"
+                            e for e in events[mark:-1] if e[0] not in AV_EVENTS
                         ]
                         self.av_apart = apart_then
                     elif was is not None and self.dropping is None:

@@ -6,6 +6,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Corregido
 
+- Con el audio separado del vídeo, una repetición del emisor cuyo audio sí cuadraba hacía salir en el log un falso `audio and video together again`. El audio de una repetición que se deja fuera ya no cuenta, en ningún sentido.
 - `[collect]`: las sondas no empezaban hasta 4 h después de arrancar, porque la primera vuelta salía vacía (las listas aún no se habían leído). Ahora empiezan en cuanto se leen. Y el índice de Ace solo se guardaba al abrir un canal: ahora se guarda cada 5 min mientras hay sondas, para poder compararlo con lo que vieron.
 
 ### Cambiado
