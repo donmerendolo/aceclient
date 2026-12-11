@@ -46,8 +46,11 @@ def test_sigterm_stops_as_ctrl_c_does_so_channels_close():
         try:
             os.kill(os.getpid(), signal.SIGTERM)
             await asyncio.sleep(10)
-        finally:
-            closed.append(True)  # a channel's cleanup: it ran
+        except asyncio.CancelledError:  # a channel closing
+            os.kill(os.getpid(), signal.SIGTERM)  # again (uv run passes it on)
+            await asyncio.sleep(0.1)  # its cleanup, not cut short by that
+            closed.append(True)
+            raise
 
     try:
         cli.stop_on_sigterm()

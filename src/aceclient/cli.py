@@ -136,8 +136,16 @@ def overrides(args):
 def stop_on_sigterm():
     """SIGTERM (systemctl stop, docker stop) stops aceclient as Ctrl-C does:
     asyncio cancels every task, so channels close and save what they keep,
-    and the writers finish (writer.py). Without it the process just dies."""
-    signal.signal(signal.SIGTERM, lambda *_: signal.raise_signal(signal.SIGINT))
+    and the writers finish (writer.py). Without it the process just dies.
+    Once: it often comes twice (systemd and timeout signal every process, uv
+    run passes it on too), and a second Ctrl-C would cut the stopping short;
+    a stop that hangs is killed by systemd or docker after their timeout."""
+
+    def stop(*_):
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        signal.raise_signal(signal.SIGINT)
+
+    signal.signal(signal.SIGTERM, stop)
 
 
 def main():
