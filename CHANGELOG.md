@@ -4,6 +4,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-11
+
 ### Añadido
 
 - Cuando el emisor reenvía de golpe un trozo que ya mandó y luego sigue por donde iba, aceclient ya no descarga la repetición: calcula dónde sigue el vídeo nuevo y salta directamente allí. El reproductor ve el vídeo seguido, sin volver atrás y sin quedarse esperando, también con repeticiones largas, que antes pasaban tal cual. Ver [Parones](https://github.com/donmerendolo/aceclient/blob/main/docs/parones.md).
