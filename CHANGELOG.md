@@ -4,6 +4,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-11
+
 ### Corregido
 
 - Al pararlo (`systemctl stop`, `docker stop`), aceclient moría en el acto sin cerrar nada, así que no guardaba los peers buenos de cada canal abierto ni lo pendiente de `[collect]` o de una grabación. Ahora para igual que con Ctrl-C: cierra los canales y termina de escribir (hasta 5 s).
