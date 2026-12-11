@@ -5,6 +5,7 @@ import collections
 import dataclasses
 import logging
 
+from . import collect
 from .config import cfg
 
 log = logging.getLogger("ace")
@@ -252,6 +253,7 @@ class Stalls:
             if self.pieces.next != piece
             else ""
         )
+        collect.stall(self.t, took, piece, self.pieces.next, why)
         log.warning(
             "%s: video back after stopping %.1fs at piece %d%s. Cause: %s",
             self.t.content_id[:8],

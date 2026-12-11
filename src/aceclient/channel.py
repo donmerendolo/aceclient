@@ -50,6 +50,7 @@ class Output:
         self.state = Watched.ALONE
         self.recent = collections.deque()  # (when, data) sent in the last seconds
         self.recorder = None  # the channel's recording, if any
+        self.infohash = None  # the channel's, for [collect]
         s = cfg.stream
         self.fresh, self.fresh_at = 0, None  # timeline.fresh, when it last grew
         # told of each repeat as it starts: whether the swarm skips the rest of it
@@ -75,6 +76,8 @@ class Output:
         if self.timeline.fresh != self.fresh:
             self.fresh, self.fresh_at = self.timeline.fresh, time.monotonic()
         for event, secs in events:
+            if self.infohash:
+                collect.output_event(self.infohash, event, secs)
             if event == "repeat":
                 log.warning(
                     "%s: the emitter re-sent %.1fs it had already sent%s",
@@ -240,6 +243,7 @@ class Channel:
         if wanted(t.content_id):
             self.record.recorder = swarm.recorder = self.out.recorder = Recorder(t)
         self.out.secs = swarm.pace.secs
+        self.out.infohash = t.infohash
         self.out.on_repeat = swarm.skip_repeat
         self.record.swarm, self.record.out = swarm, self.out
         self.task = asyncio.create_task(swarm.run())

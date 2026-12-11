@@ -250,3 +250,15 @@ def test_a_broadcast_is_kept_once_per_originator_and_kind(monkeypatch):
     p.on_message(m[:43] + bytes([7]) + m[44:])  # another kind
     p.on_message(m[:30])  # too short to say who: ignored
     assert len(kept) == 2
+
+
+def test_the_engine_version_and_platform_are_kept_for_collect(monkeypatch):
+    from aceclient.peer import EXTEND
+
+    kept = []
+    monkeypatch.setattr(collect, "node", lambda sw, addr, *a: kept.append(a))
+    peer().on_message(
+        bytes([EXTEND, 0]) + bencode({b"nt": 1, b"v": 3021100, b"platform": 2})
+    )
+    peer().on_message(bytes([EXTEND, 0]) + bencode({b"nt": 1, b"v": b"3.2"}))
+    assert kept == [(1, 3021100, 2), (1, None, None)]

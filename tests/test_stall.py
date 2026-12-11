@@ -2,6 +2,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from aceclient import collect
 from aceclient.connections import Connections
 from aceclient.stall import Stall, Stalls
 
@@ -183,8 +184,10 @@ def test_incoming_peers_are_never_hung_up_on_to_reconnect():
     assert s.reconnectable() == [b]
 
 
-def test_the_stall_line_says_the_video_is_back(caplog):
-    t = SimpleNamespace(content_id="ab" * 20, content_len=1000)
+def test_the_stall_line_says_the_video_is_back(caplog, monkeypatch):
+    kept = []
+    monkeypatch.setattr(collect, "stall", lambda *a: kept.append(a[1:]))
+    t = SimpleNamespace(content_id="ab" * 20, content_len=1000, infohash=bytes(20))
     pieces = SimpleNamespace(next=14, received=0)
     pace = SimpleNamespace(secs=lambda: 1.0, gap=lambda first, last: None)
     s = Stalls(t, pace, pieces, {}, None, 0.0)
@@ -194,3 +197,4 @@ def test_the_stall_line_says_the_video_is_back(caplog):
         "abababab: video back after stopping 4.6s at piece 13, going on from "
         "piece 14. Cause: no peers" in caplog.text
     )
+    assert kept == [(4.6, 13, 14, "no peers: every peer with pieces was gone")]

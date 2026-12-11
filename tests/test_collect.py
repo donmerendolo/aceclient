@@ -62,7 +62,9 @@ def test_what_peers_and_trackers_say_is_kept_as_given(db):
     collect.announce(ih, "udp://t:1", 0.5, [("1.2.3.4", 80), ("0.0.0.0", 0)])
     collect.announce(ih, "udp://t:1", 10.0, None, "TimeoutError()")
     collect.pex(ih, ("5.6.7.8", 9), [("1.1.1.1", 2, b"x" * 20)])
-    collect.node(SimpleNamespace(t=SimpleNamespace(infohash=ih)), ("5.6.7.8", 9), 2)
+    collect.node(
+        SimpleNamespace(t=SimpleNamespace(infohash=ih)), ("5.6.7.8", 9), 2, 3021100, 2
+    )
     collect.broadcast(
         SimpleNamespace(t=SimpleNamespace(infohash=ih)), ("5.6.7.8", 9), fake.BROADCAST
     )
@@ -78,7 +80,9 @@ def test_what_peers_and_trackers_say_is_kept_as_given(db):
     assert a[0] == ("channel", '["1.2.3.4:80", "0.0.0.0:0"]', None)  # unfiltered
     assert a[1] == ("channel", None, "TimeoutError()")
     assert db("SELECT sender, peers FROM pex") == [("5.6.7.8:9", '["1.1.1.1:2"]')]
-    assert db("SELECT peer, nt FROM nodes") == [("5.6.7.8:9", 2)]
+    assert db("SELECT peer, nt, v, platform FROM nodes") == [
+        ("5.6.7.8:9", 2, 3021100, 2)
+    ]
     assert db("SELECT sender, origin, origin_id, kind, ttl FROM broadcasts") == [
         ("5.6.7.8:9", "10.0.0.1:8621", "ab" * 20, 4, 63)
     ]
@@ -86,6 +90,41 @@ def test_what_peers_and_trackers_say_is_kept_as_given(db):
         (1.5, "closed: no viewers left")
     ]
     assert len(db("SELECT * FROM transports")) == 1
+
+
+def test_how_the_video_went_is_kept(db):
+    t = SimpleNamespace(infohash=bytes(20), content_len=1000, bitrate=500)
+    collect.stall(t, 4.56789, 13, 14, "no peers")
+    collect.output_event(t.infohash, "repeat", 2.5)
+    collect.pace(t, 1.8, "first")
+    collect.resolve("c" * 40, "s1.example", 0.25, 429, 30.0, "HTTPError()")
+    assert db("SELECT secs, piece, went_on_at, cause FROM stalls") == [
+        (4.568, 13, 14, "no peers")
+    ]
+    assert db("SELECT source, event, secs FROM output_events") == [
+        ("channel", "repeat", 2.5)
+    ]
+    assert db("SELECT declared, measured, why FROM paces") == [(2.0, 1.8, "first")]
+    assert db("SELECT host, status, retry_after, outcome FROM resolves") == [
+        ("s1.example", 429, 30.0, "HTTPError()")
+    ]
+
+
+def test_a_database_from_before_gets_the_new_columns(tmp_path, monkeypatch):
+    path = tmp_path / "c.sqlite"
+    old = sqlite3.connect(path)
+    old.execute(
+        "CREATE TABLE nodes (at REAL, infohash TEXT, source TEXT, peer TEXT, nt INTEGER)"
+    )
+    old.execute("INSERT INTO nodes VALUES (1.0, 'ih', 'channel', '1.2.3.4:5', 1)")
+    old.commit()
+    old.close()
+    store = collect.Store(str(path))
+    collect.Store(str(path)).db.close()  # opened again: added once
+    store.add("nodes", 2.0, "ih", "probe", "1.2.3.4:5", 2, 3021100, 2)
+    rows = store.db.execute("SELECT nt, v, platform FROM nodes").fetchall()
+    store.db.close()
+    assert rows == [(1, None, None), (2, 3021100, 2)]
 
 
 def test_a_probe_says_so(db):

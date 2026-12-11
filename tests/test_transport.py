@@ -1,6 +1,8 @@
 import base64
 import contextlib
+import email.message
 import hashlib
+import urllib.error
 from pathlib import Path
 
 import pytest
@@ -199,3 +201,26 @@ def test_fuzz_transport_file(plain):
 def test_fuzz_transport_file_not_encrypted_right(raw):
     with contextlib.suppress(ValueError):
         transport.Transport(TRANSPORT_MAGIC + raw)
+
+
+def test_each_request_to_a_resolving_server_is_kept_for_collect(monkeypatch):
+    kept = []
+    monkeypatch.setattr(transport.collect, "resolve", lambda *a: kept.append(a))
+    answers = iter([429, b"", b""])
+
+    def get(url, *a, **k):
+        a = next(answers)
+        if a == 429:
+            h = email.message.Message()
+            h["Retry-After"] = "30"
+            raise urllib.error.HTTPError(url, 429, "busy", h, None)
+        return a
+
+    monkeypatch.setattr(transport, "http_get", get)
+    with pytest.raises(UnknownContentId):
+        resolve_content_id(CID)
+    assert [(k[0], k[3], k[4], k[5][:9]) for k in kept] == [
+        (CID, 429, 30.0, "<HTTPErro"),
+        (CID, None, None, "unknown"),
+        (CID, None, None, "unknown"),
+    ]

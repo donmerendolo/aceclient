@@ -7,6 +7,7 @@ import logging
 import os
 import random
 import re
+import time
 import urllib.error
 import urllib.parse
 import xml.etree.ElementTree as ET
@@ -17,6 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.serialization import load_der_public_key
 
+from . import collect
 from .bencode import bdecode, bencode
 from .config import state_path, write_atomic
 from .net import http_get
@@ -183,12 +185,15 @@ def resolve_content_id(cid):
     failed = 0  # servers we got no usable answer from (down, timeout, bad reply)
     wait = None  # the longest Retry-After any of them sent
     for host in RESOLVE_HOSTS:
-        text = ""
+        text, start = "", time.monotonic()
         try:
             text = http_get(
                 f"http://{host}/gettorrent?{urllib.parse.urlencode(q)}"
             ).decode(errors="replace")
             if not text.strip():
+                collect.resolve(
+                    cid, host, time.monotonic() - start, None, None, "unknown"
+                )
                 unknown += 1
                 if unknown >= 2:  # the hosts are mirrors: the rest won't know it either
                     break
@@ -214,7 +219,10 @@ def resolve_content_id(cid):
                 )
         except Exception as e:  # noqa: BLE001 - any failure: try the next host
             failed += 1
-            if (w := retry_after(e)) is not None:
+            w = retry_after(e)
+            status = e.code if isinstance(e, urllib.error.HTTPError) else None
+            collect.resolve(cid, host, time.monotonic() - start, status, w, repr(e))
+            if w is not None:
                 wait = max(wait or 0.0, w)
             # unknown ids get an empty answer from every host: keep that out of the
             # default log, the final error says it once
@@ -224,6 +232,7 @@ def resolve_content_id(cid):
             continue
         # a genuine answer: if it isn't a usable live stream, no other host will
         # say otherwise
+        collect.resolve(cid, host, time.monotonic() - start, None, None, "ok")
         Transport(raw)
         return raw
     if unknown >= 2 or (unknown and not failed):

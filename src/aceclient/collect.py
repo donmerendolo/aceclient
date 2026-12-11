@@ -26,6 +26,7 @@ writes are made by a thread of their own, in order: a slow disk never holds up
 the event loop, and so the video."""
 
 import asyncio
+import contextlib
 import contextvars
 import hashlib
 import json
@@ -63,6 +64,16 @@ CREATE TABLE IF NOT EXISTS pex (
     at REAL, infohash TEXT, source TEXT, sender TEXT, peers TEXT);
 CREATE TABLE IF NOT EXISTS nodes (
     at REAL, infohash TEXT, source TEXT, peer TEXT, nt INTEGER);
+CREATE TABLE IF NOT EXISTS stalls (
+    at REAL, infohash TEXT, source TEXT, secs REAL, piece INTEGER,
+    went_on_at INTEGER, cause TEXT);
+CREATE TABLE IF NOT EXISTS output_events (
+    at REAL, infohash TEXT, source TEXT, event TEXT, secs REAL);
+CREATE TABLE IF NOT EXISTS paces (
+    at REAL, infohash TEXT, source TEXT, declared REAL, measured REAL, why TEXT);
+CREATE TABLE IF NOT EXISTS resolves (
+    at REAL, content_id TEXT, host TEXT, secs REAL, status INTEGER,
+    retry_after REAL, outcome TEXT);
 CREATE TABLE IF NOT EXISTS broadcasts (
     at REAL, infohash TEXT, source TEXT, sender TEXT, origin TEXT, origin_id TEXT,
     kind INTEGER, ttl INTEGER);
@@ -78,6 +89,9 @@ CREATE TABLE IF NOT EXISTS probes (
     bitfield TEXT, have TEXT, myinfo TEXT, last_piece TEXT, counts TEXT);
 """
 
+# columns added to a table after its first version, at its end, in this order
+ADDED = [("nodes", "v INTEGER"), ("nodes", "platform INTEGER")]
+
 MAX_TEXT = 300  # an error, a LAST_PIECE_V2 in hex: no more than this kept
 
 
@@ -89,6 +103,9 @@ class Store:
         # the first write. The rollback journal only needs file locks
         self.db.execute("PRAGMA journal_mode=DELETE")
         self.db.executescript(SCHEMA)
+        for table, column in ADDED:  # to a database from before they were
+            with contextlib.suppress(sqlite3.OperationalError):  # there already
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         self.lock = threading.Lock()  # index and lists write from threads
         self.last = {}  # what was stored last: ("index",) / ("list", name) -> sha
 
@@ -229,8 +246,61 @@ def pex(infohash, sender, peers):
     row("pex", time.time(), infohash.hex(), source(), hostport(sender), addrs(peers))
 
 
-def node(swarm, peer, nt):
-    row("nodes", time.time(), swarm.t.infohash.hex(), source(), hostport(peer), nt)
+def node(swarm, peer, nt, v=None, platform=None):
+    """The node type, engine version and platform a peer's EXTEND says."""
+    row(
+        "nodes",
+        time.time(),
+        swarm.t.infohash.hex(),
+        source(),
+        hostport(peer),
+        nt,
+        v,
+        platform,
+    )
+
+
+def stall(t, secs, piece, went_on_at, cause):
+    """The video stopped secs at piece, went on at went_on_at (another piece if it
+    jumped), for this cause (stall.py)."""
+    row(
+        "stalls",
+        time.time(),
+        t.infohash.hex(),
+        source(),
+        round(secs, 3),
+        piece,
+        went_on_at,
+        cause[:MAX_TEXT],
+    )
+
+
+def output_event(infohash, event, secs):
+    """What the output's timeline saw: a repeat, timestamps jumping, audio apart
+    from the video (ts.Timeline)."""
+    row("output_events", time.time(), infohash.hex(), source(), event, secs)
+
+
+def pace(t, measured, why):
+    """Seconds per piece: as declared (content over bitrate) and as measured from
+    the emitter's stamps; why: "first" measured, or "closed" with the channel."""
+    declared = t.content_len / t.bitrate
+    row("paces", time.time(), t.infohash.hex(), source(), declared, measured, why)
+
+
+def resolve(cid, host, secs, status, retry_after, outcome):
+    """One request to a resolving server: its HTTP status if it was an error, the
+    wait it asked for, and what came of it ("ok", "unknown", or the error)."""
+    row(
+        "resolves",
+        time.time(),
+        cid,
+        host,
+        round(secs, 3),
+        status,
+        retry_after,
+        outcome[:MAX_TEXT],
+    )
 
 
 def broadcast(swarm, sender, m):

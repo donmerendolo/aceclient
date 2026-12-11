@@ -314,7 +314,15 @@ class Peer:
                 self.send(GET_PEERS, struct.pack(">iibbb", 1, 50, 1, 1, 0))
             if isinstance(hs, dict) and isinstance(hs.get(b"nt"), int):
                 self.node_type = hs[b"nt"]
-                collect.node(self.swarm, self.addr, self.node_type)
+                collect.node(
+                    self.swarm,
+                    self.addr,
+                    self.node_type,
+                    *(
+                        hs.get(k) if isinstance(hs.get(k), int) else None
+                        for k in (b"v", b"platform")
+                    ),
+                )
                 if self.is_emitter:
                     log.info("peer %s:%d is the emitter", *self.addr)
             return False

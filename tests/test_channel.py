@@ -132,3 +132,14 @@ def test_an_id_no_server_knows_is_not_asked_about_again(monkeypatch, tmp_path):
         with pytest.raises(error):
             asyncio.run(Channel.open("c" * 40))
     assert asked == ["c" * 40]
+
+
+def test_what_the_timeline_sees_is_kept_for_collect(monkeypatch):
+    kept = []
+    monkeypatch.setattr(channel.collect, "output_event", lambda *a: kept.append(a))
+    out = Output("abababab")
+    out.timeline.feed = lambda data: (data, [("ahead", 9.9)])
+    out(b"x")  # not a channel's yet: nothing to say whose
+    out.infohash = bytes(20)
+    out(b"x")
+    assert kept == [(bytes(20), "ahead", 9.9)]

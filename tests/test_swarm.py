@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import fake
 import pytest
 
+from aceclient import collect
 from aceclient.bencode import bdecode, bencode
 from aceclient.config import cfg
 from aceclient.peer import EXTEND, PIECE, Peer
@@ -300,3 +301,14 @@ def test_with_the_emitter_there_its_newest_piece_is_the_live_edge():
     assert s.edge([a, b]) == 899  # two peers: the middle claim is no check
     a.node_type = 2  # a is the emitter: nothing exists past its newest
     assert s.edge([a, b]) == 119
+
+
+def test_the_pace_is_kept_for_collect_when_first_measured(monkeypatch):
+    kept = []
+    monkeypatch.setattr(collect, "pace", lambda t, secs, why: kept.append((secs, why)))
+    _, p = swarm_with_peer()
+    for idx, ts in ((7, 1e9), (9, 1e9 + 3)):  # 2 pieces, 3 s: 1.5 s each
+        p.pending[idx] = time.monotonic()
+        for c in range(3):
+            p.on_message(chunk_msg(idx, c, ts))
+    assert kept == [(1.5, "first")]

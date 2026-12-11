@@ -13,6 +13,7 @@ import time
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
+from . import collect
 from .bencode import bencode
 from .config import ago, cfg
 from .connections import Connections
@@ -257,6 +258,7 @@ class Swarm:
             self.recorder.piece(idx, ts, piece)
         self.upload.keep(idx, piece, ts)
         if self.pace.note(idx, ts):
+            collect.pace(self.t, self.pace.piece_secs, "first")
             self.restart_further_back()
 
     def restart_further_back(self):
@@ -499,6 +501,8 @@ class Swarm:
             self.log_peers(now)
             raise
         finally:
+            if self.pace.piece_secs:
+                collect.pace(self.t, self.pace.piece_secs, "closed")
             self.peers.remember()
             if swarms.get(self.t.infohash) is self:
                 del swarms[self.t.infohash]

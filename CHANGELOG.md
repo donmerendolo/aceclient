@@ -7,6 +7,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 ### Añadido
 
 - `[collect]` guarda también quién origina los avisos que los peers se reenvían por el swarm (BROADCAST_V2). El de la última pieza viene del emisor y lleva su dirección: sirve para ver si esa dirección aporta algo que no den ya los trackers y PEX.
+- `[collect]` guarda además, de los canales que se ven, cada parón con su causa, las repeticiones y saltos del emisor que se ven en el vídeo y su ritmo real frente al declarado; de cada peer, la versión de su engine y su plataforma; y cada petición a los servidores de resolución, con su código HTTP y la espera que pidieron.
 
 ## [0.4.2] - 2026-12-11
 
