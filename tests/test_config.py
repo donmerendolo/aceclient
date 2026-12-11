@@ -1,3 +1,4 @@
+import dataclasses
 import tomllib
 from pathlib import Path
 
@@ -5,12 +6,33 @@ import pytest
 
 from aceclient.config import Settings, parse
 
+EXAMPLES = ["config.example.toml", "config.example.en.toml"]  # Spanish, English
 
-@pytest.mark.parametrize("name", ["config.example.toml", "config.example.en.toml"])
-def test_example_config_is_the_defaults(name):
-    # one with its comments in Spanish, one in English: both list every default
-    example = Path(__file__).parent.parent / name
-    assert parse(tomllib.loads(example.read_text(encoding="utf-8"))) == Settings()
+
+def example(name):
+    return tomllib.loads((Path(__file__).parent.parent / name).read_text("utf-8"))
+
+
+def keys(table):
+    """ "section.key" of every setting in a parsed config, in the file's order."""
+    return [f"{section}.{key}" for section, t in table.items() for key in t]
+
+
+@pytest.mark.parametrize("name", EXAMPLES)
+def test_example_config_is_every_default(name):
+    # a missing key would just be its default: each must be there, once
+    every = [
+        f"{s.name}.{k.name}"
+        for s in dataclasses.fields(Settings)
+        for k in dataclasses.fields(getattr(Settings(), s.name))
+    ]
+    assert sorted(keys(example(name))) == sorted(every)
+    assert parse(example(name)) == Settings()
+
+
+def test_example_configs_go_in_the_same_order():
+    # so the two can be read side by side, comment against comment
+    assert keys(example(EXAMPLES[0])) == keys(example(EXAMPLES[1]))
 
 
 def test_removed_keys_are_ignored_with_a_warning(caplog):

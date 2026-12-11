@@ -12,7 +12,7 @@
 port = 0
 # 0.0.0.0 para aceptar conexiones de la LAN o de Docker
 bind = "127.0.0.1"
-# 503 en el acto para los canales que no están en el índice de Ace
+# responder 503 en el acto a los canales que no están en el índice de Ace
 require_listed = false
 # segundos que un canal sigue descargando después de que se vaya su último
 # espectador
@@ -29,19 +29,19 @@ status_gone = 30.0
 
 [stream]
 # reproductor que se abre cuando la salida es un terminal (como --player); lee
-# el stream de su entrada estándar, normalmente con "-". "": el primero que se
-# encuentre de mpv, vlc y ffplay.
+# el stream de su entrada estándar, normalmente con "-". "": el primero de mpv,
+# vlc y ffplay que esté instalado.
 # Por ejemplo "vlc --fullscreen -" o, en Windows, '"C:\Program Files\mpv\mpv.exe" -'
 player = ""
-# segundos por detrás de la pieza más nueva a los que se empieza a reproducir
+# a cuántos segundos por detrás de la pieza más nueva se empieza a reproducir
 start_behind = 8.0
-# sin vídeo tanto tiempo después de abrir: se abandona (503)
+# si no llega vídeo en estos segundos desde que se abre, se abandona (503)
 start_deadline = 20.0
-# sin vídeo tanto tiempo una vez reproduciendo: el canal está muerto
+# si deja de llegar vídeo durante estos segundos, el canal está muerto
 dead_after = 60.0
 # una pieza que nadie tiene se salta pasado este tiempo
 stall_skip = 6.0
-# sin ningún avance tanto tiempo: salto al borde en directo
+# si no avanza nada en estos segundos, se salta al directo
 stall_resync = 15.0
 # segundos de vídeo que un espectador puede tener pendientes antes de que se le
 # corte (también se corta al que no lee nada durante dead_after segundos)
@@ -51,36 +51,36 @@ viewer_backlog = 120.0
 skip_repeats = true
 # segundos de lo enviado que se recuerdan, para reconocer una repetición
 repeat_memory = 300.0
-# saltos hacia delante de las marcas de tiempo mayores que esto (segundos) se
-# anotan en el log como hueco
+# si las marcas de tiempo saltan hacia delante más de estos segundos, se anota
+# en el log como un hueco
 timestamp_gap = 5.0
-# marcas de tiempo del audio a tantos segundos de las del vídeo se anotan: el
+# si el audio se separa del vídeo más de estos segundos, se anota en el log: el
 # propio stream trae el audio de un momento y el vídeo de otro
 av_apart = 3.0
 # segundos que se espera, desde los primeros datos, a un fotograma clave de
 # vídeo por el que empezar
 keyframe_wait = 2.0
-# bytes que un espectador puede esperar antes de su primer byte (sin MPEG-TS:
-# se abandona)
+# bytes que se pueden leer buscando por dónde empezar antes de mandarle nada a
+# un espectador (si en ellos no hay MPEG-TS, se abandona)
 max_start_bytes = 16777216
 # segundos de marcas de tiempo del stream que hacen falta para medir el ritmo
 # real
 pace_span = 2.0
-# piezas que la fuente hizo hace más de esto (segundos, según su reloj y el
-# nuestro) no son vídeo en directo y no se reproducen (0: sin límite). Se fía
+# las piezas que la fuente generó hace más de estos segundos (según su reloj y
+# el nuestro) no son directo y no se reproducen (0: sin límite). Se fía
 # del reloj del emisor: el que se midió iba a menos de 0,1 s del nuestro
 max_age = 600.0
 # segundos que el primer vídeo puede esperar a esa medida
 pace_wait = 3.0
-# el ritmo se sigue midiendo, sobre tantos segundos del reloj de la propia
-# fuente (tiempo entre piezas hechas: una ráfaga y la pausa de antes se
-# compensan)
+# el ritmo se sigue midiendo sobre estos segundos del reloj de la propia
+# fuente (tiempo entre las piezas que genera: así una ráfaga y la pausa de
+# antes se compensan)
 pace_window = 60.0
 # huecos en la salida más cortos que esto (o que 3 piezas) son variaciones
 # normales, no parones
 stall_min = 2.0
 # segundos después de reconectar en los que un salto del borde en directo
-# significa que las conexiones viejas estaban obsoletas
+# significa que las conexiones de antes se habían quedado atascadas
 reconnect_window = 5.0
 # el borde en directo parado en todos los peers: primero se reconecta a estos
 # (de los que más recibimos); solo si vuelven más adelante se reconecta al
@@ -95,9 +95,9 @@ max_peers = 20
 # intentos de conexión en curso
 max_connecting = 60
 connect_timeout = 4.0
-# TCP abierto pero sin handshake tanto tiempo: se abandona (los peers de
-# verdad contestan en menos de 1 s; algunas VPN aceptan conexiones a peers
-# inalcanzables)
+# si la conexión TCP se abre pero no llega el handshake en estos segundos, se
+# abandona (los peers de verdad contestan en menos de 1 s; algunas VPN
+# aceptan conexiones a peers inalcanzables)
 handshake_timeout = 5.0
 # espera antes de reintentar un peer que falló
 retry_after = 30.0
@@ -109,16 +109,16 @@ request_timeout = 10.0
 # en proporción a lo rápido que ha entregado últimamente.
 # segundos sobre los que se mide la velocidad de entrega de un peer
 rate_window = 5.0
-# segundos de la velocidad de un peer que se le mantienen pedidos: lo justo para
-# cubrir lo que tarda en volver una petición; más deja piezas atascadas en un
-# peer que se frena. Las piezas pedidas por delante de la reproducción son
-# start_behind + esto
+# cuánto se le pide a cada peer por adelantado, en segundos de su velocidad: lo
+# justo para cubrir lo que tarda en volver una petición; más deja piezas
+# atascadas en un peer que se frena. Las piezas pedidas por delante de la
+# reproducción son start_behind + esto
 backlog = 2.0
-# piezas que puede tener pedidas cualquier peer (también los nuevos, para
-# medirlos)
+# piezas que se le pueden pedir a cualquier peer como mínimo (también a los
+# nuevos, para medirlos)
 min_pieces = 1
-# peticiones de trozos que puede tener pendientes a la vez cualquier peer; a
-# partir de ahí, tantas como entrega en `backlog` segundos (hasta
+# peticiones de trozos que cualquier peer puede tener pendientes a la vez como
+# mínimo; por encima, tantas como entregue en `backlog` segundos (hasta
 # max_inflight). Lo que aún tiene que llegar de un peer también retrasa sus
 # noticias (HAVE, MYINFO), que viajan detrás
 min_inflight = 2
@@ -129,10 +129,11 @@ min_inflight = 2
 # cancela
 urgent_factor = 2.0
 urgent_min = 0.5
-# un peer demasiado lento tantas veces seguidas (se le acabó el plazo, o otro
-# le ganó una pieza) se cuelga, si otros peers tienen piezas; 0: nunca
+# a un peer que es demasiado lento estas veces seguidas (se le acabó el plazo,
+# u otro le ganó una pieza) se le cuelga, si otros peers tienen piezas;
+# 0: nunca
 kick_slow = 10
-# cada cuánto se reintenta que vuelvan a conectar los peers que colgamos
+# cada cuántos segundos se intenta reconectar con los peers a los que colgamos
 rejoin_every = 3.0
 # espera máxima antes de reintentar un peer que nunca contesta
 max_retry_wait = 600.0
@@ -144,22 +145,22 @@ remember_channels = 500
 # nueva que dice que existe; más, y está viendo en diferido: se le sigue
 # descargando, pero no cuenta para saber dónde está el borde en directo
 lagging = 60.0
-# y vuelve a contar cuando baja de tantos segundos (para que no vaya y venga)
+# y vuelve a contar cuando baja de estos segundos (así no cambia a cada momento)
 lagging_back = 45.0
-# se ignoran los HAVE que van tantos segundos por delante de lo que dicen la
-# mayoría de peers
+# se ignoran los HAVE que van más de estos segundos por delante de lo que dice
+# la mayoría de los peers
 edge_outlier = 30.0
-# mensaje de un peer más grande que se acepta, en bytes
+# tamaño máximo de un mensaje de un peer, en bytes
 max_message = 2097152
 # piezas que un peer puede decir que tiene (BITFIELD y HAVE)
 max_bitfield = 65536
 # los peers mandan PING cada ~10 s; más a menudo que esto es un abuso
 min_ping_interval = 5.0
-# conexiones entrantes que aún están mandando su handshake
+# conexiones entrantes que pueden estar a la vez mandando su handshake
 max_incoming_handshakes = 64
 # segundos entre los keep-alive que mandamos
 keepalive = 30.0
-# un peer que no manda nada en tanto tiempo se descarta
+# un peer que no manda nada en estos segundos se descarta
 read_timeout = 120.0
 
 [trackers]
@@ -219,18 +220,19 @@ workers = 8
 # segundos antes de volver a preguntar por un id que ningún servidor conocía (o
 # que no es un stream en directo); el doble tras cada respuesta así, hasta
 # unknown_max_wait. Se guarda entre reinicios, junto a los ids resueltos. No
-# es para cuando fallan los servidores: eso es outage_backoff
+# es para cuando fallan los servidores: para eso está outage_backoff
 unknown_retry = 21600.0
 unknown_max_wait = 604800.0
-# ids resueltos que se guardan entre reinicios; "" usa $STATE_DIRECTORY
-# (StateDirectory= de systemd) si existe, si no, solo en memoria
+# fichero donde se guardan los ids resueltos entre reinicios; "" usa
+# $STATE_DIRECTORY (StateDirectory= de systemd) si existe, y si no, se
+# guardan solo en memoria
 cache_file = ""
-# los servidores que resuelven ids fallan (no contestan, dan errores): durante
-# un tiempo no se les pide nada, ni para las listas ni para los ficheros de
+# si fallan los servidores que resuelven ids (no contestan, dan errores),
+# durante un tiempo no se les pide nada, ni para las listas ni para los ficheros de
 # transporte: outage_backoff segundos, el doble tras cada fallo seguido, hasta
 # outage_max_wait; cuando vuelven a contestar, se empieza de nuevo. Si un
 # servidor pide esperar (Retry-After), se espera lo que pide, hasta
-# outage_max_wait. No es para los ids que ningún servidor conoce: eso es
+# outage_max_wait. No es para los ids que ningún servidor conoce: para eso está
 # unknown_retry
 outage_backoff = 60.0
 outage_max_wait = 900.0
