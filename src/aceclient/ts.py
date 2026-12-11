@@ -189,8 +189,9 @@ class Timeline:
     ends)` is told of it as it starts, and where it ends (see `ends`), and says
     whether the swarm skips the rest of its pieces (see Swarm.skip_repeat), so
     the player gets the stream going on instead of seconds it already showed. If
-    not, the repeat passes through: waiting it out would starve the player; and
-    if the swarm can't skip it after all, it says so (`pass_on`). Going back to
+    not, the repeat passes through. If the swarm can't skip it after all (its
+    rest isn't out in time), it is still left out: the player pauses, its
+    cushion covering what it can, rather than show video again. Going back to
     timestamps never sent (a new source, its own clock) passes through too.
 
     A repeat that is a byte copy (every one recorded) ends where the stream was
@@ -343,15 +344,6 @@ class Timeline:
         self.tail = (self.tail + sent)[-TAIL:]
         self.offset += len(sent)
         return sent, events
-
-    def pass_on(self):
-        """The repeat being left out can't be skipped after all (the rest of it
-        isn't out yet): leaving it out would starve the player for as long as it
-        lasts. What is left of it goes on, from its next keyframe; the stream
-        after it is taken as it comes."""
-        if self.dropping is not None:
-            self.jumped()
-            self.top = None
 
     def jumped(self):
         """The data from now on doesn't follow what came before: pieces between

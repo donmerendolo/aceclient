@@ -21,7 +21,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Eliminado
 
-- `stream.repeat_max_skip`: una repetición se salta siempre, y si su resto no llega a tiempo para saltarlo, pasa tal cual desde su siguiente fotograma clave en vez de dejar al reproductor esperando a que acabe. Si lo tienes en tu `config.toml`, se ignora con un aviso.
+- `stream.repeat_max_skip`: una repetición ya no pasa tal cual por ser larga. Se salta siempre, y si su resto no llega a tiempo para saltarlo, se sigue dejando fuera: el reproductor ve una pausa, no vídeo repetido. Si lo tienes en tu `config.toml`, se ignora con un aviso.
 - `stream.repeat_match_bytes` y `stream.reorder_tolerance`: una repetición tiene siempre que tener los mismos bytes, y las marcas de tiempo se siguen por las de decodificación, que no retroceden con los fotogramas B, así que ya no hace falta un margen. Con esto también se quitan repeticiones de menos de 1 s, que antes pasaban. Si los tienes en tu `config.toml`, se ignoran con un aviso.
 
 ### Corregido

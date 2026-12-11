@@ -320,15 +320,13 @@ def test_the_rest_of_a_repeat_announced_a_moment_later_is_skipped_then():
 def test_the_rest_of_a_repeat_never_announced_is_downloaded(monkeypatch):
     s, p, _ = playing_swarm(range(1000, 1100))
     p.have = set(range(1000, s.pieces.next + 3))
-    passed = []
     s.out = lambda data: None
-    s.out.pass_repeat = lambda: passed.append(True)  # and passed on, not waited out
     here = s.pieces.next
     s.newest = here + 2
     assert s.skip_repeat(6.0, 5 * T.content_len)
     s.skip_wait = (s.skip_wait[0], time.monotonic() - 1)  # waited long enough
     s.schedule()
-    assert s.pieces.next == here and s.skip_wait is None and passed == [True]
+    assert s.pieces.next == here and s.skip_wait is None
 
 
 def test_with_the_emitter_there_its_newest_piece_is_the_live_edge():

@@ -62,9 +62,6 @@ class Output:
     def jumped(self):
         self.timeline.jumped()
 
-    def pass_repeat(self):
-        self.timeline.pass_on()
-
     def __call__(self, data):
         data, events = self.timeline.feed(data)
         if self.recorder:

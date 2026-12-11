@@ -232,20 +232,3 @@ def test_the_swarm_is_told_where_a_repeat_ends():
     # the tail passed on before the repeat is right there in the piece
     (ends,) = told
     assert piece[ends : ends + 4 * 188] == sent[-4 * 188 :]
-
-
-def test_a_repeat_that_cant_be_skipped_after_all_goes_on_at_a_keyframe():
-    def frame(i, kind=P_SLICE):
-        return pes_with_pts(100 + i / 25) + kind
-
-    def keyframe(i):
-        return PAT + PMT + frame(i, IDR)
-
-    t = Timeline()
-    t.feed(PAT + PMT + b"".join(frame(i) for i in range(100)))
-    out, events = t.feed(keyframe(20) + frame(21))  # a repeat: left out
-    assert out == b"" and [e for e, _ in events] == ["repeat"]
-    t.pass_on()  # its rest isn't out: the swarm downloads it after all
-    rest = frame(22) + keyframe(23) + frame(24)
-    out, events = t.feed(rest)
-    assert out == keyframe(23) + frame(24) and events == []  # whole pictures
