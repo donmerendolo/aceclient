@@ -303,30 +303,24 @@ def test_the_rest_of_a_repeat_made_in_one_go_is_never_asked_for():
     assert not [i for i in p.pending if here < i < here + 5]
 
 
-def test_the_rest_of_a_repeat_announced_a_moment_later_is_skipped_then():
+def test_the_rest_of_a_repeat_not_out_yet_is_waited_for_not_downloaded():
     s, p, _ = playing_swarm(range(1000, 1100))
-    p.have = set(range(1000, s.pieces.next + 3))  # the rest not announced yet
-    s.out = lambda data: None
     here = s.pieces.next
-    s.newest = here + 2
-    assert (
-        s.skip_repeat(6.0, 5 * T.content_len) and s.skip_to is None
-    )  # left out, waiting
-    p.have |= set(range(here, here + 10))  # announced now
-    s.schedule()
-    assert s.pieces.next == here + 5 and s.skip_wait is None
+    p.have = set(range(1000, here + 3))  # where it ends isn't out yet
+    gone = []
 
+    def out(data):
+        gone.append(s.pieces.next)
+        if len(gone) == 1:
+            assert s.skip_repeat(6.0, 5 * T.content_len)
 
-def test_the_rest_of_a_repeat_never_announced_is_downloaded(monkeypatch):
-    s, p, _ = playing_swarm(range(1000, 1100))
-    p.have = set(range(1000, s.pieces.next + 3))
-    s.out = lambda data: None
-    here = s.pieces.next
-    s.newest = here + 2
-    assert s.skip_repeat(6.0, 5 * T.content_len)
-    s.skip_wait = (s.skip_wait[0], time.monotonic() - 1)  # waited long enough
+    s.out = out
+    s.pieces.done[here] = b"v" * T.content_len
     s.schedule()
-    assert s.pieces.next == here and s.skip_wait is None
+    assert gone == [here] and s.pieces.next == here + 5  # waiting there
+    p.have |= set(range(here, here + 10))  # out now
+    s.schedule()
+    assert not [i for i in p.pending if here < i < here + 5]
 
 
 def test_with_the_emitter_there_its_newest_piece_is_the_live_edge():

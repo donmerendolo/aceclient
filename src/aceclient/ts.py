@@ -189,9 +189,7 @@ class Timeline:
     ends)` is told of it as it starts, and where it ends (see `ends`), and says
     whether the swarm skips the rest of its pieces (see Swarm.skip_repeat), so
     the player gets the stream going on instead of seconds it already showed. If
-    not, the repeat passes through. If the swarm can't skip it after all (its
-    rest isn't out in time), it is still left out: the player pauses, its
-    cushion covering what it can, rather than show video again. Going back to
+    not (it hasn't started), the repeat passes through. Going back to
     timestamps never sent (a new source, its own clock) passes through too.
 
     A repeat that is a byte copy (every one recorded) ends where the stream was
