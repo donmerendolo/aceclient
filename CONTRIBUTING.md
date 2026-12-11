@@ -54,6 +54,28 @@ Código en `src/aceclient/`:
 | `net.py` | dirección de salida (`vpn.source`), HTTP/UDP para trackers, resolución e índice, y las direcciones como texto (`hostport`, `addr_of`) |
 | `bencode.py` | bencode |
 
+### Cómo encaja
+
+**Quién crea a quién.** `cli.py` arranca las tareas de fondo (el puerto de escucha, el repaso de las listas, los ficheros de transporte, `[collect]`) y el servidor HTTP. Por cada content id que se pide, `Server` abre un `Channel`, uno solo aunque lo vean varios. El `Channel` tiene su salida (`Output`, con su `Timeline`) y un `Swarm`. El `Swarm` crea sus piezas: `Connections` (los peers), `Pieces` (qué pedir a quién), `Uploads` (la subida), `Pace` (el ritmo del emisor) y `Stalls` (los parones). `Connections` crea un `Peer` por cada conexión.
+
+**El estado compartido.** `connected` (dirección → `Peer`) es un solo diccionario que ven todas las piezas del `Swarm`. Solo lo cambia `Connections`, al conectar y al desconectar; el resto lo lee. De cada peer:
+- `have` (las piezas que dice tener) lo llena el `Peer` con sus mensajes, y `Pieces` lo recorta.
+- `pending` (lo que le hemos pedido) lo cambian `Peer.request` y `Peer.forget`: casi siempre desde `Pieces`, y desde el propio `Peer` cuando el otro deja de atendernos (CHOKE).
+
+**Qué corre y quién lo cierra.**
+- **`Swarm.run`:** un bucle que da una vuelta por segundo: marca peers, planifica, reparte la subida y decide si el canal ha muerto. Además se planifica en cuanto un mensaje lo pide (una pieza completa, un HAVE…).
+- **`Connections`:** lanza la tarea de los trackers y una tarea por peer. Las cancela todas cuando termina el `Swarm`.
+- **Cada `Peer`:** lee sus mensajes, y mientras dura tiene tres tareas más (keepalive, MYINFO y subida), que cancela al cerrarse.
+- **El servidor:** cada espectador es una conexión con tres tareas (enviar el vídeo, notar que colgó, notar que su sesión se paró), y la primera que termina cancela las otras. Cuando se va el último, `Server.close_if_idle` cancela el `Swarm` pasados `server.idle_close` segundos.
+- **Escrituras a disco** (`[collect]`, grabaciones, ficheros de estado): van por sus propios hilos (`writer.py`), nunca por el bucle principal.
+
+**El camino de una pieza.**
+1. Llega un mensaje PIECE: `Peer.on_message` → `Pieces.got_chunk`.
+2. Con todos sus trozos, se comprueba la firma. Si es buena, la pieza se guarda en `Pieces.done`, y `Swarm.got_piece` se la pasa a la subida, al ritmo y a la grabación.
+3. `Swarm.schedule` saca en orden las piezas consecutivas que ya tiene: llama a `Output` con cada una.
+4. `Output` las pasa por `Timeline`, que quita las repeticiones del emisor, y deja el resultado en la cola de cada espectador.
+5. El servidor lo envía por HTTP.
+
 Las imágenes de `/status` del principio de los READMEs (`docs/img/status-*.png`, en español e inglés, tema claro y oscuro) salen de la página real (`status.html`) con datos inventados (`docs/img/status.json`). Si cambias la página, vuelve a generarlas:
 
 ```bash
