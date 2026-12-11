@@ -89,9 +89,13 @@ def live_only(text, name):
     return "\n".join([*out, *trailer]) + "\n"
 
 
+loaded = False  # every configured list read once since starting (keep_warm)
+
+
 async def keep_warm():
     """Filter every configured playlist now and then, so the content ids in them
     are already resolved when Dispatcharr asks (the first pass can take a while)."""
+    global loaded
     while True:
         names = list(cfg.playlists.sources)
         if cfg.playlists.pattern:  # those asked for through it, while it is set
@@ -102,6 +106,7 @@ async def keep_warm():
                 await asyncio.to_thread(playlist, name)
             except Exception as e:  # noqa: BLE001 - retried on the next pass
                 log.warning("playlist %s: %r", name, e)
+        loaded = True
         await asyncio.sleep(cfg.playlists.refresh_every)
 
 

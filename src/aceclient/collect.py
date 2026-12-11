@@ -3,7 +3,8 @@ live channel from a dead one without Ace's index (issue #10; docs/servidor.md).
 
 Raw observations only, in an SQLite file; nothing here decides anything:
 - Ace's index and the lists, each time they are downloaded (the whole text, or
-  NULL when it is the same as the last time);
+  NULL when it is the same as the last time); the probes download the index
+  (once per index.ttl at most), so there is a copy from when each was made;
 - each transport file seen;
 - every tracker announce, by the open channels and by the probes: the peers as
   the tracker gave them, before any filtering;
@@ -570,19 +571,29 @@ async def scrapes():
 async def probes():
     """Rounds over the listed channels, one channel every `every / count`
     seconds: a steady trickle, not a burst."""
+    from . import playlist
+    from .index import live_index  # they import this module
+
     loop = asyncio.get_running_loop()
     tasks = set()
     while True:
         if store() is None:
             await asyncio.sleep(60)
             continue
-        cids = await asyncio.to_thread(listed)
+        # not before the lists are loaded: a round has the channels it starts with
+        cids = await asyncio.to_thread(listed) if playlist.loaded else []
+        if not cids:
+            await asyncio.sleep(60)
+            continue
         random.shuffle(cids)
         start, every = loop.time(), cfg.collect.every
         for i, cid in enumerate(cids):
             await asyncio.sleep(max(0.0, start + i * every / len(cids) - loop.time()))
             if store() is None:
                 break
+            # Ace's index as it was then (downloaded at most once per index.ttl):
+            # otherwise it is only fetched when a channel is opened
+            await asyncio.to_thread(live_index)
             task = asyncio.create_task(probe(cid), context=contextvars.Context())
             tasks.add(task)
             task.add_done_callback(tasks.discard)

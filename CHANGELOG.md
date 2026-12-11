@@ -4,6 +4,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+### Corregido
+
+- `[collect]`: las sondas no empezaban hasta 4 h después de arrancar, porque la primera vuelta salía vacía (las listas aún no se habían leído). Ahora empiezan en cuanto se leen. Y el índice de Ace solo se guardaba al abrir un canal: ahora se guarda cada 5 min mientras hay sondas, para poder compararlo con lo que vieron.
+
 ## [0.4.0] - 2026-12-11
 
 ### Añadido
