@@ -1,6 +1,6 @@
 import threading
 
-from aceclient.writer import Writer
+from aceclient.writer import Writer, keep, state
 
 
 def test_writes_are_done_in_order_in_a_thread_of_their_own():
@@ -28,3 +28,22 @@ def test_a_bug_in_a_write_doesnt_stop_the_ones_after_it(caplog):
     w.put(lambda: done.append(1))
     w.join()
     assert done == [1] and "a write failed" in caplog.text
+
+
+def test_a_state_file_is_kept_by_the_state_thread(tmp_path, caplog):
+    keep(str(tmp_path / "x.json"), b"{}", "x")
+    keep(str(tmp_path / "x.json" / "under a file"), b"{}", "y")  # can't be
+    state.join()
+    assert (tmp_path / "x.json").read_bytes() == b"{}"
+    assert "can't keep y" in caplog.text
+
+
+def test_what_waits_is_written_when_aceclient_stops_but_never_hangs_it():
+    w, go, done = Writer("test", 10), threading.Event(), []
+    w.flush(1)  # nothing written yet: no thread, nothing to wait for
+    w.put(lambda: (go.wait(5), done.append(1)))
+    w.flush(0.1)  # a disk that doesn't answer: given up on
+    assert done == []
+    go.set()
+    w.flush(5)
+    assert done == [1]

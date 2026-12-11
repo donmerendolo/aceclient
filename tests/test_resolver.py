@@ -11,6 +11,7 @@ from aceclient.transport import (
     UnknownContentId,
     retry_after,
 )
+from aceclient.writer import state
 
 A, B, C = "a" * 40, "b" * 40, "c" * 40
 
@@ -223,6 +224,7 @@ def test_unknown_ids_are_kept_across_restarts(monkeypatch, tmp_path):
     monkeypatch.setattr(res.time, "time", lambda: clock[0])
     clock[0] += res.resolver.mark_unknown(A) + 1
     res.resolver.mark_unknown(A)  # unknown again when asked again: 12 h now
+    state.join()  # written by the state thread
     assert (tmp_path / "unknown.json").exists()
     again = res.Resolver()  # after a restart, the lists not filtered: nothing loads it
     assert again.is_unknown(A) and again.unknown[A][0] == 2
@@ -319,5 +321,6 @@ def test_kept_transports_win_over_cached_infohashes(monkeypatch, tmp_path):
     assert r.infohash_of(A) == Transport(raw).infohash.hex()
     assert r.infohash_of(B) == "1" * 40
     r.save_cache()  # and the cache file now holds the right one
+    state.join()
     assert A in (tmp_path / "infohashes.json").read_text()
     assert "0" * 40 not in (tmp_path / "infohashes.json").read_text()

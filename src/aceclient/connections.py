@@ -12,11 +12,12 @@ import string
 import time
 
 from . import collect
-from .config import cfg, state_path, write_atomic
+from .config import cfg, state_path
 from .listen import listener
 from .net import addr_of, hostport
 from .peer import Closed, Duplicate
 from .trackers import announce, usable
+from .writer import keep
 
 log = logging.getLogger("ace")
 
@@ -157,10 +158,7 @@ class Connections:
         while len(peers) > cfg.peers.remember_channels:
             del peers[next(iter(peers))]
         if path := state_path("peers.json"):
-            try:
-                write_atomic(path, json.dumps(peers).encode())
-            except OSError as e:
-                log.warning("can't keep good peers in %s: %r", path, e)
+            keep(path, json.dumps(peers).encode(), "good peers")
 
     def reconnect(self, peers, now):
         for p in peers:

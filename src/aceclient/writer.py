@@ -1,12 +1,16 @@
 """A thread that writes to disk for the event loop, in the order asked: a slow
 disk (a folder shared into a VM over 9p, say) never holds up the video. Used by
-[collect] and by recordings (log.record)."""
+[collect], by recordings (log.record), and for the small state files (keep())."""
 
+import atexit
 import logging
 import queue
 import threading
 
+from .config import write_atomic
+
 log = logging.getLogger("ace")
+FLUSH_AT_EXIT = 5.0  # seconds each writer gets to finish when aceclient stops
 
 
 class Writer:
@@ -17,6 +21,7 @@ class Writer:
         self.lock = threading.Lock()
         self.queue = queue.Queue()
         self.thread = None  # started with the first write
+        atexit.register(self.flush, FLUSH_AT_EXIT)  # its thread dies with the process
 
     def put(self, job, size=1):
         """job() run in the thread, after what was put before it; False, and not
@@ -46,6 +51,30 @@ class Writer:
                     self.waiting -= size
                 self.queue.task_done()
 
+    def flush(self, timeout):
+        """Wait, up to timeout seconds, for what was put so far to be written."""
+        if self.thread is not None:
+            done = threading.Event()
+            self.put(done.set, 0)
+            done.wait(timeout)
+
     def join(self):
         """Wait until everything put so far is written (tests, mostly)."""
         self.queue.join()
+
+
+# the small state files (peers.json, unknown.json, the id cache): each write is
+# the whole file, so with too many waiting, one left out is made up by the next
+state = Writer("state", 100)
+
+
+def keep(path, data, what):
+    """write_atomic(path, data) by the state thread; failing is a warning."""
+
+    def job():
+        try:
+            write_atomic(path, data)
+        except OSError as e:
+            log.warning("can't keep %s in %s: %r", what, path, e)
+
+    state.put(job)

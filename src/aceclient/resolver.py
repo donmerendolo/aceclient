@@ -14,13 +14,14 @@ import os
 import threading
 import time
 
-from .config import ago, cfg, state_path, write_atomic
+from .config import ago, cfg, state_path
 from .transport import (
     Transport,
     UnknownContentId,
     have_transport,
     transport_for,
 )
+from .writer import keep
 
 log = logging.getLogger("ace")
 
@@ -85,11 +86,8 @@ class Resolver:
         resolved = {cid: ih for cid, (ih, _) in self.infohashes.items() if ih}
         if not path or len(resolved) == self.saved:
             return
-        try:
-            write_atomic(path, json.dumps(resolved).encode())
-            self.saved = len(resolved)
-        except OSError as e:
-            log.warning("can't write the id cache %s: %r", path, e)
+        keep(path, json.dumps(resolved).encode(), "the resolved ids")
+        self.saved = len(resolved)
 
     def unknown_file(self):
         path = cache_file()
@@ -134,10 +132,7 @@ class Resolver:
             self.unknown[cid] = [n, time.time() + wait]
             data = json.dumps(self.unknown).encode()
         if path := self.unknown_file():
-            try:
-                write_atomic(path, data)
-            except OSError as e:
-                log.warning("can't keep the unknown ids in %s: %r", path, e)
+            keep(path, data, "the unknown ids")
         return wait
 
     def is_unknown(self, cid):
