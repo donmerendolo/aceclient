@@ -4,6 +4,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-12
+
 ### Añadido
 
 - `[collect]` guarda también quién origina los avisos que los peers se reenvían por el swarm (BROADCAST_V2). El de la última pieza viene del emisor y lleva su dirección: sirve para ver si esa dirección aporta algo que no den ya los trackers y PEX.
