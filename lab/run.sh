@@ -109,11 +109,17 @@ start_emitter() {
 }
 
 # aceclient on the published channel for SECS seconds: aceclient SECS OUT [options]
+# ANNOUNCE_EVERY=S announces every S seconds instead of aceclient's own pace
 aceclient() {
 	local secs=$1 out=$2
 	shift 2
-	(cd "$REPO" && timeout "$secs" uv run -q --frozen aceclient "$@" "$ACELIVE" -o "$out" -v \
-		>"$RUN/aceclient.log" 2>&1)
+	(cd "$REPO" && timeout "$secs" uv run -q --frozen python -c "
+import sys
+from aceclient import connections, main
+if '${ANNOUNCE_EVERY:-}':
+    connections.ANNOUNCE_EVERY = connections.ANNOUNCE_RETRY = float('$ANNOUNCE_EVERY')
+sys.argv[0] = 'aceclient'
+main()" "$@" "$ACELIVE" -o "$out" -v >"$RUN/aceclient.log" 2>&1)
 }
 
 # check a TS file against the test stream: at least MIN bytes, none off, no jump
@@ -175,8 +181,7 @@ official() {
 scenario_upload() {
 	start_emitter --hide-seeds-from "$CLI_PORT" || return 1
 	# announce often: it has to find the official client among the peers
-	printf '[trackers]\ninterval = 5.0\nretry_interval = 5.0\n' >"$RUN/aceclient.toml"
-	aceclient 120 /dev/null -c "$RUN/aceclient.toml" &
+	ANNOUNCE_EVERY=5 aceclient 120 /dev/null &
 	local ac=$!
 	sleep 12
 	official 45 || return 1
