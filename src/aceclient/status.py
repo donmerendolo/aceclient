@@ -11,7 +11,13 @@ import logging
 import time
 from importlib import resources
 
-from .config import cfg
+# /status: log lines kept per channel, closed channels still shown, how often
+# the page refreshes, and how long a peer that left stays listed, dimmed (the
+# rows below don't move at once, and you see who left), in seconds
+EVENTS = 200
+CLOSED = 10
+REFRESH = 1.0
+GONE = 30.0
 
 current = contextvars.ContextVar("channel", default=None)
 records = {}  # content id -> Record: the open channels and the last closed ones
@@ -22,7 +28,7 @@ class Record:
         self.cid, self.name = t.content_id, t.name.strip()
         self.ids = [t.content_id]  # and any other content id of the same stream
         self.opened, self.closed, self.end = time.time(), None, None
-        self.events = collections.deque(maxlen=max(1, cfg.server.status_events))
+        self.events = collections.deque(maxlen=EVENTS)
         self.swarm = self.out = None  # set once they exist
         self.recorder = None  # its recording (record.Recorder), if asked for
         self.last = {}  # its figures when it closed: still shown, greyed out
@@ -36,7 +42,7 @@ class Record:
         closed = sorted(
             (r for r in records.values() if r.closed), key=lambda r: r.closed
         )
-        for r in closed[: max(0, len(closed) - cfg.server.status_closed)]:
+        for r in closed[: max(0, len(closed) - CLOSED)]:
             del records[r.cid]
 
     def view(self, now):
@@ -103,8 +109,8 @@ def view():
     )
     return {
         "now": time.time(),  # the page tells old from new by this clock, not its own
-        "refresh": cfg.server.status_refresh,
-        "gone_for": cfg.server.status_gone,
+        "refresh": REFRESH,
+        "gone_for": GONE,
         "channels": [r.view(now) for r in rs],
     }
 

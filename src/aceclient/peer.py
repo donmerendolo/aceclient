@@ -16,6 +16,20 @@ from .net import source
 
 log = logging.getLogger("ace")
 
+CONNECT_TIMEOUT = 4.0
+# TCP up but no handshake for this long: give up. Real peers answer in well
+# under a second; some VPNs accept connections to unreachable peers themselves
+HANDSHAKE_TIMEOUT = 5.0
+READ_TIMEOUT = 120.0  # a peer that sends nothing this long is dropped
+KEEPALIVE = 30.0  # seconds between keep-alives we send
+MAX_INFLIGHT = 50  # chunk requests outstanding per peer; the engine uses 50
+RATE_WINDOW = 5.0  # seconds a peer's delivery speed is measured over
+# what a peer may send: limits on its data (everything from outside is hostile)
+MAX_MESSAGE = 1 << 21  # bytes
+MAX_BITFIELD = 1 << 16  # pieces it may say it has (BITFIELD and HAVE)
+MIN_PING_INTERVAL = 5.0  # peers PING every ~10 s; more often is abuse
+MAX_REQUESTS = 256  # chunk requests it may have queued with us
+
 PROTOCOL = b"AceStreamProtocol"
 HEADER_LEN = 1 + len(PROTOCOL) + 8 + 20  # + reserved bytes and infohash
 HANDSHAKE_LEN = HEADER_LEN + 20  # + peer id
@@ -98,7 +112,7 @@ class Peer:
         self.seen = collections.Counter()  # message ids received, for diagnostics
         self.origins = set()  # BROADCAST_V2 originators (and kinds) it passed on
         self.started = time.monotonic()  # connection attempt began
-        self.last_ping = -cfg.peers.min_ping_interval
+        self.last_ping = -MIN_PING_INTERVAL
         self.tcp_at = None  # when the TCP connection was up
         self.since = None  # when the handshake completed
         # uploading: we choke everyone until it asks (INTERESTED) and gets a slot
@@ -112,7 +126,7 @@ class Peer:
         self.deliveries = collections.deque()  # (time, bytes) of chunks it sent us
         self.last_rate = None  # its speed when last measured (see rate)
         self.slow = 0  # pieces in a row it was too slow with (timed out, beaten)
-        self.inflight_cap = cfg.peers.max_inflight  # chunk requests out, set by speed
+        self.inflight_cap = MAX_INFLIGHT  # chunk requests out, set by speed
         self.made_at = None  # when the source made the last piece it sent us
 
     @property
@@ -138,7 +152,7 @@ class Peer:
         while it had something to deliver. None: unknown (it never delivered, and
         hasn't been asked for long). An idle peer isn't slow: it keeps the speed it
         last showed. One asked for a whole window that delivered nothing is 0."""
-        window = cfg.peers.rate_window
+        window = RATE_WINDOW
         while self.deliveries and now - self.deliveries[0][0] > window:
             self.deliveries.popleft()
         if not self.deliveries:
@@ -182,7 +196,7 @@ class Peer:
             via = source() if cfg.vpn.peers else None
             reader, self.writer = await asyncio.wait_for(
                 asyncio.open_connection(*self.addr, local_addr=via),
-                cfg.peers.connect_timeout,
+                CONNECT_TIMEOUT,
             )
         self.tcp_at = time.monotonic()
         rec = getattr(sw, "recorder", None)
@@ -200,12 +214,10 @@ class Peer:
             self.send(EXTEND, b"\x00" + sw.handshake(self.addr[0]))
             self.send(INTERESTED)
             if incoming:
-                hs += await asyncio.wait_for(
-                    reader.readexactly(20), cfg.peers.handshake_timeout
-                )
+                hs += await asyncio.wait_for(reader.readexactly(20), HANDSHAKE_TIMEOUT)
             else:
                 hs = await asyncio.wait_for(
-                    reader.readexactly(HANDSHAKE_LEN), cfg.peers.handshake_timeout
+                    reader.readexactly(HANDSHAKE_LEN), HANDSHAKE_TIMEOUT
                 )
             if rec:
                 rec.wire(self.addr, "in", hs, kind="handshake")
@@ -232,11 +244,9 @@ class Peer:
                 while True:
                     (n,) = struct.unpack(
                         ">I",
-                        await asyncio.wait_for(
-                            reader.readexactly(4), cfg.peers.read_timeout
-                        ),
+                        await asyncio.wait_for(reader.readexactly(4), READ_TIMEOUT),
                     )
-                    if n > cfg.peers.max_message:
+                    if n > MAX_MESSAGE:
                         raise ConnectionError(f"oversized message ({n} bytes)")
                     if n and self.on_message(await reader.readexactly(n)):
                         sw.schedule()
@@ -278,7 +288,7 @@ class Peer:
 
     async def keepalive(self):
         while True:
-            await asyncio.sleep(cfg.peers.keepalive)
+            await asyncio.sleep(KEEPALIVE)
             if not self.writer.transport.is_closing():
                 self.writer.write(bytes(4))
 
@@ -353,7 +363,7 @@ class Peer:
             self.pump()
             return done
         if k == HAVE:
-            if len(self.have) < cfg.peers.max_bitfield:  # else a flood fills memory
+            if len(self.have) < MAX_BITFIELD:  # else a flood fills memory
                 self.have.add(struct.unpack(">Q", m[1:9])[0])
         elif k == LOST:  # never ask for these again
             for i in range(1, len(m) - 7, 8):
@@ -361,7 +371,7 @@ class Peer:
         elif k == BITFIELD:
             first, count = struct.unpack(">QI", m[1:13])
             bits = m[13:]
-            if count > len(bits) * 8 or count > cfg.peers.max_bitfield - len(self.have):
+            if count > len(bits) * 8 or count > MAX_BITFIELD - len(self.have):
                 return False  # malformed or absurd: ignore rather than drop the peer
             self.have.update(
                 first + i for i in range(count) if bits[i >> 3] & (0x80 >> (i & 7))
@@ -386,7 +396,7 @@ class Peer:
                 if w is None or w.transport.get_write_buffer_size() < 1 << 20:
                     self.send(LOST, struct.pack(">Q", idx))
             elif (
-                len(self.uploads) < cfg.upload.max_requests
+                len(self.uploads) < MAX_REQUESTS
                 and self.swarm.upload.chunk(idx, chunk) is not None
             ):
                 self.uploads.append((idx, chunk))
@@ -404,7 +414,7 @@ class Peer:
             if size > max(8 * self.swarm.t.bitrate, 1 << 20):
                 raise ConnectionError(f"absurd PING size {size}")
             now = time.monotonic()
-            if now - self.last_ping < cfg.peers.min_ping_interval:
+            if now - self.last_ping < MIN_PING_INTERVAL:
                 raise ConnectionError("PINGs too often")
             self.last_ping = now
             self.send(PONG, m[1:9] + bytes(size))
@@ -424,7 +434,7 @@ class Peer:
         self.pump()
 
     def pump(self):
-        cap = min(self.inflight_cap, cfg.peers.max_inflight)
+        cap = min(self.inflight_cap, MAX_INFLIGHT)
         while self.queue and len(self.inflight) < cap:
             req = self.queue.popleft()
             if req[0] in self.pending:

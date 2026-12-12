@@ -22,11 +22,22 @@ from .net import hostport
 from .pace import Pace
 from .peer import Peer
 from .schedule import Pieces
-from .stall import Stalls
+from .stall import RESYNC, Stalls
 from .transport import ENGINE_CODE
 from .upload import Uploads, rate
 
 log = logging.getLogger("ace")
+
+# seconds a peer's newest piece may be behind the newest one it says exists;
+# further, it is watching in time shift: still downloaded from, but not used to
+# tell where the live edge is; and counted again once back under LAGGING_BACK
+LAGGING = 60.0
+LAGGING_BACK = 45.0
+EDGE_OUTLIER = 30.0  # ignore HAVE claims this many seconds beyond most peers'
+PACE_WAIT = 3.0  # seconds the first video may wait for the pace to be measured
+STALL_SKIP = 6.0  # a piece nobody has is skipped after this long
+STATUS_EVERY = 30.0  # seconds between a channel's status lines (info)
+NO_PEERS_ROUNDS = 1  # tracker rounds after which, with no peer ever, give up
 
 # MYINFO keys, named after the official engine's getters for them (see docs/protocolo.md)
 MYINFO_KEYS = dict(
@@ -290,9 +301,9 @@ class Swarm:
         behind = lag * self.pace.secs() if lag is not None else 0.0
         # two thresholds, so a peer hovering around one doesn't flip in and out
         if p.lagging:
-            p.lagging = behind > cfg.peers.lagging_back
+            p.lagging = behind > LAGGING_BACK
             return p.lagging
-        if behind <= cfg.peers.lagging:
+        if behind <= LAGGING:
             return False
         p.lagging = True
         if not p.said_lagging:
@@ -323,7 +334,7 @@ class Swarm:
         tops = sorted(
             max(p.have) for p in [p for p in peers if not self.lagging(p)] or peers
         )
-        outlier = math.ceil(cfg.peers.edge_outlier / self.pace.secs())
+        outlier = math.ceil(EDGE_OUTLIER / self.pace.secs())
         return max(t for t in tops if t <= tops[len(tops) // 2] + outlier)
 
     def skip_repeat(self, secs, ends):
@@ -412,7 +423,7 @@ class Swarm:
         pacing = (
             self.phase is Phase.BUFFERING
             and self.pace.piece_secs is None
-            and now - self.opened_at < cfg.stream.pace_wait
+            and now - self.opened_at < PACE_WAIT
         )
         while self.pieces.next in self.pieces.done and not pacing:
             if why := self.not_live(peers):
@@ -454,7 +465,7 @@ class Swarm:
                     for i in range(self.pieces.next + 1, newest + 1)
                     if i in self.pieces.done or available(i)
                 ]
-                if later and now - self.stall_since > cfg.stream.stall_skip:
+                if later and now - self.stall_since > STALL_SKIP:
                     log.warning(
                         "piece %d unavailable, skipping to %d",
                         self.pieces.next,
@@ -472,7 +483,7 @@ class Swarm:
                 # counted from when the live edge last resumed: after the emitter
                 # stood still, what it sends when it resumes is worth waiting for
                 waited = now - max(self.progress_at, self.edge_resumed_at)
-                if waited <= cfg.stream.stall_resync:
+                if waited <= RESYNC:
                     return self.pieces.request_missing(peers, newest, now)
                 target = max(self.pieces.next + 1, newest - behind)
                 log.warning(
@@ -521,7 +532,7 @@ class Swarm:
             self.top_rate = max(self.top_rate, rate(self.rates))
             self.upload.sample(now)
             self.upload.rechoke()
-            if now - self.stats_at >= cfg.log.status_every:
+            if now - self.stats_at >= STATUS_EVERY:
                 self.stats(now)
                 self.log_peers(now, logging.DEBUG)
                 self.peers.remember()
@@ -683,7 +694,7 @@ class Swarm:
             # and Dispatcharr can only switch to another source if we hang up
             return f"the stream has only repeated itself for {secs:.0f}s ({state})"
         if (
-            self.peers.rounds >= cfg.trackers.no_peers_rounds
+            self.peers.rounds >= NO_PEERS_ROUNDS
             and listener.port is None  # else peers may still connect to us
             and not self.peers.answered
             and not self.connected

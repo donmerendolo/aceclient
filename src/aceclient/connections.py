@@ -21,6 +21,14 @@ from .writer import keep
 
 log = logging.getLogger("ace")
 
+THREADS = 16  # announce threads for all channels (a dead tracker blocks one 10 s)
+MAX_CONNECTING = 60  # connection attempts in flight
+REMEMBER = 8  # good peers kept per channel (peers.json), tried first
+REMEMBER_CHANNELS = 500  # channels peers.json keeps peers for
+REJOIN_EVERY = 3.0  # retry interval for peers we hung up on to reconnect
+RETRY_AFTER = 30.0  # wait before retrying a peer that failed, doubled each time
+MAX_RETRY_WAIT = 600.0  # up to this
+
 MAX_PEXED = 1000  # peers known through PEX at most: they come from anyone
 BAN = 600.0  # seconds a peer that sent bad data is kept away (the engine: 300-600)
 # Cloudflare's (ARIN: CLOUDFLARENET) but not its published CDN ranges: WARP's
@@ -37,9 +45,7 @@ def announce_pool():
     so a dozen dead ones can't hold up opening channels or serving playlists."""
     global _announce_pool
     if _announce_pool is None:
-        _announce_pool = concurrent.futures.ThreadPoolExecutor(
-            cfg.trackers.threads, "announce"
-        )
+        _announce_pool = concurrent.futures.ThreadPoolExecutor(THREADS, "announce")
     return _announce_pool
 
 
@@ -120,7 +126,7 @@ class Connections:
         established = self.established()
         slots = min(
             cfg.peers.max_peers - established,
-            cfg.peers.max_connecting - (len(self.connected) - established),
+            MAX_CONNECTING - (len(self.connected) - established),
         )
         for addr in idle[: max(0, slots)]:
             self.spawn(self.connect(addr))
@@ -154,8 +160,8 @@ class Connections:
         key, peers = self.t.infohash.hex(), good_peers()
         new = [hostport(p.addr) for p in best]
         old = [a for a in peers.pop(key, []) if a not in new]
-        peers[key] = (new + old)[: cfg.peers.remember]  # last written goes last
-        while len(peers) > cfg.peers.remember_channels:
+        peers[key] = (new + old)[:REMEMBER]  # last written goes last
+        while len(peers) > REMEMBER_CHANNELS:
             del peers[next(iter(peers))]
         if path := state_path("peers.json"):
             keep(path, json.dumps(peers).encode(), "good peers")
@@ -239,9 +245,9 @@ class Connections:
         """Peers that never answer are retried less and less often; peers we just
         hung up on to reconnect are retried every few seconds for a while."""
         if time.monotonic() < self.rejoin.get(addr, 0):
-            return cfg.peers.rejoin_every
+            return REJOIN_EVERY
         n = self.fails.get(addr, 1)
-        return min(cfg.peers.retry_after * 2 ** (n - 1), cfg.peers.max_retry_wait)
+        return min(RETRY_AFTER * 2 ** (n - 1), MAX_RETRY_WAIT)
 
     def from_pex(self, sender, peers):
         """The peers another peer is connected to (PEERS). Filtered as a tracker's

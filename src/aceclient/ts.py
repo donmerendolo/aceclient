@@ -231,7 +231,7 @@ class Timeline:
     def __init__(
         self,
         skip_repeats=True,
-        memory=300.0,
+        memory=60.0,
         gap=5.0,
         apart=3.0,
         skip_ahead=None,

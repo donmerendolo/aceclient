@@ -3,6 +3,7 @@ from types import SimpleNamespace
 
 import fake
 
+from aceclient import schedule
 from aceclient.config import cfg
 from aceclient.schedule import Pieces
 
@@ -64,11 +65,11 @@ def test_unmeasured_peers_get_a_chance():
     known, new = FakePeer("known", 300_000), FakePeer("new", None)
     s = pieces([known, new])
     s.request_missing([known, new], 129, now=1.0)
-    assert len(new.pending) == cfg.peers.min_pieces
+    assert len(new.pending) == schedule.MIN_PIECES
 
 
 def test_a_peer_too_slow_again_and_again_is_hung_up_on(monkeypatch):
-    monkeypatch.setattr(cfg.peers, "kick_slow", 3)
+    monkeypatch.setattr(schedule, "KICK_SLOW", 3)
     slow, good = FakePeer("slow", 1_000), FakePeer("good", 900_000)
     s = pieces([slow, good])
     for _ in range(3):
@@ -110,7 +111,7 @@ def test_the_emitter_is_never_hung_up_on_for_being_slow():
     for p, got in ((emitter, 900), (fast, 500), (slow, 10)):
         p.since, p.got_bytes = 0.0, got
     s = pieces([emitter, fast, slow])
-    emitter.slow = cfg.peers.kick_slow
+    emitter.slow = schedule.KICK_SLOW
     s.too_slow(emitter)
     assert not emitter.closed
 
@@ -125,7 +126,7 @@ def test_a_piece_late_on_two_peers_is_asked_of_a_third():
 
 def test_the_window_covers_the_cushion_at_the_measured_pace():
     s = pieces([])
-    want = cfg.stream.start_behind + cfg.peers.backlog
+    want = cfg.stream.start_behind + schedule.BACKLOG
     s.secs = lambda: 0.4  # short pieces: more of them
     assert s.window() == math.ceil(want / 0.4)
     s.secs = lambda: 2.0

@@ -80,9 +80,8 @@ def run_transports(monkeypatch, fake, listed):
     fake.enough() says the test has seen enough. Asked here, in the event loop,
     between steps: not from the thread the fake runs in, which would stop it
     before keep_transports has handled what the fake returned or raised."""
-    from aceclient.config import cfg
 
-    monkeypatch.setattr(cfg.playlists, "transport_every", 0.001)
+    monkeypatch.setattr(res, "TRANSPORT_EVERY", 0.001)
     res.resolver.lists = {"l": {cid: f"Channel {cid[0]}" for cid in listed}}
     res.resolver.failures, res.resolver.said = 0, None
     fetched = set()
@@ -179,7 +178,7 @@ def test_lists_can_be_read_while_transports_are_fetched(monkeypatch):
 def test_fetching_transports_survives_a_bug(monkeypatch, caplog):
     from aceclient.config import cfg
 
-    monkeypatch.setattr(cfg.playlists, "transport_every", 0.001)
+    monkeypatch.setattr(res, "TRANSPORT_EVERY", 0.001)
     monkeypatch.setattr(cfg.playlists, "keep_transports", True)
     r = res.Resolver()
     calls = []
@@ -205,7 +204,6 @@ def test_fetching_transports_survives_a_bug(monkeypatch, caplog):
 
 
 def test_unknown_ids_are_asked_again_less_and_less(monkeypatch):
-    from aceclient.config import cfg
 
     clock = [1e9]
     monkeypatch.setattr(res.time, "time", lambda: clock[0])
@@ -216,7 +214,7 @@ def test_unknown_ids_are_asked_again_less_and_less(monkeypatch):
         clock[0] += waits[-1] + 1
     h = 3600
     assert waits == [6 * h, 12 * h, 24 * h, 48 * h, 96 * h, 7 * 24 * h, 7 * 24 * h]
-    assert waits[-1] == cfg.playlists.unknown_max_wait
+    assert waits[-1] == res.UNKNOWN_MAX_WAIT
     assert not r.is_unknown(A) and r.cached(A) == (False, None)  # its time came
 
 
@@ -268,12 +266,11 @@ def test_transport_files_wait_for_ids_the_lists_are_resolving(monkeypatch):
 
 
 def test_one_backoff_for_the_lists_and_the_transport_files(monkeypatch):
-    from aceclient.config import cfg
 
     clock = [100.0]
     monkeypatch.setattr(res.time, "monotonic", lambda: clock[0])
-    monkeypatch.setattr(cfg.playlists, "outage_backoff", 60.0)
-    monkeypatch.setattr(cfg.playlists, "outage_max_wait", 900.0)
+    monkeypatch.setattr(res, "OUTAGE_BACKOFF", 60.0)
+    monkeypatch.setattr(res, "OUTAGE_MAX_WAIT", 900.0)
     r = res.resolver
     pauses = []
     for _ in range(6):  # failing, whichever asks
@@ -299,9 +296,8 @@ def test_a_wait_asked_for_is_what_is_waited(monkeypatch):
 @pytest.mark.parametrize("asked", ["inf", "99999999"])
 def test_a_wait_asked_for_is_capped(monkeypatch, asked):
     # one answer must not stop resolving for good (the servers are plain HTTP)
-    from aceclient.config import cfg
 
-    monkeypatch.setattr(cfg.playlists, "outage_max_wait", 900.0)
+    monkeypatch.setattr(res, "OUTAGE_MAX_WAIT", 900.0)
     pause = res.resolver.outage(ResolveFailed("busy", retry_after=float(asked)))
     assert pause == 900.0
 

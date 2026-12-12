@@ -7,8 +7,9 @@ import struct
 import urllib.parse
 
 from .bencode import bdecode
-from .config import cfg
 from .net import http_get, udp_socket
+
+UDP_TIMEOUTS = (2.0, 3.0)  # seconds per try of a UDP announce
 
 
 def announce(url, infohash, peer_id, port, raw=None):
@@ -67,9 +68,7 @@ def announce_http(url, infohash, peer_id, port):
             "no_peer_id": 1,
         }
     )
-    d = bdecode(
-        http_get(url + ("&" if "?" in url else "?") + q, sum(cfg.trackers.timeouts))
-    )
+    d = bdecode(http_get(url + ("&" if "?" in url else "?") + q, sum(UDP_TIMEOUTS)))
     peers = d.get(b"peers", b"")
     if isinstance(peers, list):
         return [(p[b"ip"].decode(errors="replace"), p[b"port"]) for p in peers]
@@ -85,7 +84,7 @@ def announce_http(url, infohash, peer_id, port):
 def udp_call(s, url, header, body=b""):
     """A BEP 15 round trip on s, retransmitted on loss: the answer."""
     tid = random.getrandbits(32)
-    for timeout in cfg.trackers.timeouts:
+    for timeout in UDP_TIMEOUTS:
         s.settimeout(timeout)
         s.send(header + struct.pack(">I", tid) + body)
         try:

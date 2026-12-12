@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import fake
 import pytest
 
-from aceclient import collect
+from aceclient import collect, swarm
 from aceclient.bencode import bdecode, bencode
 from aceclient.config import cfg
 from aceclient.peer import EXTEND, PIECE, Peer
@@ -133,7 +133,7 @@ def test_a_piece_nobody_has_is_skipped_after_a_while():
     p.have.discard(gone)
     s.schedule()
     assert s.pieces.next == gone  # not yet
-    s.stall_since -= cfg.stream.stall_skip + 1
+    s.stall_since -= swarm.STALL_SKIP + 1
     s.schedule()
     assert s.pieces.next == gone + 1
 
@@ -147,7 +147,7 @@ def test_the_output_is_told_of_a_jump_before_what_follows_it():
     gone = s.pieces.next
     p.have.discard(gone)
     s.schedule()
-    s.stall_since -= cfg.stream.stall_skip + 1
+    s.stall_since -= swarm.STALL_SKIP + 1
     s.schedule()  # skips to gone + 1
     s.pieces.done[gone + 1] = s.pieces.done[gone + 2] = b"v" * T.content_len
     s.schedule()
@@ -158,7 +158,7 @@ def test_no_progress_for_long_resyncs_near_the_edge():
     s, p, _ = playing_swarm(range(1000, 1100))
     s.pieces.next = 1050  # far behind, after a long stall
     p.have.update(range(1000, 1100))  # and offered
-    s.progress_at -= cfg.stream.stall_resync + 1  # offered, but nothing arrives
+    s.progress_at -= swarm.RESYNC + 1  # offered, but nothing arrives
     s.edge_resumed_at = s.progress_at
     s.schedule()
     assert s.pieces.next == 1099 - int(cfg.stream.start_behind)
@@ -229,7 +229,7 @@ def test_once_playing_a_numbering_with_only_time_shift_is_never_switched_to():
     s, p, _ = playing_swarm(range(1000, 1100))
     p.have = set(range(10, 110))  # a numbering of old video only
     p.info[b"r"] = 109 + 86400
-    s.progress_at -= cfg.stream.stall_resync + 1  # ours stalled
+    s.progress_at -= swarm.RESYNC + 1  # ours stalled
     playing = s.pieces.next
     s.schedule()
     assert s.pieces.next == playing  # stays, stalled: better than old video

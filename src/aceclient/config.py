@@ -25,14 +25,6 @@ class Server:
     bind: str = "127.0.0.1"
     require_listed: bool = False  # 503 at once for channels missing from Ace's index
     idle_close: float = 30.0  # keep downloading this long after the last viewer leaves
-    # /status: log lines kept per channel, closed channels still shown, and how
-    # often the page refreshes (seconds)
-    status_events: int = 200
-    status_closed: int = 10
-    status_refresh: float = 2.0
-    # seconds a peer that left stays listed, dimmed, in /status: the rows below
-    # don't move at once, and you see who left
-    status_gone: float = 30.0
 
 
 @dataclass
@@ -45,9 +37,6 @@ class Stream:
     start_behind: float = 30.0
     start_deadline: float = 20.0  # no video this long after opening: give up (503)
     dead_after: float = 60.0  # no video for this long once playing: channel is dead
-    stall_skip: float = 6.0  # skip a piece nobody has after this long
-    # no progress at all for this long: jump ahead, start_behind from the edge
-    stall_resync: float = 15.0
     # seconds of video a viewer may have waiting before it's dropped; one that
     # reads nothing for dead_after seconds is dropped too
     viewer_backlog: float = 120.0
@@ -55,105 +44,29 @@ class Stream:
     # new (waiting for it, if not sent yet and the cushion runs out); false: pass
     # them on, only log them
     skip_repeats: bool = True
-    # seconds of stream sent remembered, for repeats (they went 15-27 s back)
-    repeat_memory: float = 60.0
-    timestamp_gap: float = 5.0  # timestamps jumping ahead more than this: logged
-    # audio timestamps this many seconds from the video's: logged (the stream
-    # has audio from one moment and video from another)
-    av_apart: float = 3.0
-    keyframe_wait: float = 2.0  # seconds after the first data to wait for a keyframe
-    # data a viewer may wait on before its first byte; and looked through for a
-    # keyframe after a jump
-    max_start_bytes: int = 1 << 24
-    pace_span: float = 2.0  # seconds of stream timestamps needed to measure the pace
-    # the pace is measured all along, over this many seconds of the source's own
-    # clock: total time over pieces made, so a burst (a source catching up) and
-    # the pause before it average out instead of setting it for good
-    pace_window: float = 60.0
     # pieces the source made longer ago than this (by its clock and ours) are
     # not live video: not played (peers keeping an old stretch, a channel that
     # is off). Rests on the emitter's clock being right (the one measured was
     # within 0.1 s; the stamp isn't signed either). 0: no limit
     max_age: float = 600.0
-    pace_wait: float = 3.0  # seconds the first video may wait for that measurement
-    stall_min: float = 2.0  # output gaps shorter than this (or 3 pieces) are jitter
-    # seconds after reconnecting in which a jump of the edge means stale connections
-    reconnect_window: float = 5.0
-    # live edge stuck on every peer: reconnect to this many first (the ones we
-    # get most from); only if they come back further on are the rest reconnected
-    reconnect_probe: int = 2
 
 
 @dataclass
 class Peers:
     extra: list[str] = field(default_factory=list)  # "host:port" tried on every channel
     max_peers: int = 20  # established connections
-    max_connecting: int = 60  # connection attempts in flight
-    connect_timeout: float = 4.0
-    # TCP up but no handshake for this long: give up. Real peers answer in well
-    # under a second; some VPNs accept connections to unreachable peers themselves
-    handshake_timeout: float = 5.0
-    retry_after: float = 30.0  # wait before retrying a peer that failed
-    max_inflight: int = 50  # chunk requests outstanding per peer; the engine uses 50
-    request_timeout: float = 10.0  # give a requested piece to someone else after this
-    # how pieces are shared out, as the official engine does: each peer gets
-    # pieces in proportion to how fast it has been delivering lately
-    rate_window: float = 5.0  # seconds a peer's delivery speed is measured over
-    # seconds of a peer's speed kept requested from it. Enough to cover the time
-    # a request takes to come back (well under a second); more only leaves pieces
-    # stuck on a peer that slows down, and its HAVEs behind them
-    backlog: float = 2.0
-    min_pieces: int = 1  # pieces any peer may have requested (new ones included)
-    # chunk requests any peer may have out at once; past it, as many as it
-    # delivers in `backlog` seconds (up to max_inflight). What is still to come
-    # from a peer also delays its HAVE and MYINFO, which travel behind it
-    min_inflight: int = 2
-    # the piece due next, after urgent_min seconds, is asked of a second peer too
-    # (first in its queue) when what is left of it would take urgent_factor times
-    # longer on its peer than on the best other one, or it is taking that many
-    # times longer than its peer usually does; the later one is cancelled
-    urgent_factor: float = 2.0
-    urgent_min: float = 0.5
-    # a peer this many times too slow (timed out, or lost to another) in a row is
-    # hung up on, if others have pieces; 0: never
-    kick_slow: int = 10
-    rejoin_every: float = 3.0  # retry interval for peers we hung up on to reconnect
-    max_retry_wait: float = 600.0  # longest wait before retrying a silent peer
-    remember: int = 8  # good peers kept per channel (peers.json), tried first
-    remember_channels: int = 500  # channels peers.json keeps peers for
-    # seconds a peer's newest piece may be behind the newest one it says exists;
-    # further, it is watching in time shift: still downloaded from, but not used
-    # to tell where the live edge is
-    lagging: float = 60.0
-    lagging_back: float = 45.0  # and counted again once back under this many
-    edge_outlier: float = (
-        30.0  # ignore HAVE claims this many seconds beyond most peers'
-    )
-    max_message: int = 1 << 21  # largest peer message accepted, bytes
-    max_bitfield: int = 1 << 16  # pieces a peer may say it has (BITFIELD and HAVE)
-    min_ping_interval: float = 5.0  # peers PING every ~10 s; more often is abuse
-    max_incoming_handshakes: int = 64  # incoming connections still handshaking
-    keepalive: float = 30.0  # seconds between keep-alives we send
-    read_timeout: float = 120.0  # a peer that sends nothing this long is dropped
 
 
 @dataclass
 class Trackers:
     extra: list[str] = field(default_factory=list)  # announced on every channel
-    timeouts: list[float] = field(default_factory=lambda: [2.0, 3.0])  # per UDP try
     interval: float = 60.0  # between announce rounds while we have peers
     retry_interval: float = 15.0  # between rounds while we have none
-    # rounds after which, if no peer ever answered, the channel gives up
-    no_peers_rounds: int = 1
-    # announce threads shared by all channels (a dead tracker blocks one for up
-    # to 10 s); read at start
-    threads: int = 16
 
 
 @dataclass
 class Index:
     ttl: float = 300.0  # how long a downloaded copy of Ace's index is used
-    retry_after: float = 60.0  # after a failed download, wait this long to retry
 
 
 @dataclass
@@ -169,10 +82,6 @@ class Vpn:
     # local port incoming peers are forwarded to; 0: any free one. A fixed one
     # lets the firewall open just that port on the tunnel (see docs/vpn.md)
     listen_port: int = 0
-    # seconds a forwarded port is asked for; it is renewed at half of what the
-    # gateway grants (RFC 6886)
-    mapping_lifetime: int = 60
-    mapping_retry: float = 15.0  # after a failed request
 
 
 @dataclass
@@ -187,31 +96,14 @@ class Playlists:
     # true: only the channels in Ace's index. Off by default: the index leaves out
     # some live channels (whole providers), so it would drop them
     filter: bool = False
-    workers: int = 8  # content ids resolved in parallel the first time
-    # seconds before asking again about an id no server knew (or that isn't a
-    # live stream); twice as long after each such answer, up to unknown_max_wait.
-    # Kept across restarts, next to the resolved ids. Not about servers failing:
-    # that is outage_backoff
-    unknown_retry: float = 21600.0
-    unknown_max_wait: float = 604800.0
     # where resolved ids are kept across restarts; "" uses $STATE_DIRECTORY (set by
     # systemd's StateDirectory=) if there is one, else they live in memory only
     cache_file: str = ""
-    # the servers that resolve ids failing (no answer, errors): nothing is asked
-    # of them for a while, neither for the lists nor for transport files:
-    # outage_backoff seconds, twice as long after each failure in a row, up to
-    # outage_max_wait; from the start again once they answer. A server asking
-    # for a wait (Retry-After) gets it, up to outage_max_wait. Not about ids no server knows: that is
-    # unknown_retry
-    outage_backoff: float = 60.0
-    outage_max_wait: float = 900.0
     refresh_every: float = (
         600.0  # seconds between passes over the lists in the background
     )
     # fetch the transport file of every listed id, not only of the channels opened
     keep_transports: bool = True
-    # seconds between those requests (servers failing: see outage_backoff)
-    transport_every: float = 2.0
 
 
 @dataclass
@@ -221,21 +113,11 @@ class Upload:
     keep: float = 30.0
     slots: int = 4  # peers allowed to download from us at once
     max_rate: float = 0.0  # KB/s for all channels together; 0: no limit
-    max_requests: int = 256  # chunk requests a peer may have queued with us
-    # who gets the slots, as BitTornado's choker (method 1): those sending us the most right
-    # now (peers.rate_window), all slots but one; that one, and any left free, in
-    # turn among the rest, moving on every optimistic_every seconds, so newcomers
-    # get to show whether they give back. Slots are reconsidered every
-    # rechoke_every seconds (a free one is filled at once), not every second
-    rechoke_every: float = 10.0
-    optimistic_every: float = 30.0
-    min_rate: float = 1.0  # KB/s a peer must send us to be preferred
 
 
 @dataclass
 class Log:
     level: str = "warning"  # warning, info or debug
-    status_every: float = 30.0  # seconds between a channel's status lines (info)
     # channels to record for debugging, everything they do (docs/parones.md):
     # content ids or their start ("e8cd9088"), or "all". Read when a channel opens
     record: list[str] = field(default_factory=list)
@@ -305,7 +187,7 @@ def write_atomic(path, data):
         raise
 
 
-RESTART_ONLY = {"server.port", "server.bind", "trackers.threads"}
+RESTART_ONLY = {"server.port", "server.bind"}
 LEVELS = {"warning": logging.WARNING, "info": logging.INFO, "debug": logging.DEBUG}
 
 
@@ -328,6 +210,7 @@ def coerce(value, tp, name):
 
 
 # settings that are gone: in a config file, they are ignored with a warning
+INTERNAL = "now fixed in the code: an internal adjustment, not a choice"
 REMOVED = {
     "stream.output_backlog": "now stream.viewer_backlog, in seconds",
     "peers.window": "now as many pieces as start_behind + backlog seconds take",
@@ -344,14 +227,73 @@ REMOVED = {
     "peers.numbering_span": "peers are no longer grouped by piece numbering",
     "collect.peers": "a probe connects to peers as a channel does",
     "collect.listen": "a probe lasts until its piece or stream.start_deadline",
+    "stream.pace_span": INTERNAL,
+    "stream.pace_window": INTERNAL,
+    "stream.pace_wait": INTERNAL,
+    "stream.stall_min": INTERNAL,
+    "stream.reconnect_window": INTERNAL,
+    "stream.reconnect_probe": INTERNAL,
+    "stream.keyframe_wait": INTERNAL,
+    "stream.max_start_bytes": INTERNAL,
+    "stream.timestamp_gap": INTERNAL,
+    "stream.av_apart": INTERNAL,
+    "stream.repeat_memory": INTERNAL,
+    "stream.stall_skip": INTERNAL,
+    "stream.stall_resync": INTERNAL,
+    "peers.connect_timeout": INTERNAL,
+    "peers.handshake_timeout": INTERNAL,
+    "peers.retry_after": INTERNAL,
+    "peers.max_inflight": INTERNAL,
+    "peers.request_timeout": INTERNAL,
+    "peers.rate_window": INTERNAL,
+    "peers.backlog": INTERNAL,
+    "peers.min_pieces": INTERNAL,
+    "peers.min_inflight": INTERNAL,
+    "peers.urgent_factor": INTERNAL,
+    "peers.urgent_min": INTERNAL,
+    "peers.kick_slow": INTERNAL,
+    "peers.rejoin_every": INTERNAL,
+    "peers.max_retry_wait": INTERNAL,
+    "peers.lagging": INTERNAL,
+    "peers.lagging_back": INTERNAL,
+    "peers.edge_outlier": INTERNAL,
+    "peers.max_message": INTERNAL,
+    "peers.max_bitfield": INTERNAL,
+    "peers.min_ping_interval": INTERNAL,
+    "peers.max_incoming_handshakes": INTERNAL,
+    "peers.keepalive": INTERNAL,
+    "peers.read_timeout": INTERNAL,
+    "peers.max_connecting": INTERNAL,
+    "peers.remember": INTERNAL,
+    "peers.remember_channels": INTERNAL,
+    "trackers.timeouts": INTERNAL,
+    "trackers.no_peers_rounds": INTERNAL,
+    "trackers.threads": INTERNAL,
+    "index.retry_after": INTERNAL,
+    "vpn.mapping_lifetime": INTERNAL,
+    "vpn.mapping_retry": INTERNAL,
+    "playlists.workers": INTERNAL,
+    "playlists.transport_every": INTERNAL,
+    "playlists.unknown_retry": INTERNAL,
+    "playlists.unknown_max_wait": INTERNAL,
+    "playlists.outage_backoff": INTERNAL,
+    "playlists.outage_max_wait": INTERNAL,
+    "upload.max_requests": INTERNAL,
+    "upload.rechoke_every": INTERNAL,
+    "upload.optimistic_every": INTERNAL,
+    "upload.min_rate": INTERNAL,
+    "server.status_events": INTERNAL,
+    "server.status_closed": INTERNAL,
+    "server.status_refresh": INTERNAL,
+    "server.status_gone": INTERNAL,
+    "log.status_every": INTERNAL,
+    "playlists.transport_max_wait": INTERNAL,
 }
 
 
 # renamed keys: the old name still works (with a warning); prune_config.py
 # renames it in the file
-RENAMED = {
-    "playlists.transport_max_wait": "playlists.outage_max_wait",
-}
+RENAMED = {}
 
 
 def parse(data):
@@ -385,10 +327,8 @@ def validate(s):
         raise ValueError(f"log.level must be one of {', '.join(LEVELS)}")
     if s.vpn.port_forwarding and not s.vpn.source:
         raise ValueError("vpn.port_forwarding needs vpn.source (the tunnel address)")
-    if s.server.status_refresh <= 0:
-        raise ValueError("server.status_refresh must be > 0")
-    if s.playlists.transport_every <= 0 or s.playlists.refresh_every <= 0:
-        raise ValueError("playlists.transport_every and refresh_every must be > 0")
+    if s.playlists.refresh_every <= 0:
+        raise ValueError("playlists.refresh_every must be > 0")
     pattern = s.playlists.pattern
     if pattern and (
         pattern.count("{name}") != 1

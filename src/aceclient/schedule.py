@@ -8,6 +8,27 @@ from .config import cfg
 
 log = logging.getLogger("ace")
 
+# pieces are shared out as the official engine does: each peer gets pieces in
+# proportion to how fast it has been delivering lately. BACKLOG: seconds of a
+# peer's speed kept requested from it, enough to cover the time a request takes
+# to come back (well under a second); more only leaves pieces stuck on a peer
+# that slows down, and its HAVEs behind them
+BACKLOG = 2.0
+REQUEST_TIMEOUT = 10.0  # give a requested piece to someone else after this
+MIN_PIECES = 1  # pieces any peer may have requested (new ones included)
+# chunk requests any peer may have out at once; past it, as many as it delivers
+# in BACKLOG seconds (up to peer.MAX_INFLIGHT)
+MIN_INFLIGHT = 2
+# the piece due next, after URGENT_MIN seconds, is asked of a second peer too
+# when what is left of it would take URGENT_FACTOR times longer on its peer
+# than on the best other one, or it is taking that many times longer than its
+# peer usually does; the later one is cancelled
+URGENT_FACTOR = 2.0
+URGENT_MIN = 0.5
+# a peer this many times too slow in a row (timed out, or lost to another) is
+# hung up on, if others have pieces; 0: never
+KICK_SLOW = 10
+
 BAD_PIECES = 2  # pieces a peer is shown to have sent bad data in: hung up on
 
 
@@ -120,7 +141,7 @@ class Pieces:
         """Pieces ahead of the playhead we request: the cushion viewers start with
         (all asked for at once when a channel opens), plus what peers are asked
         to have in hand; as many pieces as that takes at the measured pace."""
-        secs = cfg.stream.start_behind + cfg.peers.backlog
+        secs = cfg.stream.start_behind + BACKLOG
         return max(1, math.ceil(secs / self.secs()))
 
     def request_missing(self, peers, newest, now):
@@ -132,7 +153,7 @@ class Pieces:
             for i, t0 in list(p.pending.items()):
                 if i < self.next:
                     p.forget(i, cancel=True)
-                elif now - t0 > cfg.peers.request_timeout:
+                elif now - t0 > REQUEST_TIMEOUT:
                     p.forget(i, cancel=True)
                     self.too_slow(p)
             for i in [i for i in p.have if i < self.next - window]:
@@ -153,8 +174,8 @@ class Pieces:
         def limit(p):
             r = rates[p]
             if r is None:
-                return cfg.peers.min_pieces
-            return max(cfg.peers.min_pieces, math.ceil(r * cfg.peers.backlog / piece))
+                return MIN_PIECES
+            return max(MIN_PIECES, math.ceil(r * BACKLOG / piece))
 
         def eta(p):  # seconds until it would have delivered one more piece
             return (len(p.pending) + 1) * piece / speed(p)
@@ -166,9 +187,7 @@ class Pieces:
         # official engine (2 + 4 s worth); unmeasured ones start at the minimum
         for p in peers:
             r = rates[p] or 0.0
-            p.inflight_cap = cfg.peers.min_inflight + math.ceil(
-                r * cfg.peers.backlog / self.t.chunk_len
-            )
+            p.inflight_cap = MIN_INFLIGHT + math.ceil(r * BACKLOG / self.t.chunk_len)
             p.pump()
 
         # the piece due next, late on its peer: ask another one too (priority,
@@ -191,8 +210,8 @@ class Pieces:
                 elsewhere = left / speed(best)
                 waited = now - holder.pending[i]
                 usual = self.urgent_after(holder, i)
-                if waited > cfg.peers.urgent_min and (
-                    there > cfg.peers.urgent_factor * elsewhere or waited > usual
+                if waited > URGENT_MIN and (
+                    there > URGENT_FACTOR * elsewhere or waited > usual
                 ):
                     log.debug(
                         "%s: piece %d late on %s:%d, asking %s:%d too",
@@ -228,12 +247,12 @@ class Pieces:
             usual = ahead * self.t.piece_len / r
         else:
             usual = self.secs()
-        return max(cfg.peers.urgent_min, cfg.peers.urgent_factor * usual)
+        return max(URGENT_MIN, URGENT_FACTOR * usual)
 
     def too_slow(self, p):
         """A piece timed out on it, or another peer delivered it first."""
         p.slow += 1
-        kick = cfg.peers.kick_slow
+        kick = KICK_SLOW
         if not kick or p.slow < kick or p.is_emitter or not p.writer:
             return
         others = [

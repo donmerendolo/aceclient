@@ -36,6 +36,7 @@ import time
 from types import SimpleNamespace
 
 from aceclient import peer as peer_mod
+from aceclient import schedule
 from aceclient.config import cfg
 from aceclient.peer import CANCEL, REQUEST, Peer
 from aceclient.schedule import Pieces
@@ -358,16 +359,17 @@ SCENARIOS = [
     ),
 ]
 
-# settings to compare: name -> {section.key: value}
+# the scheduler's constants to compare: name -> {name in schedule.py: value}
 VARIANTS = {
     "default": {},
-    "no urgent": {"peers.urgent_min": 1e9},
-    "urgent x1.5": {"peers.urgent_factor": 1.5},
-    "urgent x4": {"peers.urgent_factor": 4.0},
-    "backlog 4 (old)": {"peers.backlog": 4.0},
-    "backlog 8": {"peers.backlog": 8.0},
-    "never kick": {"peers.kick_slow": 0},
+    "no urgent": {"URGENT_MIN": 1e9},
+    "urgent x1.5": {"URGENT_FACTOR": 1.5},
+    "urgent x4": {"URGENT_FACTOR": 4.0},
+    "backlog 4 (old)": {"BACKLOG": 4.0},
+    "backlog 8": {"BACKLOG": 8.0},
+    "never kick": {"KICK_SLOW": 0},
 }
+CONSTANTS = {k: getattr(schedule, k) for v in VARIANTS.values() for k in v}
 
 
 def one(args):
@@ -375,9 +377,8 @@ def one(args):
     time.monotonic = clock  # the scheduler's clock (only in the worker processes)
     for section, values in DEFAULTS.items():  # a worker runs many variants
         setattr(cfg, section, dataclasses.replace(values))
-    for key, value in VARIANTS[variant].items():
-        section, name = key.split(".")
-        setattr(getattr(cfg, section), name, value)
+    for name, value in (CONSTANTS | VARIANTS[variant]).items():
+        setattr(schedule, name, value)
     return Sim(sc, seed, minutes).run()
 
 

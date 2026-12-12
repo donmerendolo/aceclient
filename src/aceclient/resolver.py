@@ -25,6 +25,19 @@ from .writer import keep
 
 log = logging.getLogger("ace")
 
+WORKERS = 8  # content ids resolved in parallel the first time
+# an id no server knew (or that isn't a live stream): asked about again after
+# this long, twice as long after each such answer, up to UNKNOWN_MAX_WAIT. Kept
+# across restarts, next to the resolved ids
+UNKNOWN_RETRY = 6 * 3600.0
+UNKNOWN_MAX_WAIT = 7 * 86400.0
+# the servers failing (no answer, errors): nothing is asked of them for
+# OUTAGE_BACKOFF, twice as long after each failure in a row, up to
+# OUTAGE_MAX_WAIT; a Retry-After is waited for, up to that too
+OUTAGE_BACKOFF = 60.0
+OUTAGE_MAX_WAIT = 900.0
+TRANSPORT_EVERY = 2.0  # seconds between fetching the transport files of the lists
+
 
 def cache_file():
     if cfg.playlists.cache_file:
@@ -37,7 +50,7 @@ class Resolver:
         self.infohashes = {}  # content id -> (infohash hex or None if unknown; when)
         self.loaded_from = None  # cache file already read into infohashes
         self.saved = 0  # resolved ids in the cache file
-        self.pool, self.pool_size = None, 0
+        self.pool = None  # the resolving threads, made when first needed
         self.inflight = {}  # content id -> Future of its resolution
         self.lock = threading.RLock()  # RLock: a finished future's callback runs now
         self.down_until = 0.0  # servers failing, or asking to wait: until then
@@ -126,8 +139,8 @@ class Resolver:
                 return until - time.time()
             n += 1
             wait = min(
-                cfg.playlists.unknown_retry * 2 ** (n - 1),
-                cfg.playlists.unknown_max_wait,
+                UNKNOWN_RETRY * 2 ** (n - 1),
+                UNKNOWN_MAX_WAIT,
             )
             self.unknown[cid] = [n, time.time() + wait]
             data = json.dumps(self.unknown).encode()
@@ -173,8 +186,8 @@ class Resolver:
             pause = min(
                 asked
                 if asked is not None
-                else cfg.playlists.outage_backoff * 2 ** (self.failures - 1),
-                cfg.playlists.outage_max_wait,
+                else OUTAGE_BACKOFF * 2 ** (self.failures - 1),
+                OUTAGE_MAX_WAIT,
             )
             self.pause(pause)
             return pause
@@ -213,13 +226,8 @@ class Resolver:
         meanwhile."""
         out, waiting = {}, {}
         with self.lock:
-            if self.pool_size != cfg.playlists.workers:
-                if self.pool:
-                    self.pool.shutdown(wait=False)
-                self.pool = concurrent.futures.ThreadPoolExecutor(
-                    cfg.playlists.workers, "resolve"
-                )
-                self.pool_size = cfg.playlists.workers
+            if self.pool is None:
+                self.pool = concurrent.futures.ThreadPoolExecutor(WORKERS, "resolve")
             for cid in cids:
                 hit, out[cid] = self.cached(cid)
                 if hit:
@@ -273,7 +281,7 @@ class Resolver:
         servers fail, everything pauses (see outage): this and the lists' own
         resolving, which ask the same servers."""
         while True:
-            await asyncio.sleep(cfg.playlists.transport_every)
+            await asyncio.sleep(TRANSPORT_EVERY)
             if not cfg.playlists.keep_transports:
                 continue
             if (wait := self.down_until - time.monotonic()) > 0:

@@ -24,6 +24,11 @@ from .ts import KeyframeFinder, Timeline
 
 log = logging.getLogger("ace")
 
+KEYFRAME_WAIT = 2.0  # seconds a viewer's start waits for a video keyframe
+# bytes looked through for where to start before a viewer gets anything (no
+# MPEG-TS in them: give up), and for a keyframe after a jump (none: go on)
+MAX_START_BYTES = 1 << 24
+
 
 class Watched(enum.Enum):
     """Whether an Output has viewers. ALONE <-> WATCHED as they come and go;
@@ -57,13 +62,10 @@ class Output:
         self.on_repeat = None
         self.timeline = Timeline(
             skip_repeats=s.skip_repeats,
-            memory=s.repeat_memory,
-            gap=s.timestamp_gap,
-            apart=s.av_apart,
             skip_ahead=lambda secs, ends: bool(
                 self.on_repeat and self.on_repeat(secs, ends)
             ),
-            jump_wait=s.max_start_bytes,
+            jump_wait=MAX_START_BYTES,
         )
 
     def jumped(self):
@@ -177,7 +179,7 @@ class Output:
             try:
                 if left is None:
                     data = await get()
-                    deadline = time.monotonic() + cfg.stream.keyframe_wait
+                    deadline = time.monotonic() + KEYFRAME_WAIT
                 elif left > 0:
                     data = await asyncio.wait_for(get(), left)
                 else:
@@ -190,7 +192,7 @@ class Output:
                 if (start := finder.first_sync()) is not None:
                     return finder.buf[start:]
                 deadline = None  # no TS sync yet either: keep reading
-            if len(finder.buf) > cfg.stream.max_start_bytes:
+            if len(finder.buf) > MAX_START_BYTES:
                 raise ValueError("no MPEG-TS sync in stream")
 
     async def consume(self, send):

@@ -10,17 +10,17 @@ spec.loader.exec_module(prune_config)
 
 def test_a_removed_key_goes_with_its_comments_and_nothing_else():
     text = """[peers]
-# speed window
-rate_window = 5.0
+# established connections
+max_peers = 20
 # pieces ahead of the playhead we request
 # (two lines of comment)
 window = 16
 # a key that stays
-backlog = 2.0
+extra = []
 
 [vpn]
-# a forwarded port's lifetime
-mapping_lifetime = 60
+# the gateway
+gateway = "10.2.0.1"
 # renew it this often
 mapping_renew = 45.0
 """
@@ -29,14 +29,14 @@ mapping_renew = 45.0
     assert (
         "".join(kept)
         == """[peers]
-# speed window
-rate_window = 5.0
+# established connections
+max_peers = 20
 # a key that stays
-backlog = 2.0
+extra = []
 
 [vpn]
-# a forwarded port's lifetime
-mapping_lifetime = 60
+# the gateway
+gateway = "10.2.0.1"
 """
     )
 
@@ -46,27 +46,28 @@ def test_the_same_name_in_another_section_stays():
     assert gone == [] and kept == ["[stream]\n", "window = 3\n"]
 
 
-def test_a_renamed_key_gets_its_new_name_and_keeps_its_value():
+# no key is renamed now: these try the mechanism with one that could be
+RENAMED = {"playlists.refresh_secs": "playlists.refresh_every"}
+
+
+def test_a_renamed_key_gets_its_new_name_and_keeps_its_value(monkeypatch):
+    monkeypatch.setattr(prune_config, "RENAMED", RENAMED)
     text = """[playlists]
-# seconds between those requests; doubled after each failure, up to
-# transport_max_wait, unless a server asks for a wait with Retry-After
-transport_every = 2.0
-transport_max_wait = 1800.0
+# seconds between passes over the lists; refresh_secs is what it was called
+keep_transports = true
+refresh_secs = 1800.0
 """
     kept, gone = prune_config.prune(text.splitlines(keepends=True))
-    assert gone == [
-        ("playlists.transport_max_wait", "renamed to playlists.outage_max_wait")
-    ]
-    assert "".join(kept) == text.replace("transport_max_wait", "outage_max_wait")
+    assert gone == [("playlists.refresh_secs", "renamed to playlists.refresh_every")]
+    assert "".join(kept) == text.replace("refresh_secs", "refresh_every")
 
 
-def test_the_old_name_still_works_until_renamed(caplog):
-    from aceclient.config import parse
+def test_the_old_name_still_works_until_renamed(caplog, monkeypatch):
+    from aceclient import config
 
-    s = parse({"playlists": {"transport_max_wait": 1800.0}})
-    assert s.playlists.outage_max_wait == 1800.0
-    assert (
-        "playlists.transport_max_wait is now playlists.outage_max_wait" in caplog.text
-    )
-    both = parse({"playlists": {"transport_max_wait": 1.0, "outage_max_wait": 5.0}})
-    assert both.playlists.outage_max_wait == 5.0  # the new name wins
+    monkeypatch.setattr(config, "RENAMED", RENAMED)
+    s = config.parse({"playlists": {"refresh_secs": 1800.0}})
+    assert s.playlists.refresh_every == 1800.0
+    assert "playlists.refresh_secs is now playlists.refresh_every" in caplog.text
+    both = config.parse({"playlists": {"refresh_secs": 1.0, "refresh_every": 5.0}})
+    assert both.playlists.refresh_every == 5.0  # the new name wins

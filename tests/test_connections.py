@@ -1,6 +1,6 @@
 from types import SimpleNamespace
 
-from aceclient.config import cfg
+from aceclient import connections
 from aceclient.connections import Connections
 from aceclient.swarm import Swarm
 from aceclient.writer import state
@@ -15,7 +15,7 @@ def test_silent_peers_are_retried_less_and_less():
     s.fails["a"] = 3
     assert wait("a") == 4 * first
     s.fails["a"] = 50
-    assert wait("a") == cfg.peers.max_retry_wait
+    assert wait("a") == connections.MAX_RETRY_WAIT
 
 
 def test_good_peers_remembered_and_tried_first(monkeypatch, tmp_path):
@@ -58,7 +58,7 @@ def test_pex_peers_are_filtered_and_tried_first():
 
 
 def test_peers_behind_warp_are_tried_last_but_tried(monkeypatch):
-    monkeypatch.setattr(cfg.peers, "max_connecting", 100)
+    monkeypatch.setattr(connections, "MAX_CONNECTING", 100)
     warp, other = ("104.28.1.2", 8621), ("8.8.4.4", 8621)
     s = Connections(SimpleNamespace(infohash=bytes(20)), [warp, other], None, None)
     s.known.add(("2001:db8::1", 8621))  # IPv6, and not an IP at all: no error
@@ -115,5 +115,5 @@ def test_a_peer_that_keeps_closing_on_us_is_retried_less_and_less():
     for _ in range(3):
         asyncio.run(s.connect(addr))
         waits.append(s.retry_wait(addr))
-    assert waits == [cfg.peers.retry_after * k for k in (1, 2, 4)]
+    assert waits == [connections.RETRY_AFTER * k for k in (1, 2, 4)]
     assert addr in s.answered and addr not in s.connected

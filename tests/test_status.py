@@ -47,13 +47,13 @@ def test_each_channel_keeps_its_own_log_lines(monkeypatch):
 
 def test_only_the_last_closed_channels_are_kept(monkeypatch):
     monkeypatch.setattr(status, "records", {})
-    monkeypatch.setattr(cfg.server, "status_closed", 2)
+    monkeypatch.setattr(status, "CLOSED", 2)
     for c in "abcd":
         r, _ = status.opened(transport(c * 40))
         r.close("closed: no viewers left")
     assert sorted(k[0] for k in status.records) == ["c", "d"]
     v = status.view()
-    assert v["refresh"] == cfg.server.status_refresh
+    assert v["refresh"] == status.REFRESH
     assert [c["end"] for c in v["channels"]] == ["closed: no viewers left"] * 2
 
 

@@ -11,6 +11,15 @@ import time
 from .config import cfg
 from .peer import HAVE, LOST
 
+# who gets the slots, as BitTornado's choker (method 1): those sending us the
+# most right now, all slots but one; that one, and any left free, in turn among
+# the rest, moving on every OPTIMISTIC_EVERY seconds, so newcomers get to show
+# whether they give back. Slots are reconsidered every RECHOKE_EVERY seconds (a
+# free one is filled at once), not every second
+RECHOKE_EVERY = 10.0
+OPTIMISTIC_EVERY = 30.0
+MIN_RATE = 1.0  # KB/s a peer must send us to be preferred
+
 UPLOAD_CLOCK = [0.0]  # when the upload rate limit lets the next chunk go, all channels
 
 
@@ -111,7 +120,7 @@ class Uploads:
         here = {p.addr: p for p in peers}
         self.turns = [a for a in self.turns if a in here]
         open_ = [p for p in peers if not p.am_choking]
-        if now - self.rechoked_at < up.rechoke_every and len(open_) <= slots:
+        if now - self.rechoked_at < RECHOKE_EVERY and len(open_) <= slots:
             for a in self.turns:  # only fill free slots
                 p = here[a]
                 if len(open_) >= slots:
@@ -121,7 +130,7 @@ class Uploads:
                     open_.append(p)
             return
         self.rechoked_at = now
-        if now - self.turned_at >= up.optimistic_every:
+        if now - self.turned_at >= OPTIMISTIC_EVERY:
             self.turned_at = now
             # the next one waiting goes first: its turn
             for k, a in enumerate(self.turns[1:], 1):
@@ -129,7 +138,7 @@ class Uploads:
                     self.turns = self.turns[k:] + self.turns[:k]
                     break
         wanting = [p for p in peers if p.wants]
-        feeding = [p for p in wanting if (p.rate(now) or 0) >= up.min_rate * 1000]
+        feeding = [p for p in wanting if (p.rate(now) or 0) >= MIN_RATE * 1000]
         feeding.sort(key=lambda p: -(p.rate(now) or 0))
         chosen = feeding[: max(0, slots - 1)]
         for a in self.turns:

@@ -10,6 +10,11 @@ import time
 
 from .config import cfg
 
+PACE_SPAN = 2.0  # seconds of the source's piece times needed to measure its pace
+# seconds of the source's own clock the pace is measured over (time between the
+# pieces it makes: a burst and the pause before it even out)
+PACE_WINDOW = 60.0
+
 
 class Pace:
     def __init__(self, t):
@@ -34,7 +39,7 @@ class Pace:
         # kept for a pace_window, and as long as a stall may go on (its cause
         # looks at the stamps of the pieces around it); by the stamps themselves,
         # so a piece out of order can't keep old ones forever
-        keep = max(cfg.stream.pace_window, cfg.stream.dead_after)
+        keep = max(PACE_WINDOW, cfg.stream.dead_after)
         # the stamp isn't covered by the piece's signature: one from the future
         # (beyond what clocks may differ by) is made up, and would push out every
         # real one. One from the past just ages out with the rest
@@ -50,9 +55,9 @@ class Pace:
         # a span of a few seconds of the stream is trusted
         last = max(self.made)
         t1 = self.made[last]
-        recent = [i for i, t in self.made.items() if t1 - t <= cfg.stream.pace_window]
+        recent = [i for i, t in self.made.items() if t1 - t <= PACE_WINDOW]
         first = min(recent)
-        if last > first and t1 - self.made[first] >= cfg.stream.pace_span:
+        if last > first and t1 - self.made[first] >= PACE_SPAN:
             measured = self.piece_secs is None
             self.piece_secs = (t1 - self.made[first]) / (last - first)
             return measured

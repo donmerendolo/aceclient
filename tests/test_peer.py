@@ -9,8 +9,8 @@ from hypothesis import given
 from hypothesis import strategies as st
 
 from aceclient import collect
+from aceclient import peer as peer_mod
 from aceclient.bencode import bencode
-from aceclient.config import cfg
 from aceclient.peer import BITFIELD, HAVE, INTERESTED, MYINFO, PING, Peer, pex_peers
 
 
@@ -50,7 +50,7 @@ def test_huge_bitfield_is_ignored_fast():
 
 
 def test_have_flood_is_capped(monkeypatch):
-    monkeypatch.setattr(cfg.peers, "max_bitfield", 100)
+    monkeypatch.setattr(peer_mod, "MAX_BITFIELD", 100)
     p = peer()
     for i in range(1000):
         p.on_message(bytes([HAVE]) + struct.pack(">Q", i))
@@ -135,7 +135,7 @@ def test_an_idle_peer_keeps_its_speed_and_a_mute_one_is_slow():
     q = real_peer()
     q.pending[7] = 200.0
     assert q.rate(202.0) is None  # just asked: unknown yet
-    assert q.rate(200.0 + cfg.peers.rate_window + 1) == 0.0  # asked, and nothing
+    assert q.rate(200.0 + peer_mod.RATE_WINDOW + 1) == 0.0  # asked, and nothing
 
 
 # a PEERS message from the official engine in the lab: connected to the emitter

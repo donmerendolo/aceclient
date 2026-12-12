@@ -13,9 +13,15 @@ import struct
 import time
 
 from .config import cfg
-from .peer import HEADER_LEN, PROTOCOL
+from .peer import HANDSHAKE_TIMEOUT, HEADER_LEN, PROTOCOL
 
 log = logging.getLogger("ace")
+
+# seconds a forwarded port is asked for; renewed at half of what the gateway
+# grants (RFC 6886); after a failed request, asked again in MAPPING_RETRY
+MAPPING_LIFETIME = 60
+MAPPING_RETRY = 15.0
+MAX_INCOMING_HANDSHAKES = 64  # incoming connections still handshaking
 
 NATPMP_PORT = 5351
 
@@ -53,9 +59,7 @@ def forward(gateway, source, internal, public=0):
     public_ip = socket.inet_ntoa(reply[8:12])
     # ProtonVPN's guide asks for internal port 1, but its gateway does forward to the
     # internal port asked for: with 1, peers arrive at port 1, where nobody listens
-    request = struct.pack(
-        ">BBHHHI", 0, 2, 0, internal, public, cfg.vpn.mapping_lifetime
-    )
+    request = struct.pack(">BBHHHI", 0, 2, 0, internal, public, MAPPING_LIFETIME)
     reply = natpmp(
         gateway, source, request, 16, f"asking to forward a port to {internal}"
     )
@@ -114,7 +118,7 @@ class Listener:
                 except (OSError, ConnectionError) as e:
                     log.warning("port forwarding via %s failed: %r", cfg.vpn.gateway, e)
                     await self.stop()
-                    renew_at = time.monotonic() + cfg.vpn.mapping_retry
+                    renew_at = time.monotonic() + MAPPING_RETRY
             await asyncio.sleep(1)
 
     async def start(self, address):
@@ -136,13 +140,13 @@ class Listener:
 
     async def handle(self, reader, writer):
         addr = "%s:%d" % writer.get_extra_info("peername")[:2]  # noqa: UP031
-        if self.handshaking >= cfg.peers.max_incoming_handshakes:
+        if self.handshaking >= MAX_INCOMING_HANDSHAKES:
             writer.close()
             return
         self.handshaking += 1
         try:
             hs = await asyncio.wait_for(
-                reader.readexactly(HEADER_LEN), cfg.peers.handshake_timeout
+                reader.readexactly(HEADER_LEN), HANDSHAKE_TIMEOUT
             )
         except (OSError, TimeoutError, asyncio.IncompleteReadError) as e:
             log.debug("incoming %s: no handshake (%r)", addr, e)

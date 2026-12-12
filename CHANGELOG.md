@@ -13,8 +13,13 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 ### Cambiado
 
 - `stream.start_behind` pasa de 8 a 30 s: los espectadores empiezan 30 s por detrás del directo. Es el colchón que aguanta las pausas del propio emisor, ahora que sus repeticiones se saltan en vez de enseñarse: en una grabación, ese hueco llegó a 14 s, y la repetición más larga vista fue de 27 s. Si prefieres menos retraso, bájalo en tu `config.toml`.
-- `stream.repeat_memory` pasa de 300 a 60 s: las repeticiones grabadas volvían de 15 a 27 s atrás, y con menos memoria un error al reconocer una nunca salta más de 60 s.
+- aceclient recuerda 60 s de stream para reconocer las repeticiones del emisor, en vez de 300: las grabadas volvían de 15 a 27 s atrás, y con menos memoria un error al reconocer una nunca salta más de 60 s.
+- La página `/status` se actualiza cada segundo, en vez de cada 2.
 - La licencia pasa de GPL-3.0-or-later a AGPL-3.0-or-later. Usarlo, también como servidor para tu casa, no cambia en nada. Lo que añade: quien ofrezca un aceclient modificado a otros a través de la red tiene que darles también su código. Las versiones hasta la 0.4.2 siguen bajo la GPL.
+
+### Eliminado
+
+- 60 opciones de la configuración que eran ajustes internos, no decisiones de quien usa aceclient: cómo se reparten las piezas entre los peers, plazos y reintentos, límites contra datos hostiles, el ritmo de los repasos en segundo plano y la página `/status`. Siguen con los mismos valores, ahora fijos en el código. La configuración se queda en 40 opciones. Si tienes alguna de las quitadas en tu `config.toml`, se ignora con un aviso (`… is no longer used (now fixed in the code …)`), y `uv run python contrib/prune_config.py config.toml` las quita del fichero. Son: de `[stream]`, `stall_skip`, `stall_resync`, `repeat_memory`, `timestamp_gap`, `av_apart`, `keyframe_wait`, `max_start_bytes`, `pace_span`, `pace_window`, `pace_wait`, `stall_min`, `reconnect_window` y `reconnect_probe`; de `[peers]`, todas menos `extra` y `max_peers`; de `[trackers]`, `timeouts`, `no_peers_rounds` y `threads`; de `[index]`, `retry_after`; de `[vpn]`, `mapping_lifetime` y `mapping_retry`; de `[playlists]`, `workers`, `transport_every`, `unknown_retry`, `unknown_max_wait`, `outage_backoff` y `outage_max_wait`; de `[upload]`, `max_requests`, `rechoke_every`, `optimistic_every` y `min_rate`; de `[server]`, las cuatro `status_*`; y de `[log]`, `status_every`.
 
 ### Corregido
 

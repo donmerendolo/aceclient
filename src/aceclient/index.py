@@ -16,6 +16,8 @@ from .net import http_get
 
 log = logging.getLogger("ace")
 
+RETRY_AFTER = 60.0  # after a failed download of the index, wait this long
+
 INDEX_URL = "https://api.acestream.me/all?api_version=1&api_key=test_api_key"
 _data = None  # {infohash hex: entry dict as the API returns it}
 _next_fetch = 0.0  # monotonic time after which the index is downloaded again
@@ -43,7 +45,7 @@ def _fetch():
         # keep whatever we had, and don't make every channel wait on a dead API
         log.warning("cannot fetch Ace's channel index: %r", e)
         collect.index(None, repr(e))
-        _next_fetch = time.monotonic() + cfg.index.retry_after
+        _next_fetch = time.monotonic() + RETRY_AFTER
     return _data
 
 

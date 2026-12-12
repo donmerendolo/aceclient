@@ -10,6 +10,16 @@ from .config import cfg
 
 log = logging.getLogger("ace")
 
+# seconds after reconnecting in which a jump of the edge means stale connections
+RECONNECT_WINDOW = 5.0
+# no progress for this long (the live edge stuck on every peer): reconnect, and
+# then jump ahead (Swarm)
+RESYNC = 15.0
+# reconnect to this many first (the ones we get most from); only if they come
+# back further on are the rest reconnected
+RECONNECT_PROBE = 2
+STALL_MIN = 2.0  # output gaps shorter than this (or 3 pieces) are jitter
+
 
 @dataclasses.dataclass
 class Stall:
@@ -52,7 +62,7 @@ class Stall:
         if (
             self.reconnected_edge is not None
             and not self.stale_jump
-            and now - self.reconnected_at <= cfg.stream.reconnect_window
+            and now - self.reconnected_at <= RECONNECT_WINDOW
             and newest > self.reconnected_edge + 2
         ):
             self.stale_jump = newest - self.reconnected_edge
@@ -168,9 +178,9 @@ class Stalls:
         # Not all at once: a few first (those we get most from), and the rest only
         # if those come back further on; if they don't, it is the emitter, and
         # the others are better kept.
-        if s.reconnected_edge is None and s.still >= cfg.stream.stall_resync:
+        if s.reconnected_edge is None and s.still >= RESYNC:
             up = self.reconnectable()
-            probe = up[: max(1, cfg.stream.reconnect_probe)]
+            probe = up[:RECONNECT_PROBE]
             # only a reconnection that happened can find the edge further on:
             # with none (only the emitter, or incoming peers), the emitter
             # resuming is not taken for stale connections
@@ -221,14 +231,14 @@ class Stalls:
         burst of many pieces would hide the pause between bursts (6 s, in a
         recording). Until the rhythm is known, only what the cushion viewers
         start with can't hide counts."""
-        cushion = max(cfg.stream.stall_min, cfg.stream.start_behind)
+        cushion = max(STALL_MIN, cfg.stream.start_behind)
         if len(self.edge_gaps) < 20:
             return cushion
         gaps = sorted(g for g in self.edge_gaps if g >= secs / 4)
         # three in four: a long freeze now and then doesn't make it the usual
         usual = gaps[len(gaps) * 3 // 4] if gaps else 0.0
         # but a pause longer than the cushion always counts
-        return min(max(cfg.stream.stall_min, 3 * secs, 1.5 * usual), cushion)
+        return min(max(STALL_MIN, 3 * secs, 1.5 * usual), cushion)
 
     def cause(self, now):
         """Why the current stall happened, in a few words."""
