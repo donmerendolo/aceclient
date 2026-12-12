@@ -90,4 +90,4 @@ Bugs go to [GitHub issues](https://github.com/donmerendolo/aceclient/issues) wit
 
 ## License
 
-[GPL-3.0-or-later](https://github.com/donmerendolo/aceclient/blob/main/LICENSE).
+[AGPL-3.0-or-later](https://github.com/donmerendolo/aceclient/blob/main/LICENSE).

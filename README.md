@@ -117,4 +117,4 @@ Ideas, sin fechas, de lo que más falta a lo más especulativo. Si te interesa a
 
 ## Licencia
 
-[GPL-3.0-or-later](https://github.com/donmerendolo/aceclient/blob/main/LICENSE).
+[AGPL-3.0-or-later](https://github.com/donmerendolo/aceclient/blob/main/LICENSE).
