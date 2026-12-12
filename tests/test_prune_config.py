@@ -41,6 +41,30 @@ gateway = "10.2.0.1"
     )
 
 
+def test_a_section_that_is_gone_goes_whole():
+    text = """[trackers]
+extra = []
+
+[index]
+# how long a copy is used
+ttl = 300.0
+
+[vpn]
+source = ""
+"""
+    kept, gone = prune_config.prune(text.splitlines(keepends=True))
+    assert [k for k, _ in gone] == ["index", "index.ttl"]
+    assert (
+        "".join(kept)
+        == """[trackers]
+extra = []
+
+[vpn]
+source = ""
+"""
+    )
+
+
 def test_the_same_name_in_another_section_stays():
     kept, gone = prune_config.prune(["[stream]\n", "window = 3\n"])
     assert gone == [] and kept == ["[stream]\n", "window = 3\n"]
