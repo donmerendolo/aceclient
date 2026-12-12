@@ -22,7 +22,7 @@ uv run pytest -k fuzz --hypothesis-profile=long
 
 Un fallo sale con la entrada mínima que lo provoca; ponla en un test normal junto con el arreglo. Hypothesis guarda las entradas que fallaron en `.hypothesis/` y las prueba primero la próxima vez.
 
-El laboratorio (`lab/`) prueba el conjunto contra el engine oficial, todo en `127.0.0.1`: emite un vídeo de prueba, aceclient lo reproduce y se compara byte a byte (también con el emisor congelado a mitad, con un cliente oficial que solo puede recibirlo a través de aceclient, con el emisor lleno y con un emisor que repite trozos). `lab/run.sh` lo descarga, comprueba su SHA-256 y lo ejecuta con un Python 3.10 que pone uv; tarda unos 10 minutos. Ejecuta el engine oficial, así que hazlo en una máquina de pruebas. Detalles en [`lab/README.md`](lab/README.md).
+El laboratorio (`lab/`) prueba el conjunto contra el engine oficial, todo en `127.0.0.1`: emite un vídeo de prueba, aceclient lo reproduce y se compara byte a byte (también con el emisor congelado a mitad, con un cliente oficial que solo puede recibirlo a través de aceclient, con el emisor lleno y con un emisor que repite trozos). `lab/run.sh` lo descarga, comprueba su SHA-256 y lo ejecuta con un Python 3.10 que pone uv; los escenarios corren a la vez y tarda unos 3 minutos. Ejecuta el engine oficial, así que hazlo en una máquina de pruebas. Detalles en [`lab/README.md`](lab/README.md).
 
 Código en `src/aceclient/`:
 
