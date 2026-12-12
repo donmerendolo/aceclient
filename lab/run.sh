@@ -117,7 +117,7 @@ aceclient() {
 import sys
 from aceclient import connections, main
 if '${ANNOUNCE_EVERY:-}':
-    connections.ANNOUNCE_EVERY = connections.ANNOUNCE_RETRY = float('$ANNOUNCE_EVERY')
+    connections.ANNOUNCE_EVERY = connections.ANNOUNCE_RETRY = float('${ANNOUNCE_EVERY:-0}')
 sys.argv[0] = 'aceclient'
 main()" "$@" "$ACELIVE" -o "$out" -v >"$RUN/aceclient.log" 2>&1)
 }
