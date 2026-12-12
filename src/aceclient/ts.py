@@ -10,6 +10,7 @@ import collections
 import hashlib
 
 PACKET = 188
+NULL_PID = 0x1FFF
 H264, HEVC, MPEG2 = 0x1B, 0x24, (0x01, 0x02)  # PMT stream types
 
 
@@ -278,6 +279,11 @@ class Timeline:
         self.unhashed = collections.deque()  # (where, PTS) of frames not hashed yet
         self.out_tail = b""  # what went out since the first of them
         self.out_tail_at = 0  # where that starts
+        self.pids = set()  # every PID seen: the ones a break is marked on
+        # where what goes out doesn't follow what went before (bytes passed on
+        # so far then), for Marker: a jump, a repeat ended short of its cut, the
+        # stream's own timestamps jumping
+        self.breaks = []
 
     def feed(self, data):
         """Returns (data to send on, [(event, seconds)]); events are "repeat"
@@ -324,6 +330,7 @@ class Timeline:
                 i = kept_from = frame_from = j
                 continue
             pid = (buf[i + 1] & 0x1F) << 8 | buf[i + 2]
+            self.pids.add(pid)
             cut = frame_from
             if buf[i + 1] & 0x40:  # a PES starts here
                 found = pes_start(payload(buf[i : i + PACKET])[0])
@@ -353,7 +360,8 @@ class Timeline:
                         ]
                         self.av_apart = apart_then
                     elif was is not None and self.dropping is None:
-                        kept_from = cut
+                        kept_from = cut  # what goes out next doesn't follow
+                        self.breaks.append(self.offset + sum(map(len, out)))
                         self.splice, resume = None, None
                 elif found and is_audio(found[0]) and self.apid in (None, pid):
                     self.apid = pid
@@ -392,6 +400,7 @@ class Timeline:
         # shortcut: the frame cut by the jump already went out, broken; holding
         # every frame back until the next starts would fix it, if it matters
         self.finder = KeyframeFinder()
+        self.breaks.append(self.offset)
         self.rest, self.synced = b"", False
         self.dropping, self.splice, self.carry = None, None, b""
         self.cut = None
@@ -464,7 +473,7 @@ class Timeline:
                     return [("repeat", ahead(self.top, dts) / TICKS)]
                 return []
             d = ahead(dts, self.top)
-            self.dropping = None
+            self.dropping = None  # it never reached its cut: see feed
             if d < 0:  # frames never sent, back: a new stretch
                 events.append(("back", d / TICKS))
                 self.top = dts
@@ -489,6 +498,7 @@ class Timeline:
             elif d < 0:
                 if not (self.was_sent(pts, start) and whole):
                     events.append(("back", d / TICKS))
+                    self.breaks.append(end)
                     if self.cut is None:  # where the stream was cut: see feed
                         self.cut = (end, None)
                 elif self.skip_repeats and self.skip_ahead(
@@ -498,9 +508,11 @@ class Timeline:
                     return [("repeat", -d / TICKS)]
                 else:
                     events.append(("repeat shown", -d / TICKS))
+                    self.breaks.append(end)
                 self.top = dts
             elif d > self.gap:
                 events.append(("ahead", d / TICKS))
+                self.breaks.append(end)
                 self.top = dts
         if not self.was_sent(pts, start):
             self.fresh += 1
@@ -586,3 +598,75 @@ class Timeline:
         if len(self.out_tail) > MAX_FRAME:  # too big to keep: not told by
             self.unhashed.popleft()
             self.out_tail, self.out_tail_at = b"", self.offset + len(sent)
+
+
+def marker(pid, cc):
+    """A packet of `pid` with only an adaptation field, saying discontinuity."""
+    return bytes([0x47, pid >> 8, pid & 0xFF, 0x20 | cc, 183, 0x80]) + b"\xff" * 182
+
+
+class Marker:
+    """Sets the discontinuity indicator (ISO 13818-1, 2.4.3.4) where the stream
+    going out doesn't follow what went before (Timeline.breaks): on the first
+    packet of each PID after it, in its adaptation field when it has one with
+    flags, else in a packet of only an adaptation field put right before it,
+    whose continuity counter leads into that packet's. It says that the jump in
+    the continuity counters, the clock and the timestamps is meant: no data was
+    lost there.
+
+    PIDs not seen within `packets` packets after a break are left unmarked."""
+
+    def __init__(self, packets=20000):
+        self.packets = packets
+        self.offset = 0  # bytes fed so far: where Timeline.breaks are counted
+        self.breaks = collections.deque()
+        self.pending = None  # PIDs to mark still, after a break
+        self.at = 0  # where the next packet to look at starts
+        self.left = 0  # packets to look at still
+
+    def feed(self, data, breaks, pids):
+        self.breaks.extend(breaks)
+        breaks.clear()
+        base, self.offset = self.offset, self.offset + len(data)
+        buf, put = None, []
+        while True:
+            if (
+                self.breaks
+                and self.breaks[0] < self.offset
+                and (self.pending is None or self.breaks[0] <= self.at)
+            ):
+                self.at = self.breaks.popleft()
+                self.pending = set(pids) - {NULL_PID}
+                self.left = self.packets
+            if self.pending is None:
+                break
+            i = self.at - base
+            if i + 4 > len(data):
+                break  # its header comes with the next data
+            # shortcut: a header split between two feeds ends the marking; what
+            # Timeline passes on ends on a packet boundary, so it doesn't happen
+            if i < 0 or data[i] != 0x47:
+                self.pending = None
+                continue
+            pid = (data[i + 1] & 0x1F) << 8 | data[i + 2]
+            if pid in self.pending:
+                self.pending.discard(pid)
+                buf = buf or bytearray(data)
+                flags = data[i + 3]
+                if flags & 0x20 and data[i + 4]:  # an adaptation field with flags
+                    buf[i + 5] |= 0x80
+                else:  # a packet with a payload counts one up from the marker's
+                    cc = flags & 0xF
+                    put.append((i, marker(pid, (cc - 1) % 16 if flags & 0x10 else cc)))
+            self.at += PACKET
+            self.left -= 1
+            if not self.pending or not self.left:
+                self.pending = None
+        if buf is None:
+            return data
+        out, last = [], 0
+        for i, extra in put:
+            out += [buf[last:i], extra]
+            last = i
+        out.append(buf[last:])
+        return b"".join(out)

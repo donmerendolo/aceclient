@@ -8,7 +8,9 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - Las grabaciones (`info.json`), `[collect]` (tabla `settings`) y `aceclient --version` dicen también el commit del que sale el código, no solo la versión: el de la versión publicada en PyPI, los binarios y la imagen, o el de la copia de git desde la que corre (como la que mantiene `contrib/update.sh`). Los cambios sin commit no se ven.
 - Mientras se graba un canal (`log.record`), aceclient pide también las piezas de las repeticiones del emisor que se saltan, solo con lo que sobra después de las del directo, y las guarda aparte en `skipped.bin`. Nunca salen al vídeo; sirven para comprobar después qué hizo el emisor.
+- Donde el vídeo que sale da un salto (piezas saltadas, una repetición del emisor que acaba antes de tiempo, o las marcas de tiempo del propio stream que saltan), aceclient pone la marca de discontinuidad de MPEG-TS, que dice al reproductor que el salto es a propósito.
 
+### Corregido
 ### Corregido
 
 - Una repetición del emisor que empezaba antes del primer fotograma enviado (al abrir el canal justo en el trozo que reenvía) salía entera: se veía vídeo ya visto. Ahora se deja fuera desde el primer fotograma que coincide byte a byte con uno enviado.

@@ -20,7 +20,7 @@ from .transport import (
     have_transport,
     load_source,
 )
-from .ts import KeyframeFinder, Timeline
+from .ts import KeyframeFinder, Marker, Timeline
 
 log = logging.getLogger("ace")
 
@@ -67,6 +67,7 @@ class Output:
             ),
             jump_wait=MAX_START_BYTES,
         )
+        self.marker = Marker()
 
     def jumped(self):
         self.timeline.jumped()
@@ -76,6 +77,7 @@ class Output:
 
     def __call__(self, data):
         data, events = self.timeline.feed(data)
+        data = self.marker.feed(data, self.timeline.breaks, self.timeline.pids)
         if self.recorder:
             self.recorder.out(data)
         if self.timeline.fresh != self.fresh:

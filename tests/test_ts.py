@@ -2,9 +2,28 @@ import time
 
 from hypothesis import given
 from hypothesis import strategies as st
-from tsdata import IDR, P_SLICE, PAT, PMT, VIDEO_PID, packet, pes, pes_with_pts
+from tsdata import (
+    IDR,
+    P_SLICE,
+    PAT,
+    PMT,
+    PMT_PID,
+    VIDEO_PID,
+    packet,
+    pes,
+    pes_with_pts,
+)
 
-from aceclient.ts import H264, HEVC, KeyframeFinder, Timeline, is_keyframe
+from aceclient.ts import (
+    H264,
+    HEVC,
+    PACKET,
+    KeyframeFinder,
+    Marker,
+    Timeline,
+    is_keyframe,
+    marker,
+)
 
 
 def test_keyframes_are_judged_by_the_codec():
@@ -361,3 +380,55 @@ def test_fuzz_keyframe_finder(stream):
     for i in range(0, len(stream), 500):
         f.feed(stream[i : i + 500])
     f.first_sync()
+
+
+def test_a_jump_is_marked_as_a_discontinuity_on_each_pid():
+    t, m = Timeline(), Marker()
+    before = PAT + PMT + pes_with_pts(100) + P_SLICE
+    assert m.feed(t.feed(before)[0], t.breaks, t.pids) == before  # nothing to mark
+    t.jumped()
+    # the keyframe's packet has an adaptation field (a PCR, say): marked in it
+    # counter 5, one byte of flags (random access), then the frame's start
+    with_af = bytes([0x47, 0x41, 0x00, 0x35, 1, 0x40]) + IDR[4:186]
+    pat = bytearray(PAT)
+    pat[3] |= 9
+    keyframe = bytes(pat) + PMT + bytes(with_af) + P_SLICE
+    out, _ = t.feed(keyframe)
+    out = m.feed(out, t.breaks, t.pids)
+    # PAT and PMT have none: a packet of only an adaptation field before each
+    assert out[:PACKET] == marker(0, 8) and out[PACKET : 2 * PACKET] == bytes(pat)
+    assert out[2 * PACKET : 3 * PACKET] == marker(PMT_PID, 15)  # PMT's counter is 0
+    video = out[4 * PACKET : 5 * PACKET]
+    assert video[5] == 0xC0 and video[:5] == with_af[:5] and video[6:] == with_af[6:]
+    assert out[5 * PACKET :] == P_SLICE  # once per PID
+    assert len(out) == len(keyframe) + 2 * PACKET
+
+
+def test_timestamps_jumping_are_marked_and_a_skipped_repeat_is_not():
+    t, m = Timeline(), Marker()
+    first = (
+        PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    )
+    assert m.feed(t.feed(first)[0], t.breaks, t.pids) == first
+    repeat = b"".join(pes_with_pts(100.8 + i / 25) + P_SLICE for i in range(30))
+    new = b"".join(pes_with_pts(102 + i / 25) + P_SLICE for i in range(5))
+    out, events = t.feed(repeat + new)
+    assert [e for e, _ in events] == ["repeat"]
+    # a byte copy up to where it was cut: the stream goes on as it was
+    assert m.feed(out, t.breaks, t.pids) == new
+    later = pes_with_pts(130) + P_SLICE
+    out = m.feed(t.feed(later)[0], t.breaks, t.pids)
+    assert out == marker(VIDEO_PID, 15) + later  # 28 s ahead: marked
+
+
+def test_a_repeat_that_stops_short_of_its_cut_is_marked_where_it_ends():
+    t, m = Timeline(), Marker()
+    first = (
+        PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    )
+    m.feed(t.feed(first)[0], t.breaks, t.pids)
+    repeat = b"".join(pes_with_pts(100.8 + i / 25) + P_SLICE for i in range(10))
+    new = pes_with_pts(102) + P_SLICE  # the repeat never reached 101.96
+    out, events = t.feed(repeat + new)
+    assert [e for e, _ in events] == ["repeat"]
+    assert m.feed(out, t.breaks, t.pids) == marker(VIDEO_PID, 15) + new
