@@ -4,7 +4,7 @@ Para el modo servidor en sí (`--http`), ver el [README](../README.md#modo-servi
 
 ## Índice de canales vivos de Ace
 
-`https://api.acestream.me/all?api_version=1&api_key=test_api_key` devuelve los canales publicados en el buscador de Ace que siguen vivos, cada uno con su infohash y un `availability` entre 0,75 y 1. Los canales muertos desaparecen del índice. Se descarga entero, así que Ace no sabe qué canal vas a ver. Se descarga al abrir un canal, a la vez que su transport file, y se reutiliza 5 min (`index.ttl`). Al abrir cada canal, el log muestra lo que dice el índice sobre él: `availability`, hace cuánto se actualizó, y, si el índice los trae, `bitrate`, categorías, país e idioma. El `bitrate` del índice es el que declara el canal, que puede no coincidir con el real. Si falla la descarga, se sigue usando la copia anterior y no se reintenta hasta pasado 1 min.
+`https://api.acestream.me/all?api_version=1&api_key=test_api_key` devuelve los canales publicados en el buscador de Ace que siguen vivos, cada uno con su infohash y un `availability` entre 0,75 y 1. Los canales muertos desaparecen del índice. Se descarga entero, así que Ace no sabe qué canal vas a ver. Se descarga al abrir un canal, a la vez que su transport file, y se reutiliza 5 min. Al abrir cada canal, el log muestra lo que dice el índice sobre él: `availability`, hace cuánto se actualizó, y, si el índice los trae, `bitrate`, categorías, país e idioma. El `bitrate` del índice es el que declara el canal, que puede no coincidir con el real. Si falla la descarga, se sigue usando la copia anterior y no se reintenta hasta pasado 1 min.
 
 ```bash
 aceclient --check <content_id> [<content_id> ...]   # lo mismo que sale en el log al abrir cada canal
@@ -39,7 +39,7 @@ Con eso, `/ace/playlist/ipfs.m3u` sirve `http://127.0.0.1:10000/ipfs.m3u`, filtr
 - Si el origen no tiene esa lista (404), aceclient responde 404.
 - Las listas pedidas por el patrón que existen se vuelven a filtrar en segundo plano como las demás, mientras el patrón siga puesto.
 
-- El índice de Ace se descarga una sola vez para todas las listas (y los canales que se abren), como mucho cada 5 min (`index.ttl`). Las listas se vuelven a filtrar solas cada 10 min.
+- El índice de Ace se descarga una sola vez para todas las listas (y los canales que se abren), como mucho cada 5 min. Las listas se vuelven a filtrar solas cada 10 min.
 - Cada content id se resuelve una sola vez aunque esté en varias listas o se filtren varias a la vez, y nunca hay más de 8 peticiones a la vez en total. Si los servidores de resolución no responden, se deja de intentar durante 60 s (el doble tras cada fallo seguido, hasta 15 min; ver abajo) en vez de esperar sus timeouts id por id; esos ids se reintentan en la siguiente pasada.
 - Además, en segundo plano se descarga el fichero de transporte de cada id de las listas, no solo de los canales que se abren (`/var/lib/aceclient/transports`, lo que lee `contrib/sources.py`). Va de uno en uno, cada 2 s. Si fallan los servidores, no se les pide nada (ni para las listas, ni para estos ficheros, ni para abrir un canal aún sin resolver) durante 60 s, el doble tras cada fallo seguido, hasta 15 min; cuando vuelven a responder, la espera empieza de nuevo. Si un servidor contesta 429/503 con `Retry-After`, se espera lo que pide (como mucho 15 min), y esa pausa vale también para la resolución de las listas. Se desactiva con `playlists.keep_transports = false`. Las listas se repasan cada `playlists.refresh_every` s (600).
 - Con `[playlists] filter = false` (lo que viene por defecto) se sirven tal cual, con los canales inactivos incluidos, sin consultar el índice. Se puede cambiar en caliente.
@@ -68,7 +68,7 @@ every = 14400.0        # segundos que tarda una vuelta de sondas por todos los c
 
 Solo funciona en modo servidor y con listas configuradas. Guarda:
 
-- el índice de Ace cada vez que se descarga, y cada lista cada vez que se refresca (el texto entero, o nada si es igual que la vez anterior). Mientras hay sondas, el índice se descarga cada `index.ttl` (5 min), para saber qué decía cuando se sondeó cada canal;
+- el índice de Ace cada vez que se descarga, y cada lista cada vez que se refresca (el texto entero, o nada si es igual que la vez anterior). Mientras hay sondas, el índice se descarga cada 5 min, para saber qué decía cuando se sondeó cada canal;
 - el fichero de transporte de cada canal;
 - cada anuncio a cada tracker, tanto de los canales abiertos como de las sondas: qué peers dio, tal cual, cuánto tardó o el error;
 - cada 30 min, cuántos peers tiene cada canal según cada uno de sus trackers (el *scrape*). Se piden muchos canales a la vez, unos 74 por petición y una petición por segundo a cada tracker como mucho: con 800 canales, unas 11 peticiones por tracker. Solo da recuentos, no direcciones. Si un tracker no lo admite, se guarda el error;

@@ -49,14 +49,6 @@ max_peers = 20
 [trackers]
 # tracker URLs announced on every channel, besides the channel's own
 extra = []
-# between announce rounds while we have peers
-interval = 60.0
-# between rounds while we have none
-retry_interval = 15.0
-
-[index]
-# how long a downloaded copy of Ace's index is used
-ttl = 300.0
 
 [vpn]
 # local address all traffic leaves from (peers, trackers, content

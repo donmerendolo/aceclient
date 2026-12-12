@@ -60,13 +60,6 @@ class Peers:
 @dataclass
 class Trackers:
     extra: list[str] = field(default_factory=list)  # announced on every channel
-    interval: float = 60.0  # between announce rounds while we have peers
-    retry_interval: float = 15.0  # between rounds while we have none
-
-
-@dataclass
-class Index:
-    ttl: float = 300.0  # how long a downloaded copy of Ace's index is used
 
 
 @dataclass
@@ -144,7 +137,6 @@ class Settings:
     stream: Stream = field(default_factory=Stream)
     peers: Peers = field(default_factory=Peers)
     trackers: Trackers = field(default_factory=Trackers)
-    index: Index = field(default_factory=Index)
     vpn: Vpn = field(default_factory=Vpn)
     playlists: Playlists = field(default_factory=Playlists)
     upload: Upload = field(default_factory=Upload)
@@ -269,7 +261,10 @@ REMOVED = {
     "trackers.timeouts": INTERNAL,
     "trackers.no_peers_rounds": INTERNAL,
     "trackers.threads": INTERNAL,
+    "trackers.interval": INTERNAL,
+    "trackers.retry_interval": INTERNAL,
     "index.retry_after": INTERNAL,
+    "index.ttl": INTERNAL,
     "vpn.mapping_lifetime": INTERNAL,
     "vpn.mapping_retry": INTERNAL,
     "playlists.workers": INTERNAL,
@@ -302,6 +297,13 @@ def parse(data):
     new = Settings()
     for section, values in data.items():
         sec = getattr(new, section, None)
+        if sec is None and any(k.startswith(f"{section}.") for k in REMOVED):
+            # a whole section that is gone: only removed keys may be in it
+            for key in values if isinstance(values, dict) else ():
+                if (gone := REMOVED.get(f"{section}.{key}")) is None:
+                    raise ValueError(f"unknown key {section}.{key}")
+                log.warning("config: %s.%s is no longer used (%s)", section, key, gone)
+            continue
         if not dataclasses.is_dataclass(sec) or not isinstance(values, dict):
             raise ValueError(f"unknown section [{section}]")
         types = {f.name: f.type for f in dataclasses.fields(sec)}

@@ -43,6 +43,15 @@ def test_removed_keys_are_ignored_with_a_warning(caplog):
     assert "vpn.mapping_renew is no longer used" in caplog.text
 
 
+def test_a_section_that_is_gone_still_loads(caplog):
+    # [index] only held removed settings; old files and pruned ones (an empty
+    # header left) must load, and anything else in it is still an error
+    assert parse({"index": {"ttl": 60.0}}) == parse({"index": {}}) == Settings()
+    assert "index.ttl is no longer used" in caplog.text
+    with pytest.raises(ValueError, match=r"unknown key index\.tll"):
+        parse({"index": {"tll": 60.0}})
+
+
 def test_unknown_keys_are_still_errors():
 
     with pytest.raises(ValueError, match=r"unknown key peers\.windw"):

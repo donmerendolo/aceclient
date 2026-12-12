@@ -54,14 +54,6 @@ max_peers = 20
 # URLs de trackers a los que se anuncia cada canal, además de los del propio
 # canal
 extra = []
-# entre rondas de anuncios mientras tenemos peers
-interval = 60.0
-# entre rondas mientras no tenemos ninguno
-retry_interval = 15.0
-
-[index]
-# cuánto tiempo se usa una copia descargada del índice de Ace
-ttl = 300.0
 
 [vpn]
 # dirección local desde la que sale todo el tráfico (peers, trackers,

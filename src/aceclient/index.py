@@ -11,11 +11,11 @@ import threading
 import time
 
 from . import collect
-from .config import cfg
 from .net import http_get
 
 log = logging.getLogger("ace")
 
+TTL = 300.0  # how long a downloaded copy is used
 RETRY_AFTER = 60.0  # after a failed download of the index, wait this long
 
 INDEX_URL = "https://api.acestream.me/all?api_version=1&api_key=test_api_key"
@@ -28,7 +28,7 @@ def live_index():
     """Ace's index of live published channels, or None if it can't be fetched.
 
     One copy for everything (channels, every playlist), downloaded at most once per
-    index.ttl; playlists filtered at the same time wait for the same download."""
+    TTL (5 min); playlists filtered at the same time wait for the same download."""
     with _lock:
         return _fetch() if time.monotonic() >= _next_fetch else _data
 
@@ -40,7 +40,7 @@ def _fetch():
         collect.index(raw)
         items = json.loads(raw)
         _data = {i["infohash"]: i for i in items}
-        _next_fetch = time.monotonic() + cfg.index.ttl
+        _next_fetch = time.monotonic() + TTL
     except Exception as e:  # noqa: BLE001 - the index is only a hint
         # keep whatever we had, and don't make every channel wait on a dead API
         log.warning("cannot fetch Ace's channel index: %r", e)

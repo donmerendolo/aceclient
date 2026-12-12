@@ -25,6 +25,8 @@ THREADS = 16  # announce threads for all channels (a dead tracker blocks one 10 
 MAX_CONNECTING = 60  # connection attempts in flight
 REMEMBER = 8  # good peers kept per channel (peers.json), tried first
 REMEMBER_CHANNELS = 500  # channels peers.json keeps peers for
+ANNOUNCE_EVERY = 60.0  # between announce rounds while we have peers
+ANNOUNCE_RETRY = 15.0  # between rounds while we have none
 REJOIN_EVERY = 3.0  # retry interval for peers we hung up on to reconnect
 RETRY_AFTER = 30.0  # wait before retrying a peer that failed, doubled each time
 MAX_RETRY_WAIT = 600.0  # up to this
@@ -312,6 +314,4 @@ class Connections:
                 new,
             )
             self.rounds += 1
-            await asyncio.sleep(
-                cfg.trackers.interval if self.connected else cfg.trackers.retry_interval
-            )
+            await asyncio.sleep(ANNOUNCE_EVERY if self.connected else ANNOUNCE_RETRY)
