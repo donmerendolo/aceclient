@@ -143,3 +143,11 @@ def test_what_the_timeline_sees_is_kept_for_collect(monkeypatch):
     out.infohash = bytes(20)
     out(b"x")
     assert kept == [(bytes(20), "ahead", 9.9)]
+
+
+def test_the_recording_starts_where_a_viewer_does():
+    out, got = Output(), []
+    out.recorder = SimpleNamespace(out=got.append)
+    for p in [P_SLICE * 3, PAT + PMT + P_SLICE, PAT + PMT + IDR + P_SLICE, P_SLICE]:
+        out(p)
+    assert b"".join(got) == PAT + PMT + IDR + P_SLICE + P_SLICE

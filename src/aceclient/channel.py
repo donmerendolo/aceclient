@@ -68,6 +68,8 @@ class Output:
             jump_wait=MAX_START_BYTES,
         )
         self.marker = Marker()
+        # until the recording's out.ts starts: where a viewer does (see start)
+        self.rec_start = KeyframeFinder()
 
     def jumped(self):
         self.timeline.jumped()
@@ -79,7 +81,7 @@ class Output:
         data, events = self.timeline.feed(data)
         data = self.marker.feed(data, self.timeline.breaks, self.timeline.pids)
         if self.recorder:
-            self.recorder.out(data)
+            self.record(data)
         if self.timeline.fresh != self.fresh:
             self.fresh, self.fresh_at = self.timeline.fresh, time.monotonic()
         for event, secs in events:
@@ -141,6 +143,17 @@ class Output:
                 self.drop(q, f"stopped reading {now - read_at:.0f}s ago")
             else:
                 q.put_nowait(data)
+
+    def record(self, data):
+        if (f := self.rec_start) is not None:
+            if (at := f.feed(data)) is None and len(f.buf) <= MAX_START_BYTES:
+                return
+            data, self.rec_start = (
+                f.buf[at if at is not None else f.first_sync() or 0 :],
+                None,
+            )
+        if data:
+            self.recorder.out(data)
 
     def backlog(self):
         """Pieces a viewer may have waiting: stream.viewer_backlog seconds of them."""

@@ -11,8 +11,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Donde el vídeo que sale da un salto (piezas saltadas, una repetición del emisor que acaba antes de tiempo, o las marcas de tiempo del propio stream que saltan), aceclient pone la marca de discontinuidad de MPEG-TS, que dice al reproductor que el salto es a propósito.
 
 ### Corregido
-### Corregido
 
+- El `out.ts` de las grabaciones empezaba con lo que había antes del primer fotograma clave, que ningún reproductor llega a ver. Ahora empieza donde empieza el reproductor.
 - Una repetición del emisor que empezaba antes del primer fotograma enviado (al abrir el canal justo en el trozo que reenvía) salía entera: se veía vídeo ya visto. Ahora se deja fuera desde el primer fotograma que coincide byte a byte con uno enviado.
 - Tras saltar las piezas de una repetición, si el emisor la había cortado antes de lo esperado, el salto se llevaba también segundos de vídeo nuevo. Ahora aceclient comprueba la pieza en la que cae y, si ya va por delante (o aún es la repetición), va atrás (o adelante) a buscar dónde acabó.
 - Un emisor que reenvía el mismo trozo dos veces seguidas: la segunda copia se descargaba entera para tirarla (un parón mientras tanto). Ahora también se saltan sus piezas.

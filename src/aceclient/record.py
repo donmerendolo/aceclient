@@ -11,7 +11,8 @@ its last log.record_minutes, in a folder of its own (docs/parones.md).
             pieces.bin      the pieces kept (content + signature), as they came
             skipped.bin     the pieces of repeats left out, asked for only to be
                             recorded (none went out), when there are some
-            out.ts          exactly what went out to the players
+            out.ts          exactly what went out to the players, from where
+                            the first one starts (the PAT before a keyframe)
 
 Writing never stops the channel: it is done by a thread of its own, in order,
 so a slow disk (a folder shared over 9p) never holds up the event loop; an
