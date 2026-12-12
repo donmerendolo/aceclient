@@ -6,6 +6,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Añadido
 
+- Las grabaciones (`info.json`), `[collect]` (tabla `settings`) y `aceclient --version` dicen también el commit del que sale el código, no solo la versión: el de la versión publicada en PyPI, los binarios y la imagen, o el de la copia de git desde la que corre (como la que mantiene `contrib/update.sh`). Los cambios sin commit no se ven.
 - Mientras se graba un canal (`log.record`), aceclient pide también las piezas de las repeticiones del emisor que se saltan, solo con lo que sobra después de las del directo, y las guarda aparte en `skipped.bin`. Nunca salen al vídeo; sirven para comprobar después qué hizo el emisor.
 
 ### Corregido

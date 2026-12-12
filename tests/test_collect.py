@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import fake
 import pytest
 
-from aceclient import collect
+from aceclient import about, collect
 from aceclient.config import cfg
 
 
@@ -217,8 +217,8 @@ def test_probes_wait_for_the_lists_and_keep_the_index_as_it_was(db, monkeypatch)
 
 def test_the_version_and_settings_in_use_are_kept_and_each_change(db, monkeypatch):
     collect.index(b"[]")  # opens the database
-    (first,) = db("SELECT version, settings FROM settings")
-    assert first[0] == collect.version("aceclient-p2p")
+    (first,) = db("SELECT version, settings, git_commit FROM settings")
+    assert first[0] == about.version() and first[2] == about.commit()
     assert json.loads(first[1])["stream.start_behind"] == cfg.stream.start_behind
     monkeypatch.setattr(cfg.stream, "start_behind", 12.0)  # as config.apply does
     collect.settings_changed({"stream.start_behind": (30.0, 12.0)})

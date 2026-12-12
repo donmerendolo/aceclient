@@ -12,7 +12,6 @@ Docs: https://github.com/donmerendolo/aceclient
 import argparse
 import asyncio
 import contextlib
-import importlib.metadata
 import logging
 import os
 import re
@@ -23,7 +22,7 @@ import subprocess
 import sys
 import tomllib
 
-from . import collect, status
+from . import about, collect, status
 from .channel import Channel
 from .config import ConfigFile, Settings, apply, cfg, validate
 from .index import describe, live_index
@@ -205,7 +204,7 @@ def main():
     ap.add_argument(
         "--version",
         action="version",
-        version=f"%(prog)s {importlib.metadata.version('aceclient-p2p')}",
+        version=f"%(prog)s {about.describe()}",
     )
     args = ap.parse_args()
 

@@ -49,6 +49,7 @@ Código en `src/aceclient/`:
 | `collect.py` | recoger datos de los canales de las listas (`[collect]`): índice, listas, trackers, PEX, canales abiertos, y cuándo lanzar las sondas |
 | `probe.py` | una sonda de `[collect]`: el canal abierto como para un espectador (un `Swarm` que solo pide una pieza), lo que dice cada peer y el veredicto |
 | `record.py` | grabar un canal para depurar (`log.record`): mensajes, piezas, salida y log |
+| `about.py` | la versión y el commit del que sale el código: un fichero `COMMIT` que escribe el workflow de release, o el `.git` de la copia desde la que corre |
 | `writer.py` | el hilo que escribe en disco por el bucle principal, en orden y con límite (lo usan `collect.py` y `record.py`) |
 | `ts.py` | MPEG-TS: primer fotograma clave, repeticiones del emisor y saltos de tiempo |
 | `net.py` | dirección de salida (`vpn.source`), HTTP/UDP para trackers, resolución e índice, y las direcciones como texto (`hostport`, `addr_of`) |

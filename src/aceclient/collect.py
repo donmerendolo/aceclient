@@ -37,11 +37,10 @@ import sqlite3
 import threading
 import time
 import zlib
-from importlib.metadata import version
 
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from . import config
+from . import about, config
 from .config import cfg, flat, state_path
 from .net import hostport
 from .writer import Writer
@@ -93,7 +92,11 @@ CREATE TABLE IF NOT EXISTS probes (
 """
 
 # columns added to a table after its first version, at its end, in this order
-ADDED = [("nodes", "v INTEGER"), ("nodes", "platform INTEGER")]
+ADDED = [
+    ("nodes", "v INTEGER"),
+    ("nodes", "platform INTEGER"),
+    ("settings", "git_commit TEXT"),
+]
 
 MAX_TEXT = 300  # an error, a LAST_PIECE_V2 in hex: no more than this kept
 
@@ -186,9 +189,11 @@ def row(table, *values):
 
 
 def settings():
-    """(now, aceclient's version, every setting in use as JSON): with each change
-    to the settings file too, since it is applied without a restart."""
-    return time.time(), version("aceclient-p2p"), json.dumps(flat(cfg), default=str)
+    """(now, aceclient's version, every setting in use as JSON, the commit its
+    code comes from or None): with each change to the settings file too, since
+    it is applied without a restart."""
+    settings = json.dumps(flat(cfg), default=str)
+    return time.time(), about.version(), settings, about.commit()
 
 
 def settings_changed(changes):

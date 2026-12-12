@@ -28,9 +28,8 @@ import re
 import shutil
 import time
 import weakref
-from importlib.metadata import version
 
-from . import config
+from . import about, config
 from .config import cfg, state_path
 from .net import hostport
 from .writer import Writer
@@ -78,7 +77,8 @@ class Recorder:
         self.offset = 0  # bytes in this segment's pieces.bin
         self.broken = False
         info = {  # the settings now, not when the thread gets to it
-            "aceclient": version("aceclient-p2p"),
+            "aceclient": about.version(),
+            "commit": about.commit(),
             "content_id": t.content_id,
             "infohash": t.infohash.hex(),
             "name": t.name,
