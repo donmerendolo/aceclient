@@ -207,6 +207,14 @@ class Timeline:
     copy, so this holds for them; for new video it would take the same coded
     picture. So that frame is held back until it has all come.
 
+    A repeat can also start before the first frame we sent (a viewer who joined
+    during the stretch the emitter re-sends): the timestamps go back to frames
+    never sent, which pass through, and then reach frames that were. While the
+    stream is still behind the newest frame sent, the first frame that is one
+    sent, whole and byte for byte, starts the repeat there, as if the stream had
+    gone back to it; where and how the stream was cut is kept from when it went
+    back, so the repeat ends at that cut as any other.
+
     A repeat that is a byte copy (every one recorded) ends where the stream was
     cut off: the emitter re-sends from a while back, up to the very byte it had
     stopped at, which can be in the middle of a frame or of a packet, and goes on
@@ -249,11 +257,17 @@ class Timeline:
         self.synced = False
         self.pid = None  # the video PID: the first one whose PES has a PTS
         self.top = None  # newest DTS of the stretch going out
+        self.peak = None  # newest DTS sent at all
+        # after going back to frames never sent, while still behind `peak`: where
+        # what went out ended then and its last bytes (see frame); None otherwise
+        self.cut = None
+        self.cut_tail = None  # the tail to end a repeat found behind the cut at
         self.sent = 0  # ticks of stream sent so far, to know what is old
         # PTS -> (self.sent then, start of that frame, where it went out)
         self.seen = {}
         self.order = collections.deque()  # (self.sent, PTS) as they went out
         self.dropping = None  # PTS where the repeat being left out started
+        self.dropped = None  # DTS of the last frame of it left out
         self.fresh = 0  # frames that went out never sent before (not repeats)
         self.offset = 0  # bytes passed on so far
         self.tail = b""  # the last bytes passed on
@@ -325,9 +339,13 @@ class Timeline:
                     events += self.frame(
                         *found[1:], at + i, at + max(kept_from, cut), i - piece, whole
                     )
+                    if self.cut is not None and self.cut[1] is None:  # just went back
+                        before = self.tail + b"".join(out) + buf[kept_from:cut]
+                        self.cut = (self.cut[0], before[-TAIL:])
                     if was is None and self.dropping is not None:
                         out.append(buf[kept_from : max(kept_from, cut)])
-                        tail = (self.tail + b"".join(out))[-TAIL:]
+                        tail = self.cut_tail or (self.tail + b"".join(out))[-TAIL:]
+                        self.cut_tail = None
                         self.splice = tail if len(tail) == TAIL else None
                         resume = self.find_end(buf, max(kept_from, cut))
                         events[mark:-1] = [
@@ -376,8 +394,38 @@ class Timeline:
         self.finder = KeyframeFinder()
         self.rest, self.synced = b"", False
         self.dropping, self.splice, self.carry = None, None, b""
+        self.cut = None
         self.unhashed.clear()  # what went out before doesn't go on into what comes
         self.out_tail = b""
+
+    def landing(self, data):
+        """Before the piece a skipped repeat landed on goes out: None if the stream
+        goes on in it as expected (the tail passed on before the repeat is there)
+        or it can't be told; else (seconds its video is past where the stream was
+        cut, seconds of video it holds): past it, the copy ended in a piece
+        before; behind it (< 0), the copy is still going on (see Swarm.landed).
+        Only an estimate: a repeat that started before the first frame sent went
+        out in two stretches, so where its end is can't be told in bytes."""
+        tail = self.splice
+        if self.dropping is None or not tail or tail in data:
+            return None
+        # the tail can start in the piece before and end in this one
+        if any(data.startswith(tail[-k:]) for k in range(PACKET, TAIL)):
+            return None
+        dts, i = [], sync_offset(data)
+        while i is not None and i + PACKET <= len(data):
+            if data[i] != 0x47:
+                i = sync_offset(data, i + 1)
+                continue
+            pid = (data[i + 1] & 0x1F) << 8 | data[i + 2]
+            if pid == self.pid and data[i + 1] & 0x40:
+                found = pes_start(payload(data[i : i + PACKET])[0])
+                if found and is_video(found[0]):
+                    dts.append(found[2])
+            i += PACKET
+        if not dts:
+            return None
+        return ahead(dts[0], self.top) / TICKS, ahead(dts[-1], dts[0]) / TICKS
 
     def find_end(self, buf, start, before=0):
         """Where the repeat being left out reaches the tail passed on before it,
@@ -407,8 +455,14 @@ class Timeline:
         PTS (see whole_frame)."""
         events = []
         if self.dropping is not None:
-            if self.was_sent(pts, start):
-                return []  # still the repeat
+            if self.was_sent(pts, start):  # still the repeat
+                again = ahead(dts, self.dropped) < -self.gap
+                self.dropped = dts
+                if again and self.skip_ahead(  # back again: another copy, skipped too
+                    ahead(self.top, dts) / TICKS, self.ends(pts, end, into)
+                ):
+                    return [("repeat", ahead(self.top, dts) / TICKS)]
+                return []
             d = ahead(dts, self.top)
             self.dropping = None
             if d < 0:  # frames never sent, back: a new stretch
@@ -421,13 +475,26 @@ class Timeline:
             # else past where the stream was: go on
         elif self.top is not None:
             d = ahead(dts, self.top)
-            if d < 0:
+            if d >= 0 and self.cut and whole and self.was_sent(pts, start):
+                # behind the cut still, a frame sent: the repeat started before it
+                back = ahead(self.peak, dts)
+                (cut_end, self.cut_tail), self.cut = self.cut, None
+                if self.skip_repeats and self.skip_ahead(
+                    back / TICKS, self.ends(pts, cut_end, into)
+                ):
+                    self.dropping, self.dropped, self.top = pts, dts, self.peak
+                    return [("repeat", back / TICKS)]
+                self.cut_tail = None
+                events.append(("repeat shown", back / TICKS))
+            elif d < 0:
                 if not (self.was_sent(pts, start) and whole):
                     events.append(("back", d / TICKS))
+                    if self.cut is None:  # where the stream was cut: see feed
+                        self.cut = (end, None)
                 elif self.skip_repeats and self.skip_ahead(
                     -d / TICKS, self.ends(pts, end, into)
                 ):
-                    self.dropping = pts
+                    self.dropping, self.dropped = pts, dts
                     return [("repeat", -d / TICKS)]
                 else:
                     events.append(("repeat shown", -d / TICKS))
@@ -458,6 +525,8 @@ class Timeline:
         elif (d := ahead(dts, self.top)) > 0:
             self.sent += d
             self.top = dts
+        if self.peak is None or ahead(dts, self.peak) > 0:
+            self.peak, self.cut = dts, None  # past where it was: nothing behind
         self.seen[pts] = (self.sent, start, here)
         self.whole.pop(pts, None)  # this one is hashed once it has all gone out
         self.unhashed.append((here, pts))
@@ -474,10 +543,12 @@ class Timeline:
         up to the next frame, is that frame's bytes; None if that can't be told
         yet (its end isn't in buf); False otherwise."""
         _, pts, dts, start = found
+        behind = ahead(dts, self.top) < 0 if self.top is not None else False
+        if self.cut is not None and ahead(dts, self.peak) <= 0:
+            behind = True  # still behind the cut, after going back: see frame
         if (
             self.dropping is not None
-            or self.top is None
-            or ahead(dts, self.top) >= 0
+            or not behind
             or not self.was_sent(pts, start)
             or pts not in self.whole
         ):

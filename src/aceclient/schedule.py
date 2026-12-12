@@ -49,6 +49,9 @@ class Pieces:
         self.bad_copies = {}
         self.strikes = {}  # IP -> pieces it was shown to have sent bad data in
         self.next = None  # next piece to write out
+        # pieces behind `next` still wanted, never to go out (a recording keeps
+        # the repeats skipped): asked for last, with what peers have to spare
+        self.extra = set()
         self.received = 0  # bytes of chunk data received
 
     def got_chunk(self, peer, idx, chunk, data, ts=0.0):
@@ -80,7 +83,10 @@ class Pieces:
                     self.too_slow(p)
         if good:
             peer.slow = 0
-            self.done[idx] = piece[: self.t.content_len]
+            if idx in self.extra:
+                self.extra.discard(idx)
+            else:
+                self.done[idx] = piece[: self.t.content_len]
             self.on_piece(idx, piece, ts)
             if (bad := self.bad_copies.pop(idx, None)) is not None:
                 self.compare(idx, bad, piece)
@@ -146,12 +152,13 @@ class Pieces:
 
     def request_missing(self, peers, newest, now):
         window = self.window()
+        self.extra = {i for i in self.extra if self.next - window <= i < self.next}
         for d in (self.chunks, self.done, self.bad_copies):
-            for i in [i for i in d if i < self.next]:
+            for i in [i for i in d if i < self.next and i not in self.extra]:
                 del d[i]
         for p in peers:
             for i, t0 in list(p.pending.items()):
-                if i < self.next:
+                if i < self.next and i not in self.extra:
                     p.forget(i, cancel=True)
                 elif now - t0 > REQUEST_TIMEOUT:
                     p.forget(i, cancel=True)
@@ -235,6 +242,12 @@ class Pieces:
             if cands:
                 if i in self.bad_copies:  # came bad once: whole, one peer
                     self.chunks.pop(i, None)
+                min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
+                busy.add(i)
+        for i in sorted(self.extra - busy - self.done.keys()):
+            cands = [p for p in peers if can_give(p, i) and len(p.pending) < limit(p)]
+            if cands:
+                self.chunks.pop(i, None)  # not chased: asked again whole if late
                 min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
 
     def urgent_after(self, p, i):

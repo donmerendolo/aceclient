@@ -243,6 +243,76 @@ def test_the_swarm_is_told_where_a_repeat_ends():
     assert piece[ends : ends + 4 * 188] == sent[-4 * 188 :]
 
 
+def test_a_repeat_that_starts_before_the_first_frame_sent_is_left_out_too():
+    # joined at frame 40; the emitter is cut off in frame 150 and re-sends from
+    # frame 10: frames 10-39 were never sent (they go out), 40-149 were (left out)
+    def frame(i):
+        return pes_with_pts(100 + i / 25) + packet(VIDEO_PID, b"frame %d" % i, False)
+
+    def frames(a, b):
+        return b"".join(frame(i) for i in range(a, b))
+
+    told = []
+    t = Timeline(skip_ahead=lambda seconds, ends: told.append((seconds, ends)) or 1)
+    sent = t.feed(PAT + PMT + frames(40, 150) + frame(150)[:24])[0]
+    piece = frames(10, 151) + frames(151, 160)
+    out, events = t.feed(piece)
+    assert [e for e, _ in events] == ["back", "repeat"]
+    assert out.startswith(frames(10, 40)) and out.endswith(frames(151, 160))
+    assert b"frame 40" not in out and b"frame 149" not in out
+    ((seconds, ends),) = told
+    assert seconds == 4.36  # from frame 149, the newest sent, back to frame 40
+    # where the copy reaches the tail sent before the cut, as for any repeat
+    assert piece[ends : ends + 4 * 188] == sent[-4 * 188 :]
+
+
+def test_a_second_copy_right_after_the_first_is_skipped_too():
+    # an emitter that re-sends the same stretch twice in a row, and whose copies
+    # don't end on the bytes sent before the cut: each copy has its pieces skipped
+    def frame(i):
+        return pes_with_pts(100 + i / 25) + packet(VIDEO_PID, b"frame %d" % i, False)
+
+    def frames(a, b):
+        return b"".join(frame(i) for i in range(a, b))
+
+    told = []
+    t = Timeline(skip_ahead=lambda seconds, ends: told.append(seconds) or True)
+    t.feed(PAT + PMT + frames(0, 400))
+    out, events = t.feed(frames(40, 398) + frames(40, 400) + frames(400, 410))
+    assert out == frames(400, 410)
+    assert [e for e, _ in events] == ["repeat", "repeat"] and told == [14.36, 14.36]
+
+
+def test_the_piece_landed_on_says_if_the_copy_ended_before_it():
+    def frame(i):
+        return pes_with_pts(100 + i / 25) + packet(VIDEO_PID, b"frame %d" % i, False)
+
+    def frames(a, b):
+        return b"".join(frame(i) for i in range(a, b))
+
+    t = Timeline(skip_ahead=lambda seconds, ends: True)
+    t.feed(PAT + PMT + frames(0, 150))
+    assert t.feed(frames(40, 60))[1] == [("repeat", 4.36)]  # left out from here
+    # the piece holding the end of the copy: the stream goes on in it
+    assert t.landing(frames(140, 150) + frames(150, 160)) is None
+    # still the copy, 1.96 s before the cut: the end is further on
+    assert t.landing(frames(100, 120)) == (-1.96, 0.76)
+    # the copy ended in a piece before: its video 3 s past the cut, 0.76 s of it
+    assert t.landing(frames(225, 245)) == (3.04, 0.76)
+
+
+def test_new_video_behind_the_cut_is_not_a_repeat():
+    # going back to frames never sent, then to new pictures at timestamps sent
+    def frame(seconds, picture):
+        return pes_with_pts(seconds) + packet(VIDEO_PID, picture, False)
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(frame(100 + i / 25, b"old %d" % i) for i in range(50)))
+    behind = b"".join(frame(99 + i / 25, b"new %d" % i) for i in range(75))
+    out, events = t.feed(behind)
+    assert out == behind and [e for e, _ in events] == ["back"]
+
+
 def test_a_stream_without_sync_is_passed_on_once_in_small_reads():
     t = Timeline()
     junk = bytes(b for b in range(256) if b != 0x47) * 3  # sync lost for good

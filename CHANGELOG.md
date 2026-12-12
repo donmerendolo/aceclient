@@ -4,6 +4,17 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+### Añadido
+
+- Mientras se graba un canal (`log.record`), aceclient pide también las piezas de las repeticiones del emisor que se saltan, solo con lo que sobra después de las del directo, y las guarda aparte en `skipped.bin`. Nunca salen al vídeo; sirven para comprobar después qué hizo el emisor.
+
+### Corregido
+
+- Una repetición del emisor que empezaba antes del primer fotograma enviado (al abrir el canal justo en el trozo que reenvía) salía entera: se veía vídeo ya visto. Ahora se deja fuera desde el primer fotograma que coincide byte a byte con uno enviado.
+- Tras saltar las piezas de una repetición, si el emisor la había cortado antes de lo esperado, el salto se llevaba también segundos de vídeo nuevo. Ahora aceclient comprueba la pieza en la que cae y, si ya va por delante (o aún es la repetición), va atrás (o adelante) a buscar dónde acabó.
+- Un emisor que reenvía el mismo trozo dos veces seguidas: la segunda copia se descargaba entera para tirarla (un parón mientras tanto). Ahora también se saltan sus piezas.
+- El `/status` y el log podían decir que el canal iba por delante del directo (`-85s behind the live edge`) mientras esperaba una pieza que el emisor aún no había hecho. Ahora dice 0 s.
+
 ## [0.5.0] - 2026-12-12
 
 ### Añadido

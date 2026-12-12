@@ -71,6 +71,21 @@ def test_everything_goes_in_and_only_the_last_minutes_stay(tmp_path, monkeypatch
     assert read(last, "out.ts") == b"TS3"
 
 
+def test_the_pieces_of_a_repeat_left_out_are_kept_apart(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    r = Recorder(T)
+    r.piece(100, 5.0, b"P" * 10)
+    r.piece(101, 5.0, b"S" * 7, skipped=True)
+    r.piece(102, 5.0, b"S" * 3, skipped=True)
+    r.close()
+    record._writer.join()
+    (seg,) = [os.path.join(r.dir, p) for p in os.listdir(r.dir) if p.startswith("seg-")]
+    assert read(seg, "pieces.bin") == b"P" * 10  # only what can go out
+    assert read(seg, "skipped.bin") == b"S" * 10
+    got = [(e["kind"], e["index"], e["offset"]) for e in events(seg)]
+    assert got == [("piece", 100, 0), ("skipped", 101, 0), ("skipped", 102, 7)]
+
+
 def test_a_disk_error_ends_the_recording_not_the_channel(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
     r = Recorder(T)

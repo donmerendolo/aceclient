@@ -71,6 +71,9 @@ class Output:
     def jumped(self):
         self.timeline.jumped()
 
+    def landing(self, data):
+        return self.timeline.landing(data)
+
     def __call__(self, data):
         data, events = self.timeline.feed(data)
         if self.recorder:
