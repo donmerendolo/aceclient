@@ -2,8 +2,8 @@
 # (The same file with its comments in Spanish: config.example.toml.)
 # Every key is optional; these are the defaults. Command-line flags win over the file.
 # The file is re-read when it changes: values apply from their next use (next channel,
-# next tracker round, next request...) without restarting, except server.port and
-# server.bind, which need a restart.
+# next tracker round, next request...) without restarting, except server.port,
+# server.bind and trackers.threads, which need a restart.
 
 [server]
 # HTTP server port (like --http); 0: no server
@@ -29,7 +29,8 @@ status_gone = 30.0
 # E.g. "vlc --fullscreen -" or, on Windows, '"C:\Program Files\mpv\mpv.exe" -'
 player = ""
 # seconds behind the newest piece to start playing: the cushion that carries
-# viewers through the emitter's own pauses
+# viewers through the emitter's own pauses. A pause shorter than the cushion
+# isn't a stall (see stall_min)
 start_behind = 30.0
 # no video within this many seconds of opening: give up (503)
 start_deadline = 20.0
@@ -37,13 +38,15 @@ start_deadline = 20.0
 dead_after = 60.0
 # skip a piece nobody has after this long
 stall_skip = 6.0
-# no progress at all for this many seconds: jump to the live edge
+# no progress at all for this many seconds: jump ahead, to start_behind seconds
+# from the live edge (or to the next piece, if that close already)
 stall_resync = 15.0
 # seconds of video a viewer may have waiting before it is dropped (one that
 # reads nothing for dead_after seconds is dropped too)
 viewer_backlog = 120.0
-# leave out stretches the emitter re-sends (the player pauses instead of
-# showing them again); false: pass them on, only log them
+# leave out stretches the emitter re-sends: the player goes on with what is
+# new (if the emitter hasn't sent it yet and the cushion runs out, it waits
+# instead of showing them again); false: pass them on, only log them
 skip_repeats = true
 # seconds of stream sent that are remembered, to recognise a repeat
 repeat_memory = 60.0
@@ -55,7 +58,8 @@ av_apart = 3.0
 # seconds after the first data to wait for a video keyframe to start at
 keyframe_wait = 2.0
 # bytes read looking for where to start before a viewer gets anything (no
-# MPEG-TS in them: give up)
+# MPEG-TS in them: give up), and looking for a keyframe after skipping pieces
+# (none: go on as is)
 max_start_bytes = 16777216
 # seconds of stream timestamps needed to measure the real pace
 pace_span = 2.0
@@ -69,7 +73,9 @@ pace_wait = 3.0
 # clock (time between the pieces it makes: a burst and the pause before it
 # even out)
 pace_window = 60.0
-# output gaps shorter than this (or 3 pieces) are jitter, not stalls
+# output gaps shorter than this (or 3 pieces) are jitter, not stalls. On
+# channels delivered in bursts a stall is a pause over 1.5 times their usual
+# gaps, start_behind at most (docs/parones.md)
 stall_min = 2.0
 # seconds after reconnecting in which a jump of the live edge means the
 # old connections were stale

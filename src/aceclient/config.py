@@ -46,12 +46,14 @@ class Stream:
     start_deadline: float = 20.0  # no video this long after opening: give up (503)
     dead_after: float = 60.0  # no video for this long once playing: channel is dead
     stall_skip: float = 6.0  # skip a piece nobody has after this long
-    stall_resync: float = 15.0  # no progress at all for this long: jump to the edge
+    # no progress at all for this long: jump ahead, start_behind from the edge
+    stall_resync: float = 15.0
     # seconds of video a viewer may have waiting before it's dropped; one that
     # reads nothing for dead_after seconds is dropped too
     viewer_backlog: float = 120.0
-    # leave out stretches the emitter re-sends (the player pauses instead of
-    # showing them again); false: pass them on, only log them
+    # leave out stretches the emitter re-sends: the player goes on with what is
+    # new (waiting for it, if not sent yet and the cushion runs out); false: pass
+    # them on, only log them
     skip_repeats: bool = True
     # seconds of stream sent remembered, for repeats (they went 15-27 s back)
     repeat_memory: float = 60.0
@@ -60,7 +62,9 @@ class Stream:
     # has audio from one moment and video from another)
     av_apart: float = 3.0
     keyframe_wait: float = 2.0  # seconds after the first data to wait for a keyframe
-    max_start_bytes: int = 1 << 24  # data a viewer may wait on before its first byte
+    # data a viewer may wait on before its first byte; and looked through for a
+    # keyframe after a jump
+    max_start_bytes: int = 1 << 24
     pace_span: float = 2.0  # seconds of stream timestamps needed to measure the pace
     # the pace is measured all along, over this many seconds of the source's own
     # clock: total time over pieces made, so a burst (a source catching up) and

@@ -4,8 +4,8 @@
 # la línea de comandos mandan sobre el fichero.
 # El fichero se vuelve a leer cuando cambia: cada valor se aplica la próxima vez
 # que se usa (el próximo canal, la próxima ronda de trackers, la próxima
-# petición...) sin reiniciar, salvo server.port y server.bind, que necesitan
-# reiniciar.
+# petición...) sin reiniciar, salvo server.port, server.bind y
+# trackers.threads, que necesitan reiniciar.
 
 [server]
 # puerto del servidor HTTP (como --http); 0: sin servidor
@@ -34,7 +34,8 @@ status_gone = 30.0
 # Por ejemplo "vlc --fullscreen -" o, en Windows, '"C:\Program Files\mpv\mpv.exe" -'
 player = ""
 # a cuántos segundos por detrás de la pieza más nueva se empieza a reproducir:
-# el colchón con el que se aguantan las pausas del propio emisor
+# el colchón con el que se aguantan las pausas del propio emisor. Una pausa
+# más corta que el colchón no cuenta como parón (ver stall_min)
 start_behind = 30.0
 # si no llega vídeo en estos segundos desde que se abre, se abandona (503)
 start_deadline = 20.0
@@ -42,13 +43,15 @@ start_deadline = 20.0
 dead_after = 60.0
 # una pieza que nadie tiene se salta pasado este tiempo
 stall_skip = 6.0
-# si no avanza nada en estos segundos, se salta al directo
+# si no avanza nada en estos segundos, se salta adelante: a start_behind
+# segundos del directo (o a la pieza siguiente, si ya se está así de cerca)
 stall_resync = 15.0
 # segundos de vídeo que un espectador puede tener pendientes antes de que se le
 # corte (también se corta al que no lee nada durante dead_after segundos)
 viewer_backlog = 120.0
-# quitar los tramos que el emisor vuelve a mandar (el reproductor se para en vez
-# de mostrarlos otra vez); false: pasarlos tal cual, solo anotarlos en el log
+# quitar los tramos que el emisor vuelve a mandar: el reproductor sigue con lo
+# nuevo (si el emisor aún no lo ha mandado y el colchón no llega, espera en vez
+# de mostrar lo ya visto); false: pasarlos tal cual, solo anotarlos en el log
 skip_repeats = true
 # segundos de lo enviado que se recuerdan, para reconocer una repetición
 repeat_memory = 60.0
@@ -62,7 +65,8 @@ av_apart = 3.0
 # vídeo por el que empezar
 keyframe_wait = 2.0
 # bytes que se pueden leer buscando por dónde empezar antes de mandarle nada a
-# un espectador (si en ellos no hay MPEG-TS, se abandona)
+# un espectador (si en ellos no hay MPEG-TS, se abandona), y buscando un
+# fotograma clave tras saltar piezas (si no aparece, se sigue tal cual)
 max_start_bytes = 16777216
 # segundos de marcas de tiempo del stream que hacen falta para medir el ritmo
 # real
@@ -78,7 +82,9 @@ pace_wait = 3.0
 # antes se compensan)
 pace_window = 60.0
 # huecos en la salida más cortos que esto (o que 3 piezas) son variaciones
-# normales, no parones
+# normales, no parones. En canales que entregan a ráfagas cuenta como parón
+# una pausa de más de 1,5 veces sus huecos habituales, como mucho start_behind
+# (docs/parones.md)
 stall_min = 2.0
 # segundos después de reconectar en los que un salto del borde en directo
 # significa que las conexiones de antes se habían quedado atascadas
