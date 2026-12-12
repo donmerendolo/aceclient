@@ -343,6 +343,52 @@ def test_a_landing_still_in_the_repeat_skips_on_and_never_back_past_it():
     assert not [i for i in p.pending if here < i < here + 8]
 
 
+def test_a_landing_with_bad_estimates_still_closes_in_fast():
+    s, p, _ = playing_swarm(range(1000, 1400))
+    here, gone = s.pieces.next, []
+
+    def out(data):
+        gone.append(s.pieces.next)
+        if len(gone) == 1:
+            assert s.skip_repeat(6.0, 3 * T.content_len)
+
+    # 100 s before the cut, then always "1 s past it": a piece at a time back
+    s.out = out
+    out.landing = lambda data: (-100.0 if s.pieces.next == here + 3 else 1.0, 1.0)
+    s.pieces.done[here] = s.pieces.done[here + 3] = b"v" * T.content_len
+    s.schedule()
+    assert s.pieces.next == 1400  # forward, but not past the newest piece
+    p.have.add(1400)
+    s.pieces.done[1400] = b"v" * T.content_len
+    s.schedule()
+    # the estimate missed once: between here + 4 and 1400, not one back but a
+    # quarter of the way in
+    low, high = here + 4, 1400
+    assert s.pieces.next == high - 1 - (high - low) // 4
+    assert s.pieces.next in p.pending  # what the peer has there is remembered
+
+
+def test_a_landing_far_past_the_end_can_still_go_back_for_it():
+    s, p, _ = playing_swarm(range(1000, 1400))
+    p.have |= set(range(1400, 1500))  # the emitter went on
+    here, gone = s.pieces.next, []
+
+    def out(data):
+        gone.append(s.pieces.next)
+        if len(gone) == 1:
+            assert s.skip_repeat(6.0, 60 * T.content_len)
+
+    s.out = out
+    out.landing = lambda data: (55.0, 1.0) if s.pieces.next == here + 60 else None
+    s.pieces.done[here] = b"v" * T.content_len
+    s.schedule()  # waiting for the piece landed on
+    p.pending.pop(here + 60)  # it came in
+    s.pieces.done[here + 60] = b"v" * T.content_len
+    s.schedule()
+    # further back than the pieces asked ahead: what the peer has there is kept
+    assert s.pieces.next == here + 5 and here + 5 in p.pending
+
+
 def test_a_landing_never_goes_back_before_the_pieces_skipped():
     s, _, _ = playing_swarm(range(1000, 1100))
     here, gone = s.pieces.next, []

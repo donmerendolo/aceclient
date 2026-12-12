@@ -138,8 +138,8 @@ class Swarm:
         self.video_at = None  # when the first piece went out
         self.skip_to = None  # where to go on once the piece going out is out
         # after skipping a repeat's pieces: (first piece it may end in, the piece
-        # landed on, first piece known to be past it or None), until the piece
-        # landed on is checked (see landed)
+        # landed on, first piece known to be past it or None, moves so far),
+        # until the piece landed on is checked (see landed)
         self.landing = None
         self.jumped = False  # pieces were skipped: the output is told before the next
         self.peers = Connections(
@@ -370,12 +370,14 @@ class Swarm:
         should hold the end, by the seconds it is off over the seconds a piece
         holds, within what it has learnt: never before the first piece skipped,
         nor back to one known to be too far or forward to one known to be too
-        early. True if it moved; that piece is checked the same way when it
-        comes."""
-        low, at, high = self.landing
+        early. Once an estimate has missed, never within a quarter of either
+        end, so even bad estimates (pieces holding very different seconds of
+        video) find it in a few steps, as a bisection would. True if it moved; that
+        piece is checked the same way when it comes."""
+        low, at, high, tries = self.landing
         check = getattr(self.out, "landing", None)
         verdict = check(self.pieces.done[at]) if check else None
-        self.landing = None
+        self.landing, self.pieces.floor = None, None
         if verdict is None:
             return False
         off, span = verdict
@@ -385,8 +387,14 @@ class Swarm:
         elif pieces > 1:  # the copy goes on for a while yet: forward
             low, to = at + 1, at + pieces
             to = min(to, high - 1) if high is not None else to
+            to = min(to, max(at + 1, self.newest + 1))  # not past what exists
         else:  # the end is in this piece or the next: on, as it comes
             return False
+        if tries and high is not None and high - low > 3:
+            # an estimate already missed: never closer than a quarter to either
+            # end, so a bad one still cuts the pieces left by a quarter at least
+            quarter = (high - low) // 4
+            to = min(max(to, low + quarter), high - 1 - quarter)
         if to == at or to < low or (high is not None and to >= high):
             return False
         log.info(
@@ -400,7 +408,8 @@ class Swarm:
         if to > at and self.recorder:  # skipped too: for the recording only
             self.pieces.extra.update(range(at, to))
         self.pieces.extra -= set(range(to, at))  # wanted now: they go out
-        self.landing, self.pieces.next = (low, to, high), to
+        self.landing, self.pieces.next = (low, to, high, tries + 1), to
+        self.pieces.floor = low
         return True
 
     def start_over(self):
@@ -501,7 +510,8 @@ class Swarm:
                     self.pieces.next,
                     self.skip_to - 1,
                 )
-                self.landing = (self.pieces.next, self.skip_to, None)
+                self.landing = (self.pieces.next, self.skip_to, None, 0)
+                self.pieces.floor = self.pieces.next
                 if self.recorder:  # the repeat, for the recording: never goes out
                     self.pieces.extra.update(range(self.pieces.next, self.skip_to))
                 self.pieces.next, self.skip_to = self.skip_to, None

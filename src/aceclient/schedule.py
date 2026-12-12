@@ -52,6 +52,9 @@ class Pieces:
         # pieces behind `next` still wanted, never to go out (a recording keeps
         # the repeats skipped): asked for last, with what peers have to spare
         self.extra = set()
+        # pieces from here on may still be wanted though behind `next` (a search
+        # for where a repeat ends): what peers have of them is not forgotten
+        self.floor = None
         self.received = 0  # bytes of chunk data received
 
     def got_chunk(self, peer, idx, chunk, data, ts=0.0):
@@ -163,7 +166,8 @@ class Pieces:
                 elif now - t0 > REQUEST_TIMEOUT:
                     p.forget(i, cancel=True)
                     self.too_slow(p)
-            for i in [i for i in p.have if i < self.next - window]:
+            keep = self.next if self.floor is None else min(self.next, self.floor)
+            for i in [i for i in p.have if i < keep - window]:
                 p.have.discard(i)
         # as the official engine: each peer gets pieces in proportion to how fast
         # it has been delivering, and each piece goes to the peer that should have
