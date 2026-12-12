@@ -37,10 +37,12 @@ import sqlite3
 import threading
 import time
 import zlib
+from importlib.metadata import version
 
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from .config import cfg, state_path
+from . import config
+from .config import cfg, flat, state_path
 from .net import hostport
 from .writer import Writer
 
@@ -83,6 +85,7 @@ CREATE TABLE IF NOT EXISTS channels (
 CREATE TABLE IF NOT EXISTS pieces (
     at REAL, infohash TEXT, peer TEXT, idx INTEGER, made REAL, good INTEGER,
     secs REAL, bytes INTEGER, ended TEXT);
+CREATE TABLE IF NOT EXISTS settings (at REAL, version TEXT, settings TEXT);
 CREATE TABLE IF NOT EXISTS verdicts (at REAL, infohash TEXT, secs REAL, verdict TEXT);
 CREATE TABLE IF NOT EXISTS probes (
     at REAL, infohash TEXT, peer TEXT, secs REAL, ended TEXT, handshake TEXT,
@@ -108,6 +111,7 @@ class Store:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN {column}")
         self.lock = threading.Lock()  # index and lists write from threads
         self.last = {}  # what was stored last: ("index",) / ("list", name) -> sha
+        self.add("settings", *settings())  # what the rows from now on come from
 
     def add(self, table, *row):
         with self.lock:
@@ -179,6 +183,22 @@ def write(method):
 def row(table, *values):
     """One row added to a table, by the writer thread."""
     write(lambda s: s.add(table, *values))
+
+
+def settings():
+    """(now, aceclient's version, every setting in use as JSON): with each change
+    to the settings file too, since it is applied without a restart."""
+    return time.time(), version("aceclient-p2p"), json.dumps(flat(cfg), default=str)
+
+
+def settings_changed(changes):
+    if _store is None:
+        store()  # collecting just turned on: it opens with them
+    else:
+        row("settings", *settings())
+
+
+config.listeners.append(settings_changed)
 
 
 def source():

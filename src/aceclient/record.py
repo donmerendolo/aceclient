@@ -25,8 +25,10 @@ import os
 import re
 import shutil
 import time
+import weakref
 from importlib.metadata import version
 
+from . import config
 from .config import cfg, state_path
 from .net import hostport
 from .writer import Writer
@@ -38,6 +40,17 @@ PIECE = 0x07
 PIECE_HEADER = 1 + 8 + 8 + 2  # id, index, timestamp, chunk: the data isn't kept
 MAX_WAITING = 64 << 20  # bytes waiting for the disk at most (~30 s of 8 Mbit/s)
 _writer = Writer("record", MAX_WAITING)  # one for every recording
+_open = weakref.WeakSet()  # the recordings going on
+
+
+def settings_changed(changes):
+    """A change to the settings file, applied while recording: info.json has the
+    settings at the start, so each recording going on is told what changed."""
+    for r in list(_open):
+        r.write(kind="settings", changed={k: list(v) for k, v in changes.items()})
+
+
+config.listeners.append(settings_changed)
 
 
 def wanted(content_id):
@@ -70,6 +83,7 @@ class Recorder:
             "settings": dataclasses.asdict(cfg),
         }
         _writer.put(lambda: self.start(getattr(t, "raw", b""), info), 0)
+        _open.add(self)
         log.warning(
             "%s: recording it in %s (its last %g min)",
             t.content_id[:8],
@@ -166,6 +180,7 @@ class Recorder:
 
     def close(self):
         """Once what is waiting is written."""
+        _open.discard(self)
         _writer.put(self.shut, 0)
 
     def shut(self):

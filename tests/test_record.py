@@ -116,3 +116,16 @@ def test_the_folder_says_the_channel_with_safe_characters(tmp_path, monkeypatch)
     r = Recorder(t, now=1_000_000.0 + 1)
     assert re.fullmatch(r"\d{8}-\d{6} e8cd9088", os.path.basename(r.dir))
     r.close()
+
+
+def test_a_settings_change_while_recording_goes_in(tmp_path, monkeypatch):
+    # info.json has the settings at the start; a change applied later is told
+    monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    r = Recorder(T)
+    record.settings_changed({"stream.start_behind": (30.0, 12.0)})
+    r.close()
+    record.settings_changed({"stream.start_behind": (12.0, 20.0)})  # not open now
+    record._writer.join()
+    (seg,) = [os.path.join(r.dir, d) for d in os.listdir(r.dir) if d.startswith("seg")]
+    told = [e for e in events(seg) if e["kind"] == "settings"]
+    assert [e["changed"] for e in told] == [{"stream.start_behind": [30.0, 12.0]}]

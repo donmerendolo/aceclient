@@ -7,6 +7,7 @@ learns the programs (PAT, then PMT) before the frame itself.
 """
 
 import collections
+import hashlib
 
 PACKET = 188
 H264, HEVC, MPEG2 = 0x1B, 0x24, (0x01, 0x02)  # PMT stream types
@@ -139,8 +140,12 @@ TAIL = 4 * PACKET  # bytes passed on that a repeat which is a copy ends with
 WRAP = 1 << 33  # PTS is 33 bits
 # bytes of a frame's start that must match for it to be a frame already sent:
 # all its first packet holds. The same timestamps alone aren't enough: an
-# emitter whose clock starts over reaches them again with new video
+# emitter whose clock starts over reaches them again with new video. Nor are
+# these bytes: a keyframe starts with headers (SPS, PPS, SEI) that its encoder
+# writes the same each time, so the whole frame must match too (see Timeline)
 SAME = 184
+# a frame bigger than this isn't kept to tell a repeat by (it passes through)
+MAX_FRAME = 4 << 20
 
 
 def ahead(a, b):
@@ -195,6 +200,13 @@ class Timeline:
     not (it hasn't started), the repeat passes through. Going back to
     timestamps never sent (a new source, its own clock) passes through too.
 
+    The first frame of a repeat must be the same as the one sent, byte for byte,
+    from its first packet to the next frame's: its timestamps and first bytes
+    alone can be those of new video (an encoder that starts over twice, its
+    keyframe's headers the same each time). Every repeat recorded is a byte
+    copy, so this holds for them; for new video it would take the same coded
+    picture. So that frame is held back until it has all come.
+
     A repeat that is a byte copy (every one recorded) ends where the stream was
     cut off: the emitter re-sends from a while back, up to the very byte it had
     stopped at, which can be in the middle of a frame or of a packet, and goes on
@@ -248,6 +260,10 @@ class Timeline:
         self.splice = None  # while leaving a repeat out: the tail it should reach
         self.carry = b""  # and the end of what was left out, in case it is split
         self.finder = None  # after a jump: looking for a keyframe to go on from
+        self.whole = {}  # PTS -> sha1 of that frame as it went out, start to end
+        self.unhashed = collections.deque()  # (where, PTS) of frames not hashed yet
+        self.out_tail = b""  # what went out since the first of them
+        self.out_tail_at = 0  # where that starts
 
     def feed(self, data):
         """Returns (data to send on, [(event, seconds)]); events are "repeat"
@@ -270,7 +286,7 @@ class Timeline:
                 self.offset += max(0, len(buf) - 2 * PACKET)
                 return buf[: -2 * PACKET], []
             self.synced = True
-        out, kept_from, events = [], i, []
+        out, kept_from, events, hold = [], i, [], None
         # where the frame starting now began: right after the last packet of the
         # frame before (its PAT, PMT and audio come before its video starts), so
         # a repeat is cut out whole, and what goes on starts whole
@@ -300,10 +316,14 @@ class Timeline:
                 was = self.dropping
                 if found and is_video(found[0]) and self.pid in (None, pid):
                     self.pid = pid
+                    whole = self.whole_frame(found, buf, i)
+                    if whole is None:  # maybe a repeat: wait for all of its frame
+                        hold = frame_from
+                        break
                     # where buf's bytes go out, if they do: buf[x] at at + x
                     at = self.offset + sum(map(len, out)) - kept_from
                     events += self.frame(
-                        *found[1:], at + i, at + max(kept_from, cut), i - piece
+                        *found[1:], at + i, at + max(kept_from, cut), i - piece, whole
                     )
                     if was is None and self.dropping is not None:
                         out.append(buf[kept_from : max(kept_from, cut)])
@@ -324,9 +344,12 @@ class Timeline:
                 frame_from = i + PACKET
                 mark, apart_then = len(events), self.av_apart
             i += PACKET
+        if hold is not None:  # what is held goes through again with more data
+            i = hold
         if self.dropping is None:
             out.append(buf[kept_from:i])
-        if i + PACKET <= len(buf):  # sync lost for good: pass the rest on as is
+        # sync lost for good: pass the rest on as is
+        if hold is None and i + PACKET <= len(buf):
             # all but the last two packets' worth, held back in case sync is found
             # there; none of it when that is all there is (sent once, not again)
             end = max(i, len(buf) - 2 * PACKET)
@@ -340,6 +363,7 @@ class Timeline:
             self.splice, self.carry = None, b""
         sent = b"".join(out)
         self.tail = (self.tail + sent)[-TAIL:]
+        self.hash_frames(sent)
         self.offset += len(sent)
         return sent, events
 
@@ -352,6 +376,8 @@ class Timeline:
         self.finder = KeyframeFinder()
         self.rest, self.synced = b"", False
         self.dropping, self.splice, self.carry = None, None, b""
+        self.unhashed.clear()  # what went out before doesn't go on into what comes
+        self.out_tail = b""
 
     def find_end(self, buf, start, before=0):
         """Where the repeat being left out reaches the tail passed on before it,
@@ -374,10 +400,11 @@ class Timeline:
             return [("together", off / TICKS)]
         return []
 
-    def frame(self, pts, dts, start, here, end, into):
+    def frame(self, pts, dts, start, here, end, into, whole=False):
         """A video frame starting; `here`: where it goes out if it does, `end`:
         where what goes out ends if it is a repeat, `into`: bytes into the piece
-        going out its start is."""
+        going out its start is, `whole`: all of it is the frame sent with its
+        PTS (see whole_frame)."""
         events = []
         if self.dropping is not None:
             if self.was_sent(pts, start):
@@ -395,7 +422,7 @@ class Timeline:
         elif self.top is not None:
             d = ahead(dts, self.top)
             if d < 0:
-                if not self.was_sent(pts, start):
+                if not (self.was_sent(pts, start) and whole):
                     events.append(("back", d / TICKS))
                 elif self.skip_repeats and self.skip_ahead(
                     -d / TICKS, self.ends(pts, end, into)
@@ -432,8 +459,59 @@ class Timeline:
             self.sent += d
             self.top = dts
         self.seen[pts] = (self.sent, start, here)
+        self.whole.pop(pts, None)  # this one is hashed once it has all gone out
+        self.unhashed.append((here, pts))
         self.order.append((self.sent, pts))
         while self.order and self.sent - self.order[0][0] > self.keep:
             when, old = self.order.popleft()
             if self.seen.get(old, (None,))[0] == when:
                 del self.seen[old]
+                self.whole.pop(old, None)
+
+    def whole_frame(self, found, buf, i):
+        """For a video frame starting at buf[i]: True if it may be a repeat (its
+        DTS back, its PTS and first bytes those of a frame sent) and all of it,
+        up to the next frame, is that frame's bytes; None if that can't be told
+        yet (its end isn't in buf); False otherwise."""
+        _, pts, dts, start = found
+        if (
+            self.dropping is not None
+            or self.top is None
+            or ahead(dts, self.top) >= 0
+            or not self.was_sent(pts, start)
+            or pts not in self.whole
+        ):
+            return False
+        j = i + PACKET
+        while j + PACKET <= len(buf) and j - i <= MAX_FRAME:
+            pid = (buf[j + 1] & 0x1F) << 8 | buf[j + 2]
+            if buf[j] != 0x47:
+                return False  # sync lost inside it: not what went out
+            if pid == self.pid and buf[j + 1] & 0x40:
+                nxt = pes_start(payload(buf[j : j + PACKET])[0])
+                if nxt and is_video(nxt[0]):
+                    return hashlib.sha1(buf[i:j]).digest() == self.whole[pts]
+            j += PACKET
+        return None if j - i <= MAX_FRAME else False
+
+    def hash_frames(self, sent):
+        """Hash the frames that went out whole by now, each from its start to the
+        next one's, as they went out: what a repeat of them must be."""
+        if not self.unhashed:
+            self.out_tail, self.out_tail_at = b"", self.offset + len(sent)
+            return
+        self.out_tail += sent
+        while len(self.unhashed) >= 2:
+            (a, pts), (b, _) = self.unhashed[0], self.unhashed[1]
+            entry = self.seen.get(pts)
+            if entry and entry[2] == a and a >= self.out_tail_at:
+                frame = self.out_tail[a - self.out_tail_at : b - self.out_tail_at]
+                self.whole[pts] = hashlib.sha1(frame).digest()
+            self.unhashed.popleft()
+        a = self.unhashed[0][0]
+        if a - self.out_tail_at > 0:
+            self.out_tail = self.out_tail[a - self.out_tail_at :]
+            self.out_tail_at = a
+        if len(self.out_tail) > MAX_FRAME:  # too big to keep: not told by
+            self.unhashed.popleft()
+            self.out_tail, self.out_tail_at = b"", self.offset + len(sent)

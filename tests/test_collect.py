@@ -1,3 +1,4 @@
+import json
 import logging
 import sqlite3
 import zlib
@@ -212,3 +213,15 @@ def test_probes_wait_for_the_lists_and_keep_the_index_as_it_was(db, monkeypatch)
     # not loaded, then empty: a minute each, not a whole round (cfg.collect.every)
     assert sleeps[:2] == [60, 60]
     assert seen == ["index", "a"]
+
+
+def test_the_version_and_settings_in_use_are_kept_and_each_change(db, monkeypatch):
+    collect.index(b"[]")  # opens the database
+    (first,) = db("SELECT version, settings FROM settings")
+    assert first[0] == collect.version("aceclient-p2p")
+    assert json.loads(first[1])["stream.start_behind"] == cfg.stream.start_behind
+    monkeypatch.setattr(cfg.stream, "start_behind", 12.0)  # as config.apply does
+    collect.settings_changed({"stream.start_behind": (30.0, 12.0)})
+    rows = db("SELECT settings FROM settings")
+    assert [json.loads(s)["stream.start_behind"] for (s,) in rows][-1] == 12.0
+    assert len(rows) == 2

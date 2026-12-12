@@ -28,8 +28,9 @@ status_gone = 30.0
 # from its stdin, usually with "-". "": the first of mpv, vlc and ffplay installed.
 # E.g. "vlc --fullscreen -" or, on Windows, '"C:\Program Files\mpv\mpv.exe" -'
 player = ""
-# seconds behind the newest piece to start playing
-start_behind = 8.0
+# seconds behind the newest piece to start playing: the cushion that carries
+# viewers through the emitter's own pauses
+start_behind = 30.0
 # no video within this many seconds of opening: give up (503)
 start_deadline = 20.0
 # no video for this many seconds once playing: the channel is dead
@@ -45,7 +46,7 @@ viewer_backlog = 120.0
 # showing them again); false: pass them on, only log them
 skip_repeats = true
 # seconds of stream sent that are remembered, to recognise a repeat
-repeat_memory = 300.0
+repeat_memory = 60.0
 # timestamps jumping ahead more than this (seconds) are logged as a gap
 timestamp_gap = 5.0
 # audio timestamps this many seconds from the video's are logged: the

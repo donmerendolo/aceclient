@@ -33,8 +33,9 @@ status_gone = 30.0
 # vlc y ffplay que esté instalado.
 # Por ejemplo "vlc --fullscreen -" o, en Windows, '"C:\Program Files\mpv\mpv.exe" -'
 player = ""
-# a cuántos segundos por detrás de la pieza más nueva se empieza a reproducir
-start_behind = 8.0
+# a cuántos segundos por detrás de la pieza más nueva se empieza a reproducir:
+# el colchón con el que se aguantan las pausas del propio emisor
+start_behind = 30.0
 # si no llega vídeo en estos segundos desde que se abre, se abandona (503)
 start_deadline = 20.0
 # si deja de llegar vídeo durante estos segundos, el canal está muerto
@@ -50,7 +51,7 @@ viewer_backlog = 120.0
 # de mostrarlos otra vez); false: pasarlos tal cual, solo anotarlos en el log
 skip_repeats = true
 # segundos de lo enviado que se recuerdan, para reconocer una repetición
-repeat_memory = 300.0
+repeat_memory = 60.0
 # si las marcas de tiempo saltan hacia delante más de estos segundos, se anota
 # en el log como un hueco
 timestamp_gap = 5.0

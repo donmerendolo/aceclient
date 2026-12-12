@@ -40,7 +40,9 @@ class Stream:
     # reads the stream from stdin, opened when stdout is a terminal (like --player);
     # "": the first of mpv, vlc and ffplay found
     player: str = ""
-    start_behind: float = 8.0  # seconds behind the newest piece to start playing
+    # seconds behind the newest piece to start playing: the cushion that carries
+    # viewers through the emitter's own pauses (up to 14 s in a recording)
+    start_behind: float = 30.0
     start_deadline: float = 20.0  # no video this long after opening: give up (503)
     dead_after: float = 60.0  # no video for this long once playing: channel is dead
     stall_skip: float = 6.0  # skip a piece nobody has after this long
@@ -51,7 +53,8 @@ class Stream:
     # leave out stretches the emitter re-sends (the player pauses instead of
     # showing them again); false: pass them on, only log them
     skip_repeats: bool = True
-    repeat_memory: float = 300.0  # seconds of stream sent remembered, for repeats
+    # seconds of stream sent remembered, for repeats (they went 15-27 s back)
+    repeat_memory: float = 60.0
     timestamp_gap: float = 5.0  # timestamps jumping ahead more than this: logged
     # audio timestamps this many seconds from the video's: logged (the stream
     # has audio from one moment and video from another)
@@ -400,6 +403,11 @@ def validate(s):
     return s
 
 
+# called with {key: (old, new)} after a change to the settings file is applied:
+# recordings and collect keep what was in use when (record.py, collect.py)
+listeners = []
+
+
 def flat(s):
     return {
         f"{name}.{k}": v for name, sec in vars(s).items() for k, v in vars(sec).items()
@@ -423,10 +431,13 @@ def apply(new, started):
             h.setLevel(level)
     if not started:
         return
-    for key, value in flat(cfg).items():
-        if value != old[key]:
-            note = " (takes effect on restart)" if key in RESTART_ONLY else ""
-            log.warning("config: %s = %r (was %r)%s", key, value, old[key], note)
+    changes = {k: (old[k], v) for k, v in flat(cfg).items() if v != old[k]}
+    for key, (was, value) in changes.items():
+        note = " (takes effect on restart)" if key in RESTART_ONLY else ""
+        log.warning("config: %s = %r (was %r)%s", key, value, was, note)
+    if changes:
+        for listener in listeners:
+            listener(changes)
 
 
 class ConfigFile:

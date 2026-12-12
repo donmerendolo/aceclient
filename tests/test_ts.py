@@ -75,6 +75,21 @@ def test_a_clock_that_starts_over_is_new_video_not_a_repeat():
     assert out == new and [e for e, _ in events] == ["repeat"]
 
 
+def test_a_frame_that_only_starts_like_one_sent_is_not_a_repeat():
+    # an encoder that starts over twice: each time its first frames begin with
+    # the same headers, at the same timestamps; only their pictures differ
+    def frame(seconds, picture):
+        return pes_with_pts(seconds) + packet(VIDEO_PID, picture, False)
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(frame(100 + i / 25, b"old %d" % i) for i in range(50)))
+    first = b"".join(frame(i / 25, b"first run %d" % i) for i in range(50))
+    assert [e for e, _ in t.feed(first)[1]] == ["back"]
+    second = b"".join(frame(i / 25, b"second run %d" % i) for i in range(50))
+    out, events = t.feed(second)
+    assert out == second and [e for e, _ in events] == ["back"]
+
+
 def test_timestamps_going_back_to_new_frames_pass_through():
     t = Timeline()
     t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(50)))
@@ -105,11 +120,14 @@ def test_audio_drifting_from_the_video_is_reported():
 def test_repeats_not_skipped_pass_through_and_memory_survives_them():
     t = Timeline(skip_ahead=lambda seconds, ends: seconds < 3)  # only short ones
     t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(100)))
-    out, events = t.feed(pes_with_pts(100.48))  # 3.48 s back: not skipped
+    # 3.48 s back: not skipped. Told once all of its frame is in: up to the next
+    out, events = t.feed(pes_with_pts(100.48))
+    assert out == b"" and events == []
+    out, events = t.feed(pes_with_pts(100.52))
     assert out and events == [("repeat shown", 3.48)]
-    t.feed(b"".join(pes_with_pts(100.48 + i / 25) for i in range(1, 26)))
+    t.feed(b"".join(pes_with_pts(100.48 + i / 25) for i in range(2, 26)))
     # back to frames only the first run had: still remembered, so left out
-    out, events = t.feed(pes_with_pts(100.2))
+    out, events = t.feed(pes_with_pts(100.2) + pes_with_pts(100.24))
     assert out == b"" and events == [("repeat", 1.28)]
 
 

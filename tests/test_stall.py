@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from aceclient import collect
+from aceclient.config import cfg
 from aceclient.connections import Connections
 from aceclient.stall import Stall, Stalls
 
@@ -97,14 +98,16 @@ def test_bursty_emitters_raise_the_stall_threshold():
     assert s.threshold(0.7) == pytest.approx(2.1)
 
 
-def test_a_burst_of_many_pieces_doesn_t_hide_the_pause_between_bursts():
+def test_a_burst_of_many_pieces_doesn_t_hide_the_pause_between_bursts(monkeypatch):
+    monkeypatch.setattr(cfg.stream, "start_behind", 8.0)
     # as recorded: a 6 s segment's pieces announced milliseconds apart
     s = Stalls(None, None, None, {}, None, 0.0)
     s.edge_gaps.extend(([0.01] * 15 + [6.0]) * 3 + [0.01] * 12 + [22.0])
     assert s.threshold(1.0) == pytest.approx(8.0)  # 1.5 x 6 s, up to the cushion
 
 
-def test_until_the_rhythm_is_known_only_a_pause_past_the_cushion_counts():
+def test_until_the_rhythm_is_known_only_a_pause_past_the_cushion_counts(monkeypatch):
+    monkeypatch.setattr(cfg.stream, "start_behind", 8.0)
     s = Stalls(None, None, None, {}, None, 0.0)
     s.edge_gaps.extend([0.01, 6.0] * 5)
     assert s.threshold(1.0) == 8.0  # stream.start_behind

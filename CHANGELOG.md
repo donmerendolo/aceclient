@@ -7,11 +7,18 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 ### Añadido
 
 - `[collect]` guarda también quién origina los avisos que los peers se reenvían por el swarm (BROADCAST_V2). El de la última pieza viene del emisor y lleva su dirección: sirve para ver si esa dirección aporta algo que no den ya los trackers y PEX.
+- `[collect]` guarda la versión de aceclient y todos los ajustes en uso al empezar y tras cada cambio en caliente del fichero de configuración, y las grabaciones (`[log] record`) apuntan también esos cambios: así se sabe con qué ajustes se tomó cada dato.
 - `[collect]` guarda además, de los canales que se ven, cada parón con su causa, las repeticiones y saltos del emisor que se ven en el vídeo y su ritmo real frente al declarado; de cada peer, la versión de su engine y su plataforma; y cada petición a los servidores de resolución, con su código HTTP y la espera que pidieron.
 
 ### Cambiado
 
+- `stream.start_behind` pasa de 8 a 30 s: los espectadores empiezan 30 s por detrás del directo. Es el colchón que aguanta las pausas del propio emisor, ahora que sus repeticiones se saltan en vez de enseñarse: en una grabación, ese hueco llegó a 14 s, y la repetición más larga vista fue de 27 s. Si prefieres menos retraso, bájalo en tu `config.toml`.
+- `stream.repeat_memory` pasa de 300 a 60 s: las repeticiones grabadas volvían de 15 a 27 s atrás, y con menos memoria un error al reconocer una nunca salta más de 60 s.
 - La licencia pasa de GPL-3.0-or-later a AGPL-3.0-or-later. Usarlo, también como servidor para tu casa, no cambia en nada. Lo que añade: quien ofrezca un aceclient modificado a otros a través de la red tiene que darles también su código. Las versiones hasta la 0.4.2 siguen bajo la GPL.
+
+### Corregido
+
+- Un emisor cuyo codificador arrancara dos veces en pocos minutos, a la misma marca de tiempo, podía hacer que aceclient tomara su vídeo nuevo por una repetición: el primer fotograma de cada arranque empieza con las mismas cabeceras. Se saltaba hasta los segundos de vídeo enviados desde el arranque anterior, y si aún no existían se esperaba a ellos. Ahora una repetición tiene que tener su primer fotograma entero igual, byte a byte, al que se mandó, no solo su principio. No se ha visto en ninguna grabación; las repeticiones de verdad, que son copias exactas, se siguen saltando igual.
 
 ## [0.4.2] - 2026-12-11
 

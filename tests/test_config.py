@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from aceclient import config
 from aceclient.config import Settings, parse
 
 EXAMPLES = ["config.example.toml", "config.example.en.toml"]  # Spanish, English
@@ -52,3 +53,14 @@ def test_a_string_for_a_list_is_a_clear_error():
 
     with pytest.raises(ValueError, match=r"log\.record: expected list"):
         parse({"log": {"record": "all"}})
+
+
+def test_a_change_applied_while_running_is_told_to_the_listeners(monkeypatch):
+    told = []
+    monkeypatch.setattr(config, "listeners", [told.append])
+    before = parse({})
+    monkeypatch.setattr(config, "cfg", before)
+    config.apply(parse({"stream": {"start_behind": 12.0}}), started=True)
+    assert told == [{"stream.start_behind": (30.0, 12.0)}]
+    config.apply(parse({"stream": {"start_behind": 12.0}}), started=True)
+    assert len(told) == 1  # nothing changed: nothing told
