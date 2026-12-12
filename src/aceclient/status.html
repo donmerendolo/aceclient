@@ -304,8 +304,14 @@ function copy(text, button) {
   area.remove();
 }
 
+// each channel's card in the page, kept across refreshes (content id -> card):
+// a refresh changes what's in it, but its body and event box stay the same
+// elements. One taken out of the page, even for a moment, loses a middle-click
+// autoscroll, and the browser can't keep the reader's place on the page.
+const cards = {};
+
 function card(c) {
-  const box = el("section");
+  const was = cards[c.id];
   const head = el("div", "head");
   const state = c.closed ? "closed" : c.state;
   // every content id of it: other ids of the same stream share the channel
@@ -328,7 +334,7 @@ function card(c) {
     'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
     'stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
   toggle.append(el("h2", "", name));
-  const body = el("div", "body");
+  const body = was ? was.body : el("div", "body");
   body.hidden = folded;
   const flip = () => {
     folds[c.id] = !body.hidden;
@@ -341,8 +347,7 @@ function card(c) {
   badge.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true">' + SHAPE[state] + "</svg>";
   badge.append(T(state));
   head.append(toggle, ...ids, badge);
-  box.append(head, body);
-  box.body = body;
+  const kids = [];  // the body's, always these six, in this order
 
   const facts = el("div", "facts");
   const fact = (k, v) => {
@@ -368,19 +373,19 @@ function card(c) {
   fact(T("known"), has ? fmt(c.known, 0) : DASH);
   fact(T("repeating"), has && c.repeating_for > 5 ? unit(c.repeating_for, 0, "s") : DASH);
   fact(T("age"), has ? ago(c.video_age) : DASH);
-  body.append(facts);
+  kids.push(facts);
 
   // always there, at least two lines: a stall or an end doesn't push the rest
   let text = live ? T("noStall") : "", bad = false;
   if (c.end) { text = c.end; bad = true; }
   else if (c.stall) { text = T("stopped") + " " + fmt(c.stall.for, 0) + " s: " + c.stall.cause; bad = true; }
   else if (c.held) { text = T("notPlaying") + ": " + c.held; bad = true; }
-  body.append(el("div", "line" + (bad ? " bad" : ""), text));
+  kids.push(el("div", "line" + (bad ? " bad" : ""), text));
 
-  body.append(el("h3", "", T("peers")));
+  kids.push(el("h3", "", T("peers")));
   const peers = live ? rows(c) : [];
   const slot = el("div", "peers");
-  body.append(slot);
+  kids.push(slot);
   if (!peers.length) {
     slot.append(el("p", "empty", live ? T("noPeer") : DASH));
   } else {
@@ -436,7 +441,7 @@ function card(c) {
     slot.append(t);
   }
 
-  body.append(el("h3", "", T("events")));
+  kids.push(el("h3", "", T("events")));
   const ul = el("ul");
   for (const e of c.events) {
     const li = el("li", e.level);
@@ -445,17 +450,29 @@ function card(c) {
     li.append(at, e.text);
     ul.append(li);
   }
-  const events = el("div", "events");
-  events.tabIndex = 0;  // scrollable with the keyboard
+  const events = was ? was.events : el("div", "events");
+  if (!was) {
+    events.tabIndex = 0;  // scrollable with the keyboard
+    events.onscroll = () => {
+      scrolled[c.id] = {top: events.scrollTop,
+        bottom: events.scrollTop + events.clientHeight >= events.scrollHeight - 4};
+    };
+  }
   events.setAttribute("aria-label", T("eventsOf", c.name));
-  events.append(c.events.length ? ul : el("p", "empty", T("noneYet")));
-  events.onscroll = () => {
-    scrolled[c.id] = {top: events.scrollTop,
-      bottom: events.scrollTop + events.clientHeight >= events.scrollHeight - 4};
-  };
-  body.append(events);
-  box.events = events;
-  return box;
+  events.replaceChildren(c.events.length ? ul : el("p", "empty", T("noneYet")));
+  kids.push(events);
+
+  if (!was) {
+    const box = el("section");
+    body.append(...kids);
+    box.append(head, body);
+    Object.assign(box, {head, body, events});
+    return cards[c.id] = box;
+  }
+  was.head.replaceWith(head);
+  was.head = head;
+  [...body.children].forEach((old, i) => old !== events && old.replaceWith(kids[i]));
+  return was;
 }
 
 // cards folded or unfolded by hand (content id -> folded), until a reload
@@ -541,6 +558,7 @@ function render(s) {
   const root = document.getElementById("channels");
   const old = s.channels.filter(c => c.closed && c.closed < since);
   const list = earlier ? s.channels : s.channels.filter(c => !old.includes(c));
+  for (const id in cards) if (!list.some(c => c.id === id)) delete cards[id];
   const boxes = list.map(card);
   const shownBoxes = boxes.length ? [...boxes] : [el("p", "empty", T("noChannels"))];
   if (old.length) {
@@ -549,7 +567,12 @@ function render(s) {
     b.onclick = () => { earlier = !earlier; render(shown); };
     shownBoxes.push(b);
   }
-  root.replaceChildren(...shownBoxes);
+  // the same cards in the same order: only what's around them changes
+  const now = [...root.children];
+  if (now.length === shownBoxes.length &&
+      shownBoxes.every((b, i) => b === now[i] || !b.events && !now[i].events))
+    shownBoxes.forEach((b, i) => b !== now[i] && now[i].replaceWith(b));
+  else root.replaceChildren(...shownBoxes);
   list.forEach((c, i) => place(c, boxes[i]));
   const open = s.channels.filter(c => !c.closed);
   const stalled = open.filter(c => c.state === "stalled").length;
