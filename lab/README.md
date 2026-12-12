@@ -35,6 +35,6 @@ Cada escenario termina con `PASS` o `FAIL`, y el script sale con 1 si falla algu
 | `ENGINE_URL` | el engine 3.2.11 para Ubuntu 22.04 de `download.acestream.media` |
 | `ENGINE_SHA256` | `9b6bbd76a55e5a434641afae3b9cf8e6154ce1cf392152ec3aed5ac265432b2e` |
 
-Necesita `uv`, `curl`, `python3`, `sha256sum`, `tar` y `setsid`, y los puertos 8090, 8097, 8098, 7764, 8621, 6878 y 62062 libres en `127.0.0.1`. Tarda unos 10 minutos los cinco; la primera vez, además, descarga el engine (77 MB) y los paquetes de Python que necesita.
+Necesita `uv`, `curl`, `python3`, `sha256sum`, `tar` y `setsid`, y los puertos 8090, 8097, 8098, 7764, 8621, 6878 y 62062 libres en `127.0.0.1`, y los mismos más 100, 200, 300 y 400 (cada escenario usa los suyos). Los escenarios corren a la vez, así que tarda lo que el más largo, unos 3 minutos; la salida de cada uno sale cuando acaba. Varios miden tiempos (`freeze` espera un parón concreto), así que en una máquina pequeña la carga podría hacer fallar alguno: `LAB_SERIAL=1 lab/run.sh` los pasa uno tras otro, como antes, en unos 10 minutos. La primera vez, además, descarga el engine (77 MB) y los paquetes de Python que necesita.
 
 Ejecuta el engine oficial: hazlo en una máquina de pruebas, no donde corre tu aceclient de verdad. Nada de esto lo usa `contrib/update.sh`.

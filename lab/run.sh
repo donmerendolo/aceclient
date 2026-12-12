@@ -18,7 +18,12 @@
 #
 # The engine is downloaded from Ace's site once and checked against its
 # SHA-256 (it is not ours to ship in this repository). It runs with a Python
-# 3.10 that uv provides; nothing is installed system-wide. Environment:
+# 3.10 that uv provides; nothing is installed system-wide.
+#
+# The scenarios run at once, each with its own processes and ports (shifted
+# by 100 each); their output comes as each one ends. Environment:
+#   LAB_SERIAL=1   one after another instead: when a failure looks like load
+#                  (several scenarios time stalls)
 #   LAB_DIR        work folder: engine, logs, outputs (default lab/work)
 #   ENGINE_URL     where to get the engine
 #   ENGINE_SHA256  what it must hash to
@@ -31,7 +36,7 @@ ENGINE_URL=${ENGINE_URL:-https://download.acestream.media/linux/acestream_3.2.11
 ENGINE_SHA256=${ENGINE_SHA256:-9b6bbd76a55e5a434641afae3b9cf8e6154ce1cf392152ec3aed5ac265432b2e}
 ENGINE=$WORK/engine
 
-# ports on 127.0.0.1
+# ports on 127.0.0.1, for the first scenario: each other one adds 100
 TS_PORT=8090       # the test stream, read by the emitter
 TRACKER_PORT=8098
 SRC_PORT=7764      # the emitter's peer port
@@ -224,8 +229,14 @@ scenario_full() {
 	verify "$RUN/out.ts" 1500000 && clean_log
 }
 
+# run NAME K: scenario NAME with ports shifted by 100 * K
 run() {
 	RUN=$WORK/$1
+	local shift=$((100 * $2))
+	TS_PORT=$((TS_PORT + shift)) TRACKER_PORT=$((TRACKER_PORT + shift))
+	SRC_PORT=$((SRC_PORT + shift)) WWW_PORT=$((WWW_PORT + shift))
+	CLI_PORT=$((CLI_PORT + shift)) CLI_HTTP=$((CLI_HTTP + shift))
+	CLI_API=$((CLI_API + shift))
 	rm -rf "$RUN" && mkdir -p "$RUN"
 	say "== $1 (logs in $RUN)"
 	if "scenario_$1"; then
@@ -247,5 +258,29 @@ esac
 
 fetch_engine
 failed=0
-for s in "${list[@]}"; do run "$s" || failed=1; done
+if [ -n "${LAB_SERIAL:-}" ] || [ ${#list[@]} -eq 1 ]; then
+	for k in "${!list[@]}"; do run "${list[$k]}" "$k" || failed=1; done
+	exit $failed
+fi
+say "running ${list[*]} at once (LAB_SERIAL=1: one after another)"
+mkdir -p "$WORK"
+pids=()
+for k in "${!list[@]}"; do
+	# a subshell each: its own process groups, stopped when it ends
+	(PGROUPS=() && trap stop_all EXIT && run "${list[$k]}" "$k") >"$WORK/${list[$k]}.out" 2>&1 &
+	pids+=($!)
+done
+trap 'kill "${pids[@]}" 2>/dev/null' EXIT
+ended=0
+reported=()
+while [ $ended -lt ${#list[@]} ]; do  # each one's output as it ends
+	wait -n "${pids[@]}" 2>/dev/null
+	for k in "${!list[@]}"; do
+		[ -n "${reported[$k]:-}" ] && continue
+		kill -0 "${pids[$k]}" 2>/dev/null && continue
+		wait "${pids[$k]}" || failed=1
+		cat "$WORK/${list[$k]}.out"
+		reported[$k]=1 ended=$((ended + 1))
+	done
+done
 exit $failed
