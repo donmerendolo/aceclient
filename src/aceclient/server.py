@@ -2,6 +2,8 @@
 playback sessions (docs/protocolo.md, "La API HTTP del engine")."""
 
 import asyncio
+import contextlib
+import ipaddress
 import json
 import logging
 import re
@@ -52,6 +54,7 @@ class Request:
         self.cid = None  # the channel it asked for, once known
         self.level = logging.INFO  # of its log lines
         self.host = None  # its Host header, for the URLs it is given
+        self.scheme = "http"  # of those URLs: https behind a proxy that says so
         self.stopped = asyncio.Event()  # its session was stopped: hang up
 
     async def send(self, data):
@@ -81,20 +84,32 @@ class Request:
         head = await asyncio.wait_for(self.reader.readuntil(b"\r\n\r\n"), HEAD_TIMEOUT)
         request = head.decode(errors="replace")
         method, target = request.split()[:2]
-        self.host = next(
-            (
-                v.strip()
-                for k, _, v in (line.partition(":") for line in request.split("\r\n"))
-                if k.strip().lower() == "host"
-            ),
-            None,
-        )
+        headers = {
+            k.strip().lower(): v.strip()
+            for k, _, v in (line.partition(":") for line in request.split("\r\n")[1:])
+        }
+        self.host = headers.get("host")
+        self.proxied(headers)
         url = urllib.parse.urlsplit(target)
         if url.path.rstrip("/") in STATUS_PATHS or url.path.startswith("/ace/stat/"):
             # the status page, and proxies, ask every few seconds: not news
             self.level = logging.DEBUG
         log.log(self.level, "%s %s %s", self.client, method, target)
         return method, url
+
+    def proxied(self, headers):
+        """Behind a proxy in server.trusted_proxies, the client is the one it
+        says (the last address of X-Forwarded-For: the one it added), and so is
+        the scheme. From anyone else these headers are ignored: anyone can send
+        them."""
+        proxy = self.client.rpartition(":")[0]
+        if proxy not in cfg.server.trusted_proxies:
+            return
+        last = headers.get("x-forwarded-for", "").rpartition(",")[2].strip()
+        with contextlib.suppress(ValueError):
+            self.client = f"{ipaddress.ip_address(last)} (via {proxy})"
+        if headers.get("x-forwarded-proto", "").lower() in ("http", "https"):
+            self.scheme = headers["x-forwarded-proto"].lower()
 
 
 class Server:
@@ -117,6 +132,8 @@ class Server:
                 return await self.status(r, method, url)
             if self.fixed:
                 return await self.stream(r, method, self.fixed)
+            if url.path == "/":  # relative: right behind a proxy's sub-path too
+                return await r.status(b"302 Found", "status", b"Location: status\r\n")
             if m := SESSION_PATH.fullmatch(url.path):
                 return await self.session(r, method, url, *m.groups())
             await self.getstream(r, url)
@@ -213,7 +230,7 @@ class Server:
                 return await r.json(None, "failed to load content")
             return await cannot_open(r, cid, e)
         s = self.session_for(cid, chan.t.infohash.hex(), pid)
-        base = f"http://{r.host or f'{cfg.server.bind}:{cfg.server.port}'}/ace"
+        base = f"{r.scheme}://{r.host or f'{cfg.server.bind}:{cfg.server.port}'}/ace"
         where = f"{s.infohash}/{s.id}"
         if as_json:
             return await r.json(

@@ -17,6 +17,11 @@ require_listed = false
 # segundos que un canal sigue descargando después de que se vaya su último
 # espectador
 idle_close = 30.0
+# IPs de los proxies inversos (SWAG, nginx, Caddy...) por los que llegan las
+# peticiones: de ellos se cree la IP del cliente (X-Forwarded-For) y si es
+# https (X-Forwarded-Proto). De cualquier otro se ignoran: cualquiera puede
+# mandar esas cabeceras.
+trusted_proxies = []
 
 [stream]
 # reproductor que se abre cuando la salida es un terminal (como --player); lee

@@ -25,6 +25,8 @@ class Server:
     bind: str = "127.0.0.1"
     require_listed: bool = False  # 503 at once for channels missing from Ace's index
     idle_close: float = 30.0  # keep downloading this long after the last viewer leaves
+    # reverse proxies (their IP) whose X-Forwarded-For / X-Forwarded-Proto are believed
+    trusted_proxies: list[str] = field(default_factory=list)
 
 
 @dataclass

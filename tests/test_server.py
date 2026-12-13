@@ -345,3 +345,36 @@ def test_fuzz_request_head(raw):
             await server.Request(reader, writer).head()
 
     asyncio.run(read())
+
+
+def test_the_root_leads_to_the_status_page(api):
+    first, headers, _ = api(lambda port, outs: ask(port, "/"))
+    assert first.startswith("HTTP/1.1 302") and headers["Location"] == "status"
+
+
+async def ask_with(port, target, extra):
+    reader, writer = await connect(port)
+    writer.write(f"GET {target} HTTP/1.1\r\nHost: box\r\n{extra}\r\n".encode())
+    body = (await reader.read()).split(b"\r\n\r\n", 1)[1]
+    writer.close()
+    return json.loads(body)["response"]["playback_url"]
+
+
+@pytest.mark.parametrize("trusted", [[], ["127.0.0.1"]])
+def test_only_a_trusted_proxy_is_believed(api, monkeypatch, caplog, trusted):
+    monkeypatch.setattr(cfg.server, "trusted_proxies", trusted)
+    caplog.set_level("INFO", "ace")
+    forwarded = "X-Forwarded-For: 6.6.6.6, 203.0.113.7\r\nX-Forwarded-Proto: https\r\n"
+    url = api(
+        lambda port, outs: ask_with(
+            port, f"/ace/getstream?content_id={CID}&format=json", forwarded
+        )
+    )
+    if trusted:  # the address the proxy added, not one the client made up
+        assert (
+            url.startswith("https://box/")
+            and "203.0.113.7 (via 127.0.0.1)" in caplog.text
+        )
+        assert "6.6.6.6" not in caplog.text
+    else:
+        assert url.startswith("http://box/") and "203.0.113.7" not in caplog.text

@@ -6,6 +6,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Añadido
 
+- `server.trusted_proxies`: las IPs de los proxies inversos (SWAG, nginx...) de los que se cree la IP real del cliente (`X-Forwarded-For`) para el log, y si la petición llegó por https (`X-Forwarded-Proto`) para las URLs que da la API de sesiones.
+- `http://<máquina>:<puerto>/` lleva a `/status`, en vez de responder 404.
 - Las grabaciones (`info.json`), `[collect]` (tabla `settings`) y `aceclient --version` dicen también el commit del que sale el código, no solo la versión: el de la versión publicada en PyPI, los binarios y la imagen, o el de la copia de git desde la que corre (como la que mantiene `contrib/update.sh`). Los cambios sin commit no se ven.
 - Mientras se graba un canal (`log.record`), aceclient pide también las piezas de las repeticiones del emisor que se saltan, solo con lo que sobra después de las del directo, y las guarda aparte en `skipped.bin`. Nunca salen al vídeo; sirven para comprobar después qué hizo el emisor.
 - Donde el vídeo que sale da un salto (piezas saltadas, una repetición del emisor que acaba antes de tiempo, o las marcas de tiempo del propio stream que saltan), aceclient pone la marca de discontinuidad de MPEG-TS, que dice al reproductor que el salto es a propósito.

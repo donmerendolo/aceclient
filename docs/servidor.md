@@ -110,9 +110,13 @@ Diferencias con el engine, a propósito:
 - **Una redirección**, no dos (el engine pasa además por `/content/...`).
 - Solo los campos con sentido en aceclient: no hay `disk_cache_stats`, `network_monitor_*` ni `selected_*`.
 
+## Detrás de un proxy inverso
+
+Si llegas a aceclient a través de un proxy inverso (SWAG, nginx, Caddy...), todas las peticiones vienen de la IP del proxy, y el log solo ve esa. Pon la IP del proxy, tal como sale en el log, en `server.trusted_proxies` (`trusted_proxies = ["192.168.1.192"]`): de las peticiones que vengan de ella, aceclient cree la IP del cliente que el proxy pone en `X-Forwarded-For` (la última, la que añadió él; las anteriores las puede inventar el cliente) y la enseña en el log (`203.0.113.7 (via 192.168.1.192)`), y si el proxy dice que la petición llegó por https (`X-Forwarded-Proto`), las URLs que devuelve la API de sesiones también llevan https. De cualquier otra IP esas cabeceras se ignoran, porque cualquiera puede mandarlas. Con la lista vacía (lo normal) no se cree a nadie.
+
 ## Estado de los canales (`/status`)
 
-Con el servidor HTTP activo, `http://<máquina>:<puerto>/status` muestra los canales abiertos y los últimos cerrados, y se actualiza solo cada segundo. De cada canal enseña:
+Con el servidor HTTP activo, `http://<máquina>:<puerto>/status` (o solo `http://<máquina>:<puerto>/`, que lleva ahí) muestra los canales abiertos y los últimos cerrados, y se actualiza solo cada segundo. De cada canal enseña:
 
 - estado (abriendo: aún ningún peer ha dicho qué piezas tiene; cargando: ya ha elegido dónde empezar, pero no ha salido vídeo; reproduciendo; parado; o cerrado), cada uno con su símbolo, espectadores, retraso (segundos por detrás de la pieza más nueva que se conoce), bajada y subida, y lo recibido y enviado en total desde que se abrió;
 - ritmo real del emisor frente al declarado;
