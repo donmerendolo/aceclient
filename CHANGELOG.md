@@ -12,6 +12,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Corregido
 
+- Una grabación podía pararse a los pocos segundos de abrir el canal (`recording stopped: the disk can't keep up`) aunque el disco fuera de sobra para el directo: al abrir se descarga de golpe todo el colchón inicial, y lo que podía esperar al disco se quedaba corto para esa ráfaga.
 - El `out.ts` de las grabaciones empezaba con lo que había antes del primer fotograma clave, que ningún reproductor llega a ver. Ahora empieza donde empieza el reproductor.
 - Una repetición del emisor que empezaba antes del primer fotograma enviado (al abrir el canal justo en el trozo que reenvía) salía entera: se veía vídeo ya visto. Ahora se deja fuera desde el primer fotograma que coincide byte a byte con uno enviado.
 - Tras saltar las piezas de una repetición, si el emisor la había cortado antes de lo esperado, el salto se llevaba también segundos de vídeo nuevo. Ahora aceclient comprueba la pieza en la que cae y, si ya va por delante (o aún es la repetición), va atrás (o adelante) a buscar dónde acabó.

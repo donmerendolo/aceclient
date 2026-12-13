@@ -40,7 +40,11 @@ log = logging.getLogger("ace")
 SEGMENT = 60.0  # seconds per segment folder
 PIECE = 0x07
 PIECE_HEADER = 1 + 8 + 8 + 2  # id, index, timestamp, chunk: the data isn't kept
-MAX_WAITING = 64 << 20  # bytes waiting for the disk at most (~30 s of 8 Mbit/s)
+# bytes waiting for the disk at most. Opening a channel downloads its whole
+# start cushion at once, and each piece is written twice (pieces.bin, then
+# out.ts): a 30 s cushion took over 100 MB in 5 s, which a disk shared over 9p
+# wrote at 9 MB/s (Dec 2026): with 64 MB the recording ended there
+MAX_WAITING = 256 << 20
 _writer = Writer("record", MAX_WAITING)  # one for every recording
 _open = weakref.WeakSet()  # the recordings going on
 
