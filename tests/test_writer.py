@@ -47,3 +47,29 @@ def test_what_waits_is_written_when_aceclient_stops_but_never_hangs_it():
     go.set()
     w.flush(5)
     assert done == [1]
+
+
+def test_idle_runs_once_caught_up_and_before_a_flush_is_done():
+    idle, done = [], []
+    w = Writer("test", 10, lambda: idle.append(len(done)))
+    go = threading.Event()
+    w.put(lambda: go.wait(5))
+    for i in range(3):
+        w.put(lambda i=i: done.append(i))
+    go.set()
+    w.flush(5)
+    assert done == [0, 1, 2] and idle and idle[0] == 3  # after the lot, not each
+
+
+def test_idle_runs_while_always_busy_too(monkeypatch):
+    from aceclient import writer
+
+    monkeypatch.setattr(writer, "IDLE_EVERY", 0.0)
+    idle = []
+    w, go = Writer("test", 10, lambda: idle.append(1)), threading.Event()
+    w.put(lambda: go.wait(5))
+    w.put(lambda: None)
+    w.put(lambda: None)
+    go.set()
+    w.join()
+    assert len(idle) == 3

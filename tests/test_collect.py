@@ -225,3 +225,11 @@ def test_the_version_and_settings_in_use_are_kept_and_each_change(db, monkeypatc
     rows = db("SELECT settings FROM settings")
     assert [json.loads(s)["stream.start_behind"] for (s,) in rows][-1] == 12.0
     assert len(rows) == 2
+
+
+def test_rows_are_on_disk_once_the_writer_has_caught_up(db, tmp_path):
+    collect.row("verdicts", 1.0, "ih", 2.0, "live")
+    db("SELECT 1")  # waits for the writer
+    other = sqlite3.connect(tmp_path / "c.sqlite")  # sees only what was committed
+    assert other.execute("SELECT verdict FROM verdicts").fetchall() == [("live",)]
+    other.close()

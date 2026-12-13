@@ -115,9 +115,12 @@ class Store:
         self.lock = threading.Lock()  # index and lists write from threads
         self.last = {}  # what was stored last: ("index",) / ("list", name) -> sha
         self.add("settings", *settings())  # what the rows from now on come from
+        self.db.commit()
 
     def add(self, table, *row):
         with self.lock:
+            if not self.db.in_transaction:  # until commit()
+                self.db.execute("BEGIN")
             self.db.execute(
                 f"INSERT INTO {table} VALUES ({','.join('?' * len(row))})", row
             )
@@ -136,7 +139,22 @@ _store = None
 _broken = False
 _opening = threading.Lock()  # the first writes can come from threads at once
 MAX_QUEUE = 10000  # writes waiting for the disk at most: more, and collecting stops
-_writer = Writer("collect", MAX_QUEUE)
+
+
+def commit():
+    """The rows added since the last one, to disk in one transaction: the writer
+    runs it whenever it has caught up. One per row cost several syncs each."""
+    if _store is None or _broken:
+        return
+    try:
+        with _store.lock:
+            if _store.db.in_transaction:
+                _store.db.commit()
+    except (sqlite3.Error, OSError) as e:
+        stop(e)
+
+
+_writer = Writer("collect", MAX_QUEUE, commit)
 
 
 def store():

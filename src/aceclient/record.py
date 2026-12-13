@@ -38,6 +38,7 @@ from .writer import Writer
 log = logging.getLogger("ace")
 
 SEGMENT = 60.0  # seconds per segment folder
+BUFFER = 1 << 20  # bytes each file holds in memory between writes to disk
 PIECE = 0x07
 PIECE_HEADER = 1 + 8 + 8 + 2  # id, index, timestamp, chunk: the data isn't kept
 # bytes waiting for the disk at most. Opening a channel downloads its whole
@@ -45,8 +46,18 @@ PIECE_HEADER = 1 + 8 + 8 + 2  # id, index, timestamp, chunk: the data isn't kept
 # out.ts): a 30 s cushion took over 100 MB in 5 s, which a disk shared over 9p
 # wrote at 9 MB/s (Dec 2026): with 64 MB the recording ended there
 MAX_WAITING = 256 << 20
-_writer = Writer("record", MAX_WAITING)  # one for every recording
 _open = weakref.WeakSet()  # the recordings going on
+_files = set()  # the recordings with files open (the writer thread's only)
+
+
+def flush():
+    """What the recordings' files hold in memory, to disk: the writer runs it
+    whenever it has caught up, so all that was seen is on disk then."""
+    for r in list(_files):
+        r.flush()
+
+
+_writer = Writer("record", MAX_WAITING, flush)  # one for every recording
 
 
 def settings_changed(changes):
@@ -122,15 +133,16 @@ class Recorder:
         name = "seg-" + time.strftime("%H%M%S", time.localtime(now))
         path = os.path.join(self.dir, name)
         os.makedirs(path, exist_ok=True)
-        # open for the whole minute, written as things happen, with no buffer
-        # (by lines for the events): a recording cut short (aceclient killed)
-        # keeps all it saw. close() shuts them
+        # open for the whole minute, buffered, and flushed whenever the writer
+        # has caught up (see flush): a recording cut short (aceclient killed)
+        # loses at most what was still waiting. close() shuts them
         join = os.path.join
         self.files = {
-            "events": open(join(path, "events.jsonl"), "a", buffering=1),  # noqa: SIM115
-            "pieces": open(join(path, "pieces.bin"), "ab", buffering=0),  # noqa: SIM115
-            "out": open(join(path, "out.ts"), "ab", buffering=0),  # noqa: SIM115
+            "events": open(join(path, "events.jsonl"), "a", buffering=BUFFER),  # noqa: SIM115
+            "pieces": open(join(path, "pieces.bin"), "ab", buffering=BUFFER),  # noqa: SIM115
+            "out": open(join(path, "out.ts"), "ab", buffering=BUFFER),  # noqa: SIM115
         }
+        _files.add(self)
         self.seg_start, self.offset = now, 0
         self.segments.append(path)
         while len(self.segments) > self.keep:
@@ -160,7 +172,7 @@ class Recorder:
                 if event["kind"] == "skipped":
                     if "skipped" not in files:  # only in segments that have some
                         path = os.path.join(self.segments[-1], "skipped.bin")
-                        files["skipped"] = open(path, "ab", buffering=0)  # noqa: SIM115
+                        files["skipped"] = open(path, "ab", buffering=BUFFER)  # noqa: SIM115
                         self.skipped_offset = 0
                     event |= {"offset": self.skipped_offset, "len": len(data)}
                     files["skipped"].write(data)
@@ -202,7 +214,15 @@ class Recorder:
         _open.discard(self)
         _writer.put(self.shut, 0)
 
+    def flush(self):
+        try:
+            for f in (self.files or {}).values():
+                f.flush()
+        except OSError as e:
+            self.fail(e)
+
     def shut(self):
+        _files.discard(self)
         for f in (self.files or {}).values():
             with contextlib.suppress(OSError):
                 f.close()

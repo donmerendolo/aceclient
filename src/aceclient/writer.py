@@ -6,17 +6,25 @@ import atexit
 import logging
 import queue
 import threading
+import time
 
 from .config import write_atomic
 
 log = logging.getLogger("ace")
 FLUSH_AT_EXIT = 5.0  # seconds each writer gets to finish when aceclient stops
+IDLE_EVERY = 1.0  # seconds a busy writer goes on at most before idle() is run
 
 
 class Writer:
-    def __init__(self, name, limit):
+    def __init__(self, name, limit, idle=None):
         self.name = name  # the thread's
         self.limit = limit  # what may wait at most, in the units put() is told
+        # run in the thread once nothing is waiting, and at least every
+        # IDLE_EVERY s while there always is: what the jobs left in memory
+        # (a file's buffer, a transaction) goes to disk then, in one go. Many
+        # small writes to a disk over the network (9p) cost a round trip each
+        self.idle = idle
+        self.idled_at = time.monotonic()
         self.waiting = 0
         self.lock = threading.Lock()
         self.queue = queue.Queue()
@@ -44,6 +52,12 @@ class Writer:
             job, size = self.queue.get()
             try:
                 job()
+                now = time.monotonic()
+                if self.idle and (
+                    self.queue.empty() or now - self.idled_at > IDLE_EVERY
+                ):
+                    self.idled_at = now
+                    self.idle()
             except Exception:  # a bug in a job: said, and the next ones still run
                 log.exception("%s: a write failed", self.name)
             finally:
@@ -55,7 +69,13 @@ class Writer:
         """Wait, up to timeout seconds, for what was put so far to be written."""
         if self.thread is not None:
             done = threading.Event()
-            self.put(done.set, 0)
+
+            def last():  # done once what the jobs left in memory is on disk too
+                if self.idle:
+                    self.idle()
+                done.set()
+
+            self.put(last, 0)
             done.wait(timeout)
 
     def join(self):

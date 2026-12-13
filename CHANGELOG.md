@@ -10,6 +10,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Mientras se graba un canal (`log.record`), aceclient pide también las piezas de las repeticiones del emisor que se saltan, solo con lo que sobra después de las del directo, y las guarda aparte en `skipped.bin`. Nunca salen al vídeo; sirven para comprobar después qué hizo el emisor.
 - Donde el vídeo que sale da un salto (piezas saltadas, una repetición del emisor que acaba antes de tiempo, o las marcas de tiempo del propio stream que saltan), aceclient pone la marca de discontinuidad de MPEG-TS, que dice al reproductor que el salto es a propósito.
 
+### Cambiado
+
+- Las grabaciones y `[collect]` escriben al disco en bloque, no cosa a cosa: cuando el hilo que escribe se pone al día, o cada segundo si no para. Con una ráfaga real al abrir un canal, la grabación pasa de unas 4500 escrituras a unas 60, y `[collect]`, de 8000 sincronizaciones del disco por cada 2000 filas a menos de 100. En un disco compartido por red (9p) cada una de esas operaciones es un viaje de ida y vuelta.
+
 ### Corregido
 
 - Una grabación podía pararse a los pocos segundos de abrir el canal (`recording stopped: the disk can't keep up`) aunque el disco fuera de sobra para el directo: al abrir se descarga de golpe todo el colchón inicial, y lo que podía esperar al disco se quedaba corto para esa ráfaga.
