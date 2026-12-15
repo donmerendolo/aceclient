@@ -321,3 +321,20 @@ def test_recent_rate_drops_to_zero_when_silent_or_choked():
     # for the download scheduler, while recent_rate() drops to 0 for tit-for-tat/status
     assert p.rate(20.0) == 500_000.0
     assert p.recent_rate(20.0) == 0.0
+
+
+def test_lost_ignores_unknown_pieces_and_caps_huge_messages():
+    from aceclient.peer import LOST
+
+    p = peer()
+    # unknown piece in LOST returns False (does not re-trigger scheduler)
+    assert p.on_message(bytes([LOST]) + struct.pack(">Q", 999)) is False
+    # known piece in LOST returns True and removes it
+    p.have.add(42)
+    assert p.on_message(bytes([LOST]) + struct.pack(">Q", 42)) is True
+    assert 42 not in p.have
+    # huge 2 MB LOST message is bounded fast
+    huge = bytes([LOST]) + struct.pack(">Q", 1) * 200_000
+    t0 = time.monotonic()
+    assert p.on_message(huge) is False
+    assert time.monotonic() - t0 < 0.5

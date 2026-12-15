@@ -89,15 +89,20 @@ class Heard:
         elif k == MYINFO and (info := decode_myinfo(m)) is not None:
             r = info.get(b"r")
             self.myinfo["n"] += 1
-            if isinstance(r, int):
+            if isinstance(r, int) and not isinstance(r, bool):
                 self.myinfo["last_r"] = r
                 if self.myinfo["first_r"] is None:
                     self.myinfo["first_r"] = r
-        elif k == EXTEND and (hs := decode_extend(m)) is not None:
+        elif (
+            k == EXTEND
+            and self.handshake is None
+            and (hs := decode_extend(m)) is not None
+        ):
             self.handshake = {
                 key: hs.get(key.encode())
                 for key in ("nt", "lsp", "v", "p")
                 if isinstance(hs.get(key.encode()), int)
+                and not isinstance(hs.get(key.encode()), bool)
             }
             self.timings.setdefault("hs", dt)
         elif (
@@ -129,7 +134,7 @@ class Fetch:
         t = self.t
         if peer is not self.peer or idx != self.idx or self.result:
             return False
-        if not valid_chunk(t, chunk, data):
+        if not valid_chunk(t, chunk, data) or chunk in self.parts:
             return False
         self.parts[chunk] = data
         peer.got_bytes += len(data)  # what remember() keeps good peers by

@@ -222,7 +222,8 @@ class Peer:
                 + sw.t.infohash
                 + sw.peers.peer_id
             )
-            self.writer.write(ours)
+            if not self.writer.transport.is_closing():
+                self.writer.write(ours)
             self._wire("out", ours, kind="handshake")
             self.send(EXTEND, b"\x00" + sw.handshake(self.addr[0]))
             self.send(INTERESTED)
@@ -269,9 +270,11 @@ class Peer:
                             sw.schedule()
                     await asyncio.wait_for(self.writer.drain(), READ_TIMEOUT)
             finally:
-                keepalive.cancel()
-                myinfo.cancel()
-                uploader.cancel()
+                for task in (keepalive, myinfo, uploader):
+                    task.cancel()
+                await asyncio.gather(
+                    keepalive, myinfo, uploader, return_exceptions=True
+                )
         finally:
             self.writer.close()
 
@@ -354,7 +357,10 @@ class Peer:
                         self.addr,
                         self.node_type,
                         *(
-                            hs.get(key) if isinstance(hs.get(key), int) else None
+                            v
+                            if isinstance(v := hs.get(key), int)
+                            and not isinstance(v, bool)
+                            else None
                             for key in (b"v", b"platform")
                         ),
                     )
@@ -410,11 +416,17 @@ class Peer:
                 return False
             self.have.add(idx)
         elif k == LOST:  # never ask for these again; drop any request already out
-            for i in range(1, len(m) - 7, 8):
+            changed = False
+            limit = min(len(m) - 7, 1 + 8 * MAX_BITFIELD)
+            for i in range(1, limit, 8):
                 (idx,) = struct.unpack(">Q", m[i : i + 8])
-                self.have.discard(idx)
+                if idx in self.have:
+                    self.have.discard(idx)
+                    changed = True
                 if idx in self.pending:
                     self.forget(idx)
+                    changed = True
+            return changed
         elif k == BITFIELD:
             bf = decode_bitfield(m, MAX_BITFIELD - len(self.have))
             if bf is None:

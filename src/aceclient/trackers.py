@@ -218,6 +218,6 @@ def scrape(url, infohashes):
             counts = tuple(
                 f.get(k) for k in (b"complete", b"downloaded", b"incomplete")
             )
-            if all(isinstance(n, int) for n in counts):
+            if all(isinstance(n, int) and n >= 0 for n in counts):
                 out[ih] = counts
     return out

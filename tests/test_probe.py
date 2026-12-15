@@ -141,3 +141,18 @@ def test_probe_targets_deduplicates_by_infohash_and_merges_trackers(monkeypatch)
         (t1.content_id, ("udp://t1:1", "udp://t2:1", "udp://t3:1")),
         (t3.content_id, ("udp://t4:1",)),
     ]
+
+
+def test_probe_fetch_ignores_duplicate_chunks_and_heard_ignores_repeat_extend():
+    t = SimpleNamespace(piece_len=12, chunk_len=4, n_chunks=3, verify=lambda p: True)
+    f = probe.Fetch(t)
+    p = SimpleNamespace(got_bytes=0, ask_piece=lambda i: None, forget=lambda i: None)
+    f.ask(p, 10)
+    f.got_chunk(p, 10, 0, b"aaaa", 1.0)
+    f.got_chunk(p, 10, 0, b"aaaa", 1.0)  # duplicate chunk must not inflate got_bytes
+    assert p.got_bytes == 4
+
+    h = probe.Heard()
+    h.take(msg(20, b"\x00" + bencode({b"nt": 2, b"v": 123})))
+    h.take(msg(20, b"\x00" + bencode({b"nt": 1, b"v": 999})))  # repeated EXTEND
+    assert h.handshake == {"nt": 2, "v": 123}

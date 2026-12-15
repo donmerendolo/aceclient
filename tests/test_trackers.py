@@ -222,3 +222,15 @@ def test_announce_uses_connected_ip_without_second_dns_lookup(monkeypatch):
         trackers.announce("http://tracker.example/announce", bytes(20), bytes(20), 6881)
         == []
     )
+
+
+def test_scrape_ignores_negative_counts(monkeypatch):
+    ih = bytes(20)
+    monkeypatch.setattr(
+        trackers,
+        "http_get",
+        lambda *a, **k: bencode(
+            {b"files": {ih: {b"complete": -1, b"downloaded": 0, b"incomplete": 0}}}
+        ),
+    )
+    assert trackers.scrape("http://tracker.example/announce", [ih]) == {}
