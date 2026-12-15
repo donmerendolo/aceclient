@@ -453,3 +453,30 @@ def test_marker_handles_short_trailing_bytes():
     assert m.feed(bytes([0x47, 0x01, 0x00, 0x20]), [0], {0x100}) == bytes(
         [0x47, 0x01, 0x00, 0x20]
     )
+
+
+def test_keyframe_finder_waits_for_all_pmts_in_multiprogram_ts():
+    # PAT listing two programs: PMT 0x1000 (audio-only) and PMT 0x1001 (H.264 video)
+    pat_sec = (
+        bytes([0x00, 0xB0, 17, 0, 1, 0xC1, 0, 0])
+        + bytes([0, 1, 0xF0, 0x00, 0, 2, 0xF0, 0x01])
+        + bytes(4)
+    )
+    pat2 = packet(0, b"\x00" + pat_sec)
+    audio_pmt_sec = (
+        bytes([0x02, 0xB0, 18, 0, 1, 0xC1, 0, 0, 0xE1, 0x01, 0xF0, 0x00])
+        + bytes([0x0F, 0xE1, 0x01, 0xF0, 0x00])
+        + bytes(4)
+    )
+    audio_pmt = packet(0x1000, b"\x00" + audio_pmt_sec)
+    video_pmt_sec = (
+        bytes([0x02, 0xB0, 18, 0, 2, 0xC1, 0, 0, 0xE1, 0x00, 0xF0, 0x00])
+        + bytes([H264, 0xE1, 0x00, 0xF0, 0x00])
+        + bytes(4)
+    )
+    video_pmt = packet(0x1001, b"\x00" + video_pmt_sec)
+    f = KeyframeFinder()
+    # audio-only PMT first: must not give up before seeing the second PMT
+    assert f.feed(pat2 + audio_pmt + P_SLICE) is None
+    assert f.feed(video_pmt + P_SLICE) is None
+    assert f.feed(pat2 + IDR) == 5 * PACKET

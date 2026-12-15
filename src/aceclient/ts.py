@@ -76,8 +76,8 @@ class KeyframeFinder:
         self.buf = bytearray()
         self.pos = None  # next packet to look at
         self.pmts = set()  # PMT PIDs, from the PAT
+        self.pmts_seen = set()  # PMT PIDs parsed so far
         self.video = {}  # video PID -> stream type, from the PMT
-        self.programs_seen = False  # a PMT was parsed
         self.last_pat = None  # offset of the latest PAT
 
     def first_sync(self):
@@ -108,8 +108,9 @@ class KeyframeFinder:
                     self.last_pat = i
                     self.read_pat(section(pl))
                 elif pid in self.pmts:
-                    self.read_pmt(section(pl))
-                    if self.programs_seen and not self.video:
+                    if self.read_pmt(section(pl)):
+                        self.pmts_seen.add(pid)
+                    if self.pmts <= self.pmts_seen and not self.video:
                         return self.first_sync()
                 elif pid in self.video and self.last_pat is not None:
                     pes = (
@@ -133,14 +134,14 @@ class KeyframeFinder:
 
     def read_pmt(self, s):
         if len(s) < 16 or s[0] != 0x02:
-            return
-        self.programs_seen = True
+            return False
         k = 12 + ((s[10] & 0x0F) << 8 | s[11])
         while k + 5 <= len(s) - 4:
             kind, pid = s[k], (s[k + 1] & 0x1F) << 8 | s[k + 2]
             if kind in (H264, HEVC, *MPEG2):
                 self.video[pid] = kind
             k += 5 + ((s[k + 3] & 0x0F) << 8 | s[k + 4])
+        return True
 
 
 TICKS = 90000  # PTS clock: ticks per second
