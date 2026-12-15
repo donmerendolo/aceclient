@@ -38,7 +38,8 @@ Código en `src/aceclient/`:
 | `pace.py` | el ritmo real del emisor, por la hora a la que hizo cada pieza |
 | `upload.py` | subida: piezas guardadas para dar, quién recibe (choker) y límite de velocidad |
 | `connections.py` | peers: trackers, conectar, aceptar entrantes, reintentos y los buenos de otras veces |
-| `peer.py` | conexión con un peer (wire protocol) |
+| `peer.py` | conexión TCP con un peer y su máquina de estados |
+| `wire.py` | constantes del protocolo wire y decodificadores puros de mensajes (HAVE, BITFIELD, MYINFO, EXTEND, PEERS, BROADCAST_V2) |
 | `trackers.py` | anuncios HTTP y UDP (BEP 15) |
 | `listen.py` | port forwarding por NAT-PMP y peers entrantes |
 | `transport.py` | ficheros `.acelive` y resolución de content ids |
@@ -51,7 +52,8 @@ Código en `src/aceclient/`:
 | `record.py` | grabar un canal para depurar (`log.record`): mensajes, piezas, salida y log |
 | `about.py` | la versión y el commit del que sale el código: un fichero `COMMIT` que escribe el workflow de release, o el `.git` de la copia desde la que corre |
 | `writer.py` | el hilo que escribe en disco por el bucle principal, en orden y con límite (lo usan `collect.py` y `record.py`) |
-| `ts.py` | MPEG-TS: primer fotograma clave, repeticiones del emisor y saltos de tiempo |
+| `ts.py` | primitivas MPEG-TS: sincronización, PAT/PMT, primer fotograma clave (`KeyframeFinder`), PES/PTS y marcas de discontinuidad (`Marker`) |
+| `timeline.py` | línea temporal del stream (`Timeline`): detección y recorte de repeticiones del emisor (copia exacta y remultiplexadas), saltos y sincronía A/V |
 | `net.py` | dirección de salida (`vpn.source`), HTTP/UDP para trackers, resolución e índice, y las direcciones como texto (`hostport`, `addr_of`) |
 | `bencode.py` | bencode |
 

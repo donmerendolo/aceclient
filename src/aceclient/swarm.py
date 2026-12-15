@@ -488,20 +488,7 @@ class Swarm:
             log.warning("%s: live video: playing", self.t.content_id[:8])
         self.held = why
 
-    def schedule(self):
-        now = time.monotonic()
-        peers = [p for p in self.connected.values() if p.writer and p.have]
-        if not peers:
-            return
-        if self.phase is Phase.BUFFERING and not self.start_live and self.live(peers):
-            log.warning(
-                "%s: a peer with the live stream: starting again from the live edge",
-                self.t.content_id[:8],
-            )
-            self.start_over()
-        newest = self.edge(peers)
-        secs = self.pace.secs()  # measured pace, else the declared one
-        behind = int(cfg.stream.start_behind / secs)
+    def _pick_start(self, peers, newest, behind, secs, now):
         if self.pieces.next is None:
             self.pieces.next = max(newest - behind, min(min(p.have) for p in peers))
             self.start_piece = self.pieces.next
@@ -510,8 +497,6 @@ class Swarm:
             log.info("starting at piece %d (newest %d)", self.pieces.next, newest)
             if self.phase is Phase.STARTING:
                 self.enter(Phase.BUFFERING)
-        # flush in-order pieces; the very first ones wait (3 s at most) until the
-        # real pace is known, in case the start has to move further back
         if self.newest is None or newest > self.newest:
             if self.newest is not None:
                 self.stalls.edge_gaps.append(now - self.edge_moved_at)
@@ -519,12 +504,17 @@ class Swarm:
                     self.edge_resumed_at = now  # it had stood still: see resync
             self.edge_moved_at = now
         self.newest = newest
-        pacing = (
+
+    def _emit_ready(self, peers, newest, now):
+        # flush in-order pieces; the very first ones wait (3 s at most) until the
+        # real pace is known, in case the start has to move further back
+        if (
             self.phase is Phase.BUFFERING
             and self.pace.piece_secs is None
             and now - self.opened_at < PACE_WAIT
-        )
-        while self.pieces.next in self.pieces.done and not pacing:
+        ):
+            return
+        while self.pieces.next in self.pieces.done:
             landing = self.landing and self.landing[1] == self.pieces.next
             if landing and self.landed():
                 continue  # went back: that piece is the one wanted now
@@ -557,61 +547,77 @@ class Swarm:
                     self.pieces.extra.update(range(self.pieces.next, self.skip_to))
                 self.pieces.next, self.skip_to = self.skip_to, None
             self.stall_since, self.progress_at = None, now
+
+    def _recover_stall(self, peers, newest, behind, now):
+        # only unchoked peers can actually send us a piece
+        if not any(not p.choked and self.pieces.next in p.have for p in peers):
+            self.stall_since = self.stall_since or now
+            nxt = self.pieces.next
+            # search peers' sets and done directly: newest comes from peers
+            # and could be wildly far ahead of next
+            later = min(
+                (
+                    i
+                    for s in (
+                        self.pieces.done,
+                        *(p.have for p in peers if not p.choked),
+                    )
+                    for i in s
+                    if nxt < i <= newest
+                ),
+                default=None,
+            )
+            if later is not None and now - self.stall_since > STALL_SKIP:
+                log.warning(
+                    "piece %d unavailable, skipping to %d",
+                    self.pieces.next,
+                    later,
+                )
+                self.jumped = True
+                self.landing = self.pieces.floor = None
+                self.pieces.next, self.stall_since, self.progress_at = (
+                    later,
+                    None,
+                    now,
+                )
+            return
+        # peers claim to have it but nothing arrives: jump ahead to near the live edge
+        self.stall_since = None
+        # counted from when the live edge last resumed: after the emitter
+        # stood still, what it sends when it resumes is worth waiting for
+        waited = now - max(self.progress_at, self.edge_resumed_at)
+        if waited <= RESYNC:
+            return
+        target = max(self.pieces.next + 1, newest - behind)
+        log.warning(
+            "stalled %.0fs on piece %d, resyncing at %d",
+            waited,
+            self.pieces.next,
+            target,
+        )
+        self.landing = self.pieces.floor = None
+        self.pieces.next, self.progress_at = target, now
+        self.jumped = True
+
+    def schedule(self):
+        now = time.monotonic()
+        peers = [p for p in self.connected.values() if p.writer and p.have]
+        if not peers:
+            return
+        if self.phase is Phase.BUFFERING and not self.start_live and self.live(peers):
+            log.warning(
+                "%s: a peer with the live stream: starting again from the live edge",
+                self.t.content_id[:8],
+            )
+            self.start_over()
+        newest = self.edge(peers)
+        secs = self.pace.secs()  # measured pace, else the declared one
+        behind = int(cfg.stream.start_behind / secs)
+        self._pick_start(peers, newest, behind, secs, now)
+        self._emit_ready(peers, newest, now)
         self.stalls.watch(peers, newest, now, secs)
         if newest > self.pieces.next:
-            # skip a piece nobody can give us
-            # only unchoked peers can actually send us a piece
-            def available(i):
-                return any(not p.choked and i in p.have for p in peers)
-
-            if not available(self.pieces.next):
-                self.stall_since = self.stall_since or now
-                nxt = self.pieces.next
-                # search peers' sets and done directly: newest comes from peers
-                # and could be wildly far ahead of next
-                later = min(
-                    (
-                        i
-                        for s in (
-                            self.pieces.done,
-                            *(p.have for p in peers if not p.choked),
-                        )
-                        for i in s
-                        if nxt < i <= newest
-                    ),
-                    default=None,
-                )
-                if later is not None and now - self.stall_since > STALL_SKIP:
-                    log.warning(
-                        "piece %d unavailable, skipping to %d",
-                        self.pieces.next,
-                        later,
-                    )
-                    self.jumped = True
-                    self.landing = self.pieces.floor = None
-                    self.pieces.next, self.stall_since, self.progress_at = (
-                        later,
-                        None,
-                        now,
-                    )
-            # peers claim to have it but nothing arrives: jump ahead to near the live edge
-            else:
-                self.stall_since = None
-                # counted from when the live edge last resumed: after the emitter
-                # stood still, what it sends when it resumes is worth waiting for
-                waited = now - max(self.progress_at, self.edge_resumed_at)
-                if waited <= RESYNC:
-                    return self.pieces.request_missing(peers, newest, now)
-                target = max(self.pieces.next + 1, newest - behind)
-                log.warning(
-                    "stalled %.0fs on piece %d, resyncing at %d",
-                    waited,
-                    self.pieces.next,
-                    target,
-                )
-                self.landing = self.pieces.floor = None
-                self.pieces.next, self.progress_at = target, now
-                self.jumped = True
+            self._recover_stall(peers, newest, behind, now)
         self.pieces.request_missing(peers, newest, now)
 
     async def run(self):
