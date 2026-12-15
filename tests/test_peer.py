@@ -71,6 +71,9 @@ def test_ping_answered_with_exact_padding():
 def test_absurd_ping_size_drops_the_peer():
     with pytest.raises(ConnectionError):
         peer(bitrate=100_000).on_message(ping(16 << 20))
+    # even with a huge declared bitrate in the transport file, PONG is capped
+    with pytest.raises(ConnectionError):
+        peer(bitrate=1 << 30).on_message(ping(peer_mod.MAX_PONG + 1))
 
 
 def test_ping_flood_drops_the_peer():
@@ -127,7 +130,7 @@ def real_peer():
 def test_an_idle_peer_keeps_its_speed_and_a_mute_one_is_slow():
     p = real_peer()
     for t in range(10):
-        p.deliveries.append((100.0 + t / 10, 100_000))
+        p.delivered(100.0 + t / 10, 100_000)
     p.got_bytes = 1_000_000
     fast = p.rate(101.0)
     assert fast == 1_000_000  # 1 MB over the 1 s it took
@@ -286,3 +289,28 @@ def test_truncated_peer_messages_are_ignored():
         bytes([PING]) + b"\x00" * 4,
     ):
         assert p.on_message(msg) is False
+
+
+def test_duplicate_or_unrequested_chunks_do_not_inflate_rate():
+    from aceclient.peer import PIECE
+    from aceclient.schedule import Pieces
+
+    t = fake.transport(n_chunks=4, piece_len=16, chunk_len=4)
+    connected = {}
+    pieces = Pieces(t, connected, lambda: 1.0, lambda *a: None)
+    sw = SimpleNamespace(t=t, connected=connected, pieces=pieces)
+    p = Peer(sw, ("192.0.2.1", 8621))
+    p.send = lambda *a: None
+    p.request(10)
+    msg0 = bytes([PIECE]) + struct.pack(">QdH", 10, 1.0, 0) + b"abcd"
+    p.on_message(msg0)
+    # resending the same chunk (no longer in flight) is ignored
+    for _ in range(10):
+        assert p.on_message(msg0) is False
+    assert p.got_chunks == 1 and p.got_bytes == 4 and p.delivery_bytes == 4
+    # a second peer that was also asked for chunk 0 still gets credit for delivering it
+    q = Peer(sw, ("192.0.2.2", 8621))
+    q.send = lambda *a: None
+    q.request(10, chunks=[0])
+    q.on_message(msg0)
+    assert q.got_chunks == 1 and q.got_bytes == 4 and q.delivery_bytes == 4

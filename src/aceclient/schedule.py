@@ -66,11 +66,15 @@ class Pieces:
             or len(data) != size
         ):
             return False
+        parts = self.chunks.setdefault(idx, {})
+        # a peer re-sending the same chunk must not inflate its rate or byte count;
+        # a second peer that we also asked (chasing a late piece) still gets credit
+        if chunk in parts and parts[chunk][1] is peer:
+            return False
         self.received += len(data)
         peer.got_chunks += 1
         peer.got_bytes += len(data)
-        peer.deliveries.append((time.monotonic(), len(data)))
-        parts = self.chunks.setdefault(idx, {})
+        peer.delivered(time.monotonic(), len(data))
         parts.setdefault(chunk, (data, peer))  # a second copy doesn't replace it
         if len(parts) < self.t.n_chunks:
             return False

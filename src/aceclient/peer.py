@@ -29,6 +29,7 @@ RATE_WINDOW = 5.0  # seconds a peer's delivery speed is measured over
 MAX_MESSAGE = 1 << 21  # bytes
 MAX_BITFIELD = 1 << 16  # pieces it may say it has (BITFIELD and HAVE)
 MIN_PING_INTERVAL = 5.0  # peers PING every ~10 s; more often is abuse
+MAX_PONG = 16 << 20  # hard cap on PONG padding regardless of declared bitrate
 MAX_REQUESTS = 256  # chunk requests it may have queued with us
 
 PROTOCOL = b"AceStreamProtocol"
@@ -125,6 +126,7 @@ class Peer:
         self.said_lagging = False  # logged that it lags
         self.lagging = False  # taken to be watching in time shift (see Swarm)
         self.deliveries = collections.deque()  # (time, bytes) of chunks it sent us
+        self.delivery_bytes = 0  # running sum of bytes currently in deliveries
         self.last_rate = None  # its speed when last measured (see rate)
         self.slow = 0  # pieces in a row it was too slow with (timed out, beaten)
         self.inflight_cap = MAX_INFLIGHT  # chunk requests out, set by speed
@@ -148,6 +150,11 @@ class Peer:
         u: support nodes (nt 3) send that too."""
         return self.node_type == 2
 
+    def delivered(self, now, n):
+        """Record a requested chunk delivery of n bytes at monotonic time now."""
+        self.deliveries.append((now, n))
+        self.delivery_bytes += n
+
     def rate(self, now):
         """Bytes per second it delivered over the last peers.rate_window seconds,
         while it had something to deliver. None: unknown (it never delivered, and
@@ -155,8 +162,10 @@ class Peer:
         last showed. One asked for a whole window that delivered nothing is 0."""
         window = RATE_WINDOW
         while self.deliveries and now - self.deliveries[0][0] > window:
-            self.deliveries.popleft()
+            _, n = self.deliveries.popleft()
+            self.delivery_bytes -= n
         if not self.deliveries:
+            self.delivery_bytes = 0
             asked = min(self.pending.values(), default=None)
             if asked is not None and now - asked > window:
                 return 0.0
@@ -166,7 +175,7 @@ class Peer:
         # and only up to its last delivery if it has nothing to do now
         end = now if self.pending else self.deliveries[-1][0]
         span = min(window, max(1.0, end - self.deliveries[0][0]))
-        self.last_rate = sum(n for _, n in self.deliveries) / span
+        self.last_rate = self.delivery_bytes / span
         return self.last_rate
 
     def kick(self):
@@ -368,8 +377,14 @@ class Peer:
             idx, ts, chunk = struct.unpack(">QdH", m[1:19])
             if math.isfinite(ts):  # shown in /status: how old what it gives is
                 self.made_at = ts
-            self.inflight.discard((idx, chunk))
-            done = self.swarm.pieces.got_chunk(self, idx, chunk, m[19:], ts)
+            key = (idx, chunk)
+            if key in self.inflight:
+                self.inflight.discard(key)
+                done = self.swarm.pieces.got_chunk(self, idx, chunk, m[19:], ts)
+            elif not self.asked_chunks and idx in self.pending:
+                done = self.swarm.pieces.got_chunk(self, idx, chunk, m[19:], ts)
+            else:
+                return False
             self.pump()
             return done
         if k == HAVE:
@@ -430,7 +445,7 @@ class Peer:
             # requests than real peers make would just have us upload for nothing.
             _seq, size = struct.unpack(">II", m[1:9])
             log.debug("PING from %s:%d asks for %d bytes", *self.addr, size)
-            if size > max(8 * self.swarm.t.bitrate, 1 << 20):
+            if size > min(max(8 * self.swarm.t.bitrate, 1 << 20), MAX_PONG):
                 raise ConnectionError(f"absurd PING size {size}")
             now = time.monotonic()
             if now - self.last_ping < MIN_PING_INTERVAL:
