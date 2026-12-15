@@ -445,3 +445,15 @@ def test_the_pace_is_kept_for_collect_when_first_measured(monkeypatch):
         for c in range(3):
             p.on_message(chunk_msg(idx, c, ts))
     assert kept == [(1.5, "first")]
+
+
+def test_huge_have_does_not_hang_stall_skip():
+    s, p, _ = playing_swarm(range(1000, 1010))
+    p.have = {10**12}  # next (1000..) is unavailable and newest is huge
+    s.stall_since = time.monotonic() - swarm.STALL_SKIP - 1
+    s.landing, s.pieces.floor = (990, 1005, None, 0), 990
+    t0 = time.monotonic()
+    s.schedule()
+    assert time.monotonic() - t0 < 0.5
+    assert s.pieces.next == 10**12
+    assert s.landing is None and s.pieces.floor is None

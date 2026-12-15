@@ -53,3 +53,11 @@ def test_starting_over_measures_the_pace_again():
     p.reset()  # Swarm.start_over
     honest(p, 10, 600, 1e9 + 20, 1.0)
     assert p.piece_secs == pytest.approx(1.0) and len(p.made) < 100
+
+
+def test_gap_over_huge_range_is_fast():
+    p = Pace(T)
+    honest(p, 1000, 10, 1e9, 1.0)
+    t0 = time.monotonic()
+    assert p.gap(1000, 10**12) == pytest.approx(1.0)
+    assert time.monotonic() - t0 < 0.5

@@ -9,7 +9,7 @@ import struct
 import time
 
 from .config import cfg
-from .peer import HAVE, LOST
+from .peer import HAVE, LOST, MAX_BITFIELD
 
 # who gets the slots, as BitTornado's choker (method 1): those sending us the
 # most right now, all slots but one; that one, and any left free, in turn among
@@ -61,11 +61,12 @@ class Uploads:
         return max(0, math.ceil(cfg.upload.keep / self.secs()))
 
     def keep(self, idx, piece, ts):
-        if not cfg.upload.enabled or idx in self.store:
+        room = self.room()
+        if not cfg.upload.enabled or room <= 0 or idx in self.store:
             return
         self.store[idx] = (ts, piece)
         self.tell(HAVE, idx)
-        while len(self.store) > self.room():
+        while len(self.store) > room:
             old = min(self.store)
             del self.store[old]
             self.tell(LOST, old)
@@ -84,10 +85,14 @@ class Uploads:
         """BITFIELD payload for the pieces we hold, or None."""
         if not self.store:
             return None
-        first, last = min(self.store), max(self.store)
+        last = max(self.store)
+        # cap the span to MAX_BITFIELD: a huge gap in piece numbers would
+        # otherwise allocate a huge bytearray (and peers reject larger ones)
+        first = max(min(self.store), last - MAX_BITFIELD + 1)
         bits = bytearray((last - first + 8) // 8)
         for i in self.store:
-            bits[(i - first) >> 3] |= 0x80 >> ((i - first) & 7)
+            if i >= first:
+                bits[(i - first) >> 3] |= 0x80 >> ((i - first) & 7)
         return struct.pack(">QI", first, last - first + 1) + bytes(bits)
 
     def chunk(self, idx, chunk):
@@ -157,9 +162,15 @@ class Uploads:
         """Wait so that uploads of all channels stay within upload.max_rate."""
         rate = cfg.upload.max_rate * 1000
         if rate <= 0:
+            UPLOAD_CLOCK[0] = 0.0
             return
         now = time.monotonic()
         start = max(UPLOAD_CLOCK[0], now)
-        UPLOAD_CLOCK[0] = start + n / rate
+        cost = n / rate
+        UPLOAD_CLOCK[0] = start + cost
         if start > now:
-            await asyncio.sleep(start - now)
+            try:
+                await asyncio.sleep(start - now)
+            except asyncio.CancelledError:
+                UPLOAD_CLOCK[0] = max(time.monotonic(), UPLOAD_CLOCK[0] - cost)
+                raise

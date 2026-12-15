@@ -100,3 +100,44 @@ def test_each_peers_upload_rate_is_sampled():
         a.uploaded = 1000 * t  # 1000 B/s; b sends nothing
         s.sample(100.0 + t)
     assert rate(a.up_samples) == 1000 and rate(b.up_samples) == 0
+
+
+def test_bitfield_caps_huge_piece_gap():
+    from aceclient.peer import MAX_BITFIELD
+
+    s = uploads()
+    s.store = {100: (1.0, b"a" * 12), 10**9: (2.0, b"b" * 12)}
+    bf = s.bitfield()
+    first, count = struct.unpack(">QI", bf[:12])
+    assert count == MAX_BITFIELD and first == 10**9 - MAX_BITFIELD + 1
+
+
+def test_keep_zero_sends_nothing(monkeypatch):
+    monkeypatch.setattr(cfg.upload, "keep", 0.0)
+    sent = []
+    s = uploads(peer(sent))
+    s.keep(10, b"x" * 12, 1.0)
+    assert s.store == {} and sent == []
+
+
+def test_cancelled_throttle_refunds_upload_clock(monkeypatch):
+    import asyncio
+    import contextlib
+
+    from aceclient import upload as up
+
+    monkeypatch.setattr(cfg.upload, "max_rate", 1.0)  # 1000 B/s
+    monkeypatch.setattr(up, "UPLOAD_CLOCK", [0.0])
+    s = uploads()
+
+    async def run():
+        await s.throttle(10_000)  # books 10 s ahead
+        before = up.UPLOAD_CLOCK[0]
+        task = asyncio.create_task(s.throttle(10_000))  # books another 10 s and sleeps
+        await asyncio.sleep(0)
+        task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await task
+        assert up.UPLOAD_CLOCK[0] <= before + 0.1
+
+    asyncio.run(run())

@@ -406,7 +406,7 @@ class Swarm:
             to,
         )
         if to > at and self.recorder:  # skipped too: for the recording only
-            self.pieces.extra.update(range(at, to))
+            self.pieces.extra.update(range(max(at, to - self.pieces.window()), to))
         self.pieces.extra -= set(range(to, at))  # wanted now: they go out
         self.landing, self.pieces.next = (low, to, high, tries + 1), to
         self.pieces.floor = low
@@ -419,6 +419,9 @@ class Swarm:
                 p.forget(i)
         self.pieces.chunks.clear()
         self.pieces.done.clear()
+        self.pieces.extra.clear()
+        self.pieces.floor = None
+        self.landing = self.skip_to = None
         self.upload.drop()
         self.pace.reset()
         self.pieces.next = None
@@ -525,20 +528,31 @@ class Swarm:
 
             if not available(self.pieces.next):
                 self.stall_since = self.stall_since or now
-                later = [
-                    i
-                    for i in range(self.pieces.next + 1, newest + 1)
-                    if i in self.pieces.done or available(i)
-                ]
-                if later and now - self.stall_since > STALL_SKIP:
+                nxt = self.pieces.next
+                # search peers' sets and done directly: newest comes from peers
+                # and could be wildly far ahead of next
+                later = min(
+                    (
+                        i
+                        for s in (
+                            self.pieces.done,
+                            *(p.have for p in peers if not p.choked),
+                        )
+                        for i in s
+                        if nxt < i <= newest
+                    ),
+                    default=None,
+                )
+                if later is not None and now - self.stall_since > STALL_SKIP:
                     log.warning(
                         "piece %d unavailable, skipping to %d",
                         self.pieces.next,
-                        later[0],
+                        later,
                     )
                     self.jumped = True
+                    self.landing = self.pieces.floor = None
                     self.pieces.next, self.stall_since, self.progress_at = (
-                        later[0],
+                        later,
                         None,
                         now,
                     )
@@ -557,6 +571,7 @@ class Swarm:
                     self.pieces.next,
                     target,
                 )
+                self.landing = self.pieces.floor = None
                 self.pieces.next, self.progress_at = target, now
                 self.jumped = True
         self.pieces.request_missing(peers, newest, now)

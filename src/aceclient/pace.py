@@ -67,7 +67,9 @@ class Pace:
         """Longest time, by the source's own clock, between making two pieces in
         first..last (the ones we know of), or None: if the source paused, it
         shows here; if not, the pieces were made on time and reached us late."""
-        times = [self.made[i] for i in range(first, last + 1) if i in self.made]
+        # iterate self.made directly: first..last comes from peers' HAVEs and
+        # could span a huge gap
+        times = [t for i, t in sorted(self.made.items()) if first <= i <= last]
         if len(times) < 2:
             return None
         return max(b - a for a, b in itertools.pairwise(times))
