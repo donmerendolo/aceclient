@@ -589,3 +589,27 @@ def test_timeline_memory_is_bounded_when_dts_does_not_advance(monkeypatch):
     assert len(t.order) <= 30 and len(t.seen) <= 30
     assert len(t.es_order) <= 30 and len(t.es_seen) <= 30
     assert len(t.unhashed) <= 30
+
+
+def test_repeat_started_before_channel_open_marks_discontinuity_on_resume():
+    # Recording 8c33a4f3: channel opens at 100..102s, emitter rewinds to 96s
+    # (unseen frames, emitted after a "back" break), then reaches 100s (already
+    # sent), drops 100..102s, and resumes at 102s via cut_tail. Resuming jumps
+    # from 100s to 102s, so Marker must mark the discontinuity on each PID.
+    t, m = Timeline(), Marker()
+    opened = (
+        PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    )
+    assert m.feed(t.feed(opened)[0], t.take_breaks(), t.pids) == opened
+
+    unseen_earlier = b"".join(pes_with_pts(96 + i / 25) + P_SLICE for i in range(100))
+    repeated = b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    resumed = b"".join(pes_with_pts(102 + i / 25) + P_SLICE for i in range(5))
+    out, events = t.feed(unseen_earlier + repeated + resumed)
+    assert [e for e, _ in events] == ["back", "repeat"]
+    breaks = t.take_breaks()
+    # One break when going back to 96s, and a second when jumping 100s -> 102s
+    assert len(breaks) == 2
+    marked = m.feed(out, breaks, t.pids)
+    # The resumed video starts with a discontinuity marker for VIDEO_PID
+    assert marked.endswith(marker(VIDEO_PID, 15) + resumed)

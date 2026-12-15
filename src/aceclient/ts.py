@@ -321,6 +321,7 @@ class Timeline:
         self.offset = 0  # bytes passed on so far
         self.tail = b""  # the last bytes passed on
         self.splice = None  # while leaving a repeat out: the tail it should reach
+        self.splice_break = False  # resuming after cut_tail jumps forward past the cut
         self.carry = b""  # and the end of what was left out, in case it is split
         self.finder = None  # after a jump: looking for a keyframe to go on from
         self.whole = {}  # PTS -> sha1 of that frame as it went out, start to end
@@ -403,8 +404,9 @@ class Timeline:
                     out.append(chunk)
                     out_len += len(chunk)
                     if self.remux_dropping:
-                        self.splice, resume = None, None
+                        self.splice, self.splice_break, resume = None, False, None
                     else:
+                        self.splice_break = self.cut_tail is not None
                         tail = self.cut_tail or (self.tail + b"".join(out))[-TAIL:]
                         self.splice = tail if len(tail) == TAIL else None
                         resume = self.find_end(buf, max(kept_from, cut))
@@ -416,7 +418,7 @@ class Timeline:
                 elif was is not None and self.dropping is None:
                     kept_from = cut  # what goes out next doesn't follow
                     self.breaks.append(self.offset + out_len)
-                    self.splice, resume = None, None
+                    self.splice, self.splice_break, resume = None, False, None
             elif found and is_audio(found[0]) and self.apid in (None, pid):
                 self.apid = pid
                 events.extend(self.sound(found[1]))
@@ -466,7 +468,14 @@ class Timeline:
         while hold is None and (nxt := i + PACKET) <= n:
             if resume is not None and i >= resume:  # the repeat reached the tail
                 i = kept_from = frame_from = resume
-                self.dropping, self.splice, resume = None, None, None
+                if self.splice_break:
+                    self.breaks.append(self.offset + out_len)
+                self.dropping, self.splice, self.splice_break, resume = (
+                    None,
+                    None,
+                    False,
+                    None,
+                )
                 continue
             # lost sync: find it again; the packet before the break was cut short
             # (an emitter stopping mid-packet, say), so it is left out too
@@ -536,7 +545,12 @@ class Timeline:
         self.finder = KeyframeFinder()
         self.breaks.append(self.offset)
         self.rest, self.synced = b"", False
-        self.dropping, self.splice, self.carry = None, None, b""
+        self.dropping, self.splice, self.splice_break, self.carry = (
+            None,
+            None,
+            False,
+            b"",
+        )
         self.remux_dropping, self.repeat_shift = False, 0
         self.cut = self.last_back = None
         self.unhashed.clear()  # what went out before doesn't go on into what comes
