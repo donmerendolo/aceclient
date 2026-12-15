@@ -11,6 +11,7 @@ import itertools
 import json
 import logging
 import math
+import threading
 import time
 
 from .config import cfg, state_path
@@ -31,25 +32,30 @@ MIN_PIECE_SECS = 0.05
 MAX_PIECE_SECS = 60.0  # ceiling for values loaded from paces.json
 
 _known_paces = None  # infohash hex -> float seconds/piece, loaded on first use
+_known_paces_lock = threading.Lock()
 
 
 def known_paces():
     """Remembered video seconds/piece per channel (paces.json), used as the
     initial estimate before the first startup pieces confirm the real pace."""
     global _known_paces
-    if _known_paces is None:
-        _known_paces = {}
-        if path := state_path("paces.json"):
-            try:
-                with open(path, encoding="utf-8") as f:
-                    loaded = json.load(f)
-                if not isinstance(loaded, dict):
-                    raise TypeError("expected a JSON object")
-                _known_paces = loaded
-            except FileNotFoundError:
-                pass
-            except (OSError, ValueError, TypeError) as e:
-                log.warning("ignoring %s: %r", path, e)
+    if _known_paces is not None:
+        return _known_paces
+    with _known_paces_lock:
+        if _known_paces is None:
+            loaded = {}
+            if path := state_path("paces.json"):
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        data = json.load(f)
+                    if not isinstance(data, dict):
+                        raise TypeError("expected a JSON object")
+                    loaded = data
+                except FileNotFoundError:
+                    pass
+                except (OSError, ValueError, TypeError) as e:
+                    log.warning("ignoring %s: %r", path, e)
+            _known_paces = loaded
     return _known_paces
 
 

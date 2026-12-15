@@ -10,6 +10,7 @@ import json
 import logging
 import random
 import string
+import threading
 import time
 
 from . import collect
@@ -50,25 +51,30 @@ def announce_pool():
 
 
 _good_peers = None  # infohash hex -> ["host:port", ...], loaded on first use
+_good_peers_lock = threading.Lock()
 
 
 def good_peers():
     """Peers that gave us data, per channel: on reopening it we connect to them at
     once instead of waiting for the trackers and trying dead peers first."""
     global _good_peers
-    if _good_peers is None:
-        _good_peers = {}
-        if path := state_path("peers.json"):
-            try:
-                with open(path, encoding="utf-8") as f:
-                    loaded = json.load(f)
-                if not isinstance(loaded, dict):
-                    raise TypeError("expected a JSON object")
-                _good_peers = loaded
-            except FileNotFoundError:
-                pass
-            except (OSError, ValueError, TypeError) as e:
-                log.warning("ignoring %s: %r", path, e)
+    if _good_peers is not None:
+        return _good_peers
+    with _good_peers_lock:
+        if _good_peers is None:
+            loaded = {}
+            if path := state_path("peers.json"):
+                try:
+                    with open(path, encoding="utf-8") as f:
+                        data = json.load(f)
+                    if not isinstance(data, dict):
+                        raise TypeError("expected a JSON object")
+                    loaded = data
+                except FileNotFoundError:
+                    pass
+                except (OSError, ValueError, TypeError) as e:
+                    log.warning("ignoring %s: %r", path, e)
+            _good_peers = loaded
     return _good_peers
 
 
@@ -222,13 +228,15 @@ class Connections:
             await peer.run(incoming)
         except Closed:  # said so in its own line; full, most likely: wait longer
             closed = True
-            self.failed[addr] = time.monotonic()
+            if incoming is None:
+                self.failed[addr] = time.monotonic()
         except Duplicate as e:
             log.debug("peer %s:%d: %s", *addr, e)
             if e.args[0] == "that's us":
                 self.ignored.add(addr)
                 self.known.discard(addr)
-            self.failed[addr] = time.monotonic()
+            if incoming is None:
+                self.failed[addr] = time.monotonic()
         except Exception as e:  # noqa: BLE001 - a bad peer must never take the client down
             if peer.kicked:
                 log.debug("peer %s:%d: reconnecting", *addr)
@@ -254,12 +262,15 @@ class Connections:
                     len(peer.have),
                     msgs,
                 )
-            self.failed[addr] = time.monotonic()
+            if incoming is None:
+                self.failed[addr] = time.monotonic()
         finally:
             if self.connected.get(addr) is peer:
                 del self.connected[addr]
             self.gone()  # its slot, if it had one, goes to someone else
-            if peer.since is not None:
+            if peer.since is not None and (
+                incoming is None or len(self.answered) < MAX_KNOWN
+            ):
                 self.answered.add(addr)
             if closed and incoming is None:  # each time, twice as long
                 self.fails[addr] = self.fails.get(addr, 0) + 1

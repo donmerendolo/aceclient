@@ -503,7 +503,7 @@ class Swarm:
         )
         if to > at and self.recorder:  # skipped too: for the recording only
             self.pieces.extra.update(range(max(at, to - self.pieces.window()), to))
-        self.pieces.extra -= set(range(to, at))  # wanted now: they go out
+        self.pieces.extra = {i for i in self.pieces.extra if not (to <= i < at)}
         self.landing, self.pieces.next = (low, to, high, tries + 1), to
         self.pieces.floor = low
         return True
@@ -786,7 +786,8 @@ class Swarm:
                 self.landing = (self.pieces.next, self.skip_to, None, 0)
                 self.pieces.floor = self.pieces.next
                 if self.recorder:  # the repeat, for the recording: never goes out
-                    self.pieces.extra.update(range(self.pieces.next, self.skip_to))
+                    lo = max(self.pieces.next, self.skip_to - self.pieces.window())
+                    self.pieces.extra.update(range(lo, self.skip_to))
                 self.pieces.next, self.skip_to = self.skip_to, None
             self.stall_since, self.progress_at = None, now
 

@@ -8,8 +8,10 @@ import time
 
 from . import collect, status
 from .config import cfg
+from .connections import good_peers
 from .index import describe, live_index
 from .net import addr_of
+from .pace import known_paces
 from .record import Recorder, wanted
 from .resolver import resolver
 from .swarm import ChannelDead, Swarm
@@ -294,16 +296,19 @@ class Channel:
         # what the lists learnt of this id counts here too: one no server knows
         # isn't asked about again yet, nor are servers that asked us to wait
         cid = content_id(source)
-        if cid and resolver.is_unknown(cid):
+        if cid and await asyncio.to_thread(resolver.is_unknown, cid):
             raise ChannelDead(f"content id {cid}: no server knew it lately")
         wait = resolver.down_until - time.monotonic()
         if cid and wait > 0 and not await asyncio.to_thread(have_transport, cid):
             raise ResolveFailed(f"content id {cid}: resolving paused for {wait:.0f}s")
-        # the index is downloaded alongside the transport file (or comes from the
-        # cache), so looking the channel up costs no extra wait
+        # preload peers.json / paces.json off the event loop alongside resolving
+        # so Swarm.__init__ never blocks on a slow (9p) state directory
         try:
-            t, index = await asyncio.gather(
-                asyncio.to_thread(load_source, source), asyncio.to_thread(live_index)
+            t, index, _, _ = await asyncio.gather(
+                asyncio.to_thread(load_source, source),
+                asyncio.to_thread(live_index),
+                asyncio.to_thread(good_peers),
+                asyncio.to_thread(known_paces),
             )
         except (UnknownContentId, ValueError):  # unknown, or not a live stream
             if cid:

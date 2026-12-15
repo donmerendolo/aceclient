@@ -749,3 +749,15 @@ def test_slow_channel_scales_stall_skip_and_resync_with_piece_secs():
     s.edge_resumed_at = s.progress_at
     s.schedule()
     assert s.pieces.next == 1099 - round(cfg.stream.start_behind / 9.0)
+
+
+def test_recording_skipped_repeat_bounds_extra_to_window():
+    s, _, _ = playing_swarm(range(1000, 1100))
+    here = s.pieces.next
+    s.recorder = SimpleNamespace(piece=lambda *a, **k: None)
+    s.out = lambda data: (
+        s.skip_repeat(60.0, 5000 * T.content_len) if s.pieces.next == here else None
+    )
+    s.pieces.done[here] = b"v" * T.content_len
+    s.schedule()
+    assert len(s.pieces.extra) <= s.pieces.window()

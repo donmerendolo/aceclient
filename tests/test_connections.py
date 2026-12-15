@@ -177,3 +177,34 @@ def test_is_us_does_not_ignore_remote_peer_sharing_fixed_port():
     assert not s.is_us(("198.51.100.7", s.fixed_port))
     s.ignored.add(("198.51.100.7", s.fixed_port))
     assert s.is_us(("198.51.100.7", s.fixed_port))
+
+
+def test_incoming_peers_do_not_grow_failed_or_answered_unboundedly(monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(connections, "MAX_KNOWN", 2)
+
+    class FailingIncoming:
+        since = 1.0
+        kicked = False
+        got_bytes = 0
+        uploaded = 0
+        choked = True
+        have = ()
+
+        def __init__(self):
+            self.seen = {}
+
+        async def run(self, incoming):
+            raise ConnectionError("left")
+
+    s = Connections(
+        SimpleNamespace(infohash=bytes(20)),
+        [],
+        lambda a, inc: FailingIncoming(),
+        lambda: None,
+    )
+    for port in range(40000, 40005):
+        asyncio.run(s.connect(("198.51.100.1", port), incoming=(None, None, b"")))
+    assert s.failed == {}
+    assert len(s.answered) == 2
