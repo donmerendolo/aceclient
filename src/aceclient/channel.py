@@ -69,7 +69,7 @@ class Output:
 
     def __call__(self, data):
         data, events = self.timeline.feed(data)
-        data = self.marker.feed(data, self.timeline.breaks, self.timeline.pids)
+        data = self.marker.feed(data, self.timeline.take_breaks(), self.timeline.pids)
         if self.recorder:
             self.record(data)
         if self.timeline.fresh != self.fresh:

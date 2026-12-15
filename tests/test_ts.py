@@ -386,7 +386,9 @@ def test_fuzz_keyframe_finder(stream):
 def test_a_jump_is_marked_as_a_discontinuity_on_each_pid():
     t, m = Timeline(), Marker()
     before = PAT + PMT + pes_with_pts(100) + P_SLICE
-    assert m.feed(t.feed(before)[0], t.breaks, t.pids) == before  # nothing to mark
+    assert (
+        m.feed(t.feed(before)[0], t.take_breaks(), t.pids) == before
+    )  # nothing to mark
     t.jumped()
     # the keyframe's packet has an adaptation field (a PCR, say): marked in it
     # counter 5, one byte of flags (random access), then the frame's start
@@ -395,7 +397,7 @@ def test_a_jump_is_marked_as_a_discontinuity_on_each_pid():
     pat[3] |= 9
     keyframe = bytes(pat) + PMT + bytes(with_af) + P_SLICE
     out, _ = t.feed(keyframe)
-    out = m.feed(out, t.breaks, t.pids)
+    out = m.feed(out, t.take_breaks(), t.pids)
     # PAT and PMT have none: a packet of only an adaptation field before each
     assert out[:PACKET] == marker(0, 8) and out[PACKET : 2 * PACKET] == bytes(pat)
     assert out[2 * PACKET : 3 * PACKET] == marker(PMT_PID, 15)  # PMT's counter is 0
@@ -410,15 +412,15 @@ def test_timestamps_jumping_are_marked_and_a_skipped_repeat_is_not():
     first = (
         PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
     )
-    assert m.feed(t.feed(first)[0], t.breaks, t.pids) == first
+    assert m.feed(t.feed(first)[0], t.take_breaks(), t.pids) == first
     repeat = b"".join(pes_with_pts(100.8 + i / 25) + P_SLICE for i in range(30))
     new = b"".join(pes_with_pts(102 + i / 25) + P_SLICE for i in range(5))
     out, events = t.feed(repeat + new)
     assert [e for e, _ in events] == ["repeat"]
     # a byte copy up to where it was cut: the stream goes on as it was
-    assert m.feed(out, t.breaks, t.pids) == new
+    assert m.feed(out, t.take_breaks(), t.pids) == new
     later = pes_with_pts(130) + P_SLICE
-    out = m.feed(t.feed(later)[0], t.breaks, t.pids)
+    out = m.feed(t.feed(later)[0], t.take_breaks(), t.pids)
     assert out == marker(VIDEO_PID, 15) + later  # 28 s ahead: marked
 
 
@@ -427,12 +429,12 @@ def test_a_repeat_that_stops_short_of_its_cut_is_marked_where_it_ends():
     first = (
         PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
     )
-    m.feed(t.feed(first)[0], t.breaks, t.pids)
+    m.feed(t.feed(first)[0], t.take_breaks(), t.pids)
     repeat = b"".join(pes_with_pts(100.8 + i / 25) + P_SLICE for i in range(10))
     new = pes_with_pts(102) + P_SLICE  # the repeat never reached 101.96
     out, events = t.feed(repeat + new)
     assert [e for e, _ in events] == ["repeat"]
-    assert m.feed(out, t.breaks, t.pids) == marker(VIDEO_PID, 15) + new
+    assert m.feed(out, t.take_breaks(), t.pids) == marker(VIDEO_PID, 15) + new
 
 
 def test_keyframe_finder_handles_short_pes_payloads():
@@ -557,14 +559,33 @@ def test_ahead_jump_marks_discontinuity_at_video_resume_not_earlier_audio():
 
     t, m = Timeline(), Marker()
     start = PAT + PMT + pes_with_pts(100) + audio(100.0)
-    assert m.feed(t.feed(start)[0], t.breaks, t.pids) == start
+    assert m.feed(t.feed(start)[0], t.take_breaks(), t.pids) == start
 
     # 6 s of continuous audio while video drops out, then video resumes at 106.04 s
     audio_only = b"".join(audio(100.2 + i * 0.2) for i in range(29))
     video_back = pes_with_pts(106.04) + P_SLICE
     out, events = t.feed(audio_only + video_back)
     assert [e for e, _ in events] == ["apart", "ahead"]
-    marked = m.feed(out, t.breaks, t.pids)
+    breaks = t.take_breaks()
+    saved = list(breaks)
+    marked = m.feed(out, breaks, t.pids)
+    assert breaks == saved  # Marker.feed does not mutate caller's list
     # Continuous audio before video resumes must pass untouched (no marker on it)
     assert marked.startswith(audio_only)
     assert marked[len(audio_only) :] == marker(VIDEO_PID, 15) + video_back
+
+
+def test_timeline_memory_is_bounded_when_dts_does_not_advance(monkeypatch):
+    from aceclient import ts as ts_mod
+
+    monkeypatch.setattr(ts_mod, "MAX_FRAMES", 30)
+    t = Timeline()
+    # distinct PTS + distinct ES payloads, but frozen DTS so self.sent never grows
+    frames = b"".join(
+        pes_with_pts(100 + i / 25, 100.0) + packet(VIDEO_PID, b"f%d" % i, False)
+        for i in range(80)
+    )
+    t.feed(PAT + PMT + frames)
+    assert len(t.order) <= 30 and len(t.seen) <= 30
+    assert len(t.es_order) <= 30 and len(t.es_seen) <= 30
+    assert len(t.unhashed) <= 30

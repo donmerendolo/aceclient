@@ -129,7 +129,7 @@ class KeyframeFinder:
             return
         for k in range(8, len(s) - 4 - 3, 4):
             program = s[k] << 8 | s[k + 1]
-            if program:  # 0 is the network PID, not a PMT
+            if program and len(self.pmts) < MAX_PIDS:  # 0 is the network PID, not a PMT
                 self.pmts.add((s[k + 2] & 0x1F) << 8 | s[k + 3])
 
     def read_pmt(self, s):
@@ -138,7 +138,7 @@ class KeyframeFinder:
         k = 12 + ((s[10] & 0x0F) << 8 | s[11])
         while k + 5 <= len(s) - 4:
             kind, pid = s[k], (s[k + 1] & 0x1F) << 8 | s[k + 2]
-            if kind in (H264, HEVC, *MPEG2):
+            if kind in (H264, HEVC, *MPEG2) and len(self.video) < MAX_PIDS:
                 self.video[pid] = kind
             k += 5 + ((s[k + 3] & 0x0F) << 8 | s[k + 4])
         return True
@@ -155,6 +155,9 @@ WRAP = 1 << 33  # PTS is 33 bits
 SAME = 184
 # a frame bigger than this isn't kept to tell a repeat by (it passes through)
 MAX_FRAME = 4 << 20
+# hard cap on remembered frames even if DTS never advances (60 s at 60 fps = 3600)
+MAX_FRAMES = 10_000
+MAX_PIDS = 256  # PAT/PMT PID tables cap on hostile streams
 
 
 def ahead(a, b):
@@ -518,6 +521,12 @@ class Timeline:
         self.offset += len(sent)
         return sent, events
 
+    def take_breaks(self):
+        """Return and clear the break offsets recorded since the last call."""
+        breaks = self.breaks
+        self.breaks = []
+        return breaks
+
     def jumped(self):
         """The data from now on doesn't follow what came before: pieces between
         were skipped. Goes on at the next keyframe; a repeat being left out ends
@@ -739,13 +748,20 @@ class Timeline:
         self.seen[pts] = (self.sent, start, here)
         self.whole.pop(pts, None)  # this one is hashed once it has all gone out
         self.unhashed.append((here, pts, dts, start, self.seq))
+        while len(self.unhashed) > MAX_FRAMES:
+            self.unhashed.popleft()
         self.order.append((self.sent, pts))
-        while self.order and self.sent - self.order[0][0] > self.keep:
+        while self.order and (
+            self.sent - self.order[0][0] > self.keep or len(self.order) > MAX_FRAMES
+        ):
             when, old = self.order.popleft()
             if self.seen.get(old, (None,))[0] == when:
                 del self.seen[old]
                 self.whole.pop(old, None)
-        while self.es_order and self.sent - self.es_order[0][0] > self.keep:
+        while self.es_order and (
+            self.sent - self.es_order[0][0] > self.keep
+            or len(self.es_order) > MAX_FRAMES
+        ):
             when, old_h, old_start = self.es_order.popleft()
             if self.es_seen.get(old_h, (None,))[0] == when:
                 del self.es_seen[old_h]
@@ -881,7 +897,6 @@ class Marker:
 
     def feed(self, data, breaks, pids):
         self.breaks.extend(breaks)
-        breaks.clear()
         base, self.offset = self.offset, self.offset + len(data)
         buf, put = None, []
         while True:
