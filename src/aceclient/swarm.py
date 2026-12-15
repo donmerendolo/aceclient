@@ -335,15 +335,22 @@ class Swarm:
         """The newest piece there is. The emitter's, when it is one of them:
         nobody has a piece before it does, so a claim beyond its own is made up
         (with one or two peers, the middle claim below is no check at all).
-        Else the highest claim that isn't wildly beyond what most peers report,
-        leaving out peers in time shift (they are still downloaded from)."""
-        if emitters := [p for p in peers if p.is_emitter]:
-            return max(max(p.have) for p in emitters)
+        Because nt=2 is self-reported, when 3+ peers are present a claimed
+        emitter wildly beyond the median is still rejected as an outlier, and
+        multiple emitter claims take the lowest so a fake one can't pull ahead
+        of the real one."""
         tops = sorted(
             max(p.have) for p in [p for p in peers if not self.lagging(p)] or peers
         )
         outlier = math.ceil(EDGE_OUTLIER / self.pace.secs())
-        return max(t for t in tops if t <= tops[len(tops) // 2] + outlier)
+        mid = tops[len(tops) // 2]
+        if emitters := [p for p in peers if p.is_emitter]:
+            em_tops = [max(p.have) for p in emitters]
+            if len(tops) >= 3:
+                em_tops = [t for t in em_tops if t <= mid + outlier]
+            if em_tops:
+                return min(em_tops)
+        return max(t for t in tops if t <= mid + outlier)
 
     def skip_repeat(self, secs, ends):
         """The output starts leaving out a repeat of `secs` seconds, in the piece

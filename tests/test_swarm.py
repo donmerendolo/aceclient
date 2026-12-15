@@ -457,3 +457,17 @@ def test_huge_have_does_not_hang_stall_skip():
     assert time.monotonic() - t0 < 0.5
     assert s.pieces.next == 10**12
     assert s.landing is None and s.pieces.floor is None
+
+
+def test_a_fake_emitter_cannot_pull_the_live_edge_past_honest_peers():
+    s = Swarm(T, [], None)
+    peers = [Peer(s, (f"1.2.3.{i}", 1)) for i in range(4)]
+    for p in peers[:3]:
+        p.have.update(range(100, 120))
+    fake_em = peers[3]
+    fake_em.node_type = 2
+    fake_em.have.update(range(100, 99999))
+    assert s.edge(peers) == 119
+    # with a real emitter too, the fake one still can't pull past it
+    peers[0].node_type = 2
+    assert s.edge([peers[0], fake_em]) == 119
