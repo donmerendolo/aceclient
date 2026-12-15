@@ -201,3 +201,41 @@ def test_the_stall_line_says_the_video_is_back(caplog, monkeypatch):
         "piece 14. Cause: no peers" in caplog.text
     )
     assert kept == [(4.6, 13, 14, "no peers: every peer with pieces was gone")]
+
+
+def test_resync_after_scales_with_piece_duration_on_slow_channels(monkeypatch):
+    from aceclient import stall as st
+    from aceclient.config import cfg
+
+    monkeypatch.setattr(cfg.stream, "dead_after", 60.0)
+    assert st.resync_after(1.0) == st.RESYNC
+    assert st.resync_after(9.5) == 28.5  # 3 * 9.5 s
+    assert st.resync_after(20.0) == 30.0  # capped at dead_after / 2
+
+    reconnected = []
+    p = SimpleNamespace(
+        addr=("192.0.2.1", 1),
+        since=0.0,
+        is_emitter=False,
+        incoming=False,
+        got_bytes=100,
+        have={10},
+        choked=False,
+        pending={},
+    )
+    pieces = SimpleNamespace(next=11, received=0)
+    s = Stalls(
+        SimpleNamespace(content_id="ab" * 20),
+        None,
+        pieces,
+        {p.addr: p},
+        lambda ps, now: reconnected.append((ps, now)),
+        0.0,
+    )
+    s.emitted(0.0, 10)
+    s.current = Stall(since=0.0, piece=11, edge=10, received=0)
+    # 16 s > RESYNC (15 s), but < 3 * 9.5 s = 28.5 s: must NOT reconnect yet
+    s.watch([p], 10, 16.0, 9.5)
+    assert not reconnected
+    s.watch([p], 10, 29.0, 9.5)
+    assert len(reconnected) == 1

@@ -137,7 +137,10 @@ class Uploads:
                     self.turns = self.turns[k:] + self.turns[:k]
                     break
         wanting = [p for p in peers if p.wants]
-        rates = {p.addr: p.rate(now) or 0 for p in wanting}
+        rates = {
+            p.addr: (getattr(p, "recent_rate", None) or p.rate)(now) or 0
+            for p in wanting
+        }
         feeding = [p for p in wanting if rates[p.addr] >= MIN_RATE * 1000]
         feeding.sort(key=lambda p: -rates[p.addr])
         chosen = feeding[: max(0, slots - 1)]

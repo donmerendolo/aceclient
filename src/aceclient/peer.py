@@ -168,6 +168,16 @@ class Peer:
         self.last_rate = self.delivery_bytes / span
         return self.last_rate
 
+    def recent_rate(self, now):
+        """Bytes per second actually delivered in the last RATE_WINDOW seconds
+        (0 when silent or choked). Used for tit-for-tat upload slots and /status,
+        unlike rate() which keeps last_rate while an unchoked peer is idle."""
+        self.rate(now)  # expire old deliveries and refresh delivery_bytes
+        if not self.deliveries:
+            return 0.0
+        span = min(RATE_WINDOW, max(1.0, now - self.deliveries[0][0]))
+        return self.delivery_bytes / span
+
     def kick(self):
         """Hang up on purpose, to reconnect at once (not a failure of the peer)."""
         self.kicked = True

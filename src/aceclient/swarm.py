@@ -22,7 +22,7 @@ from .net import hostport
 from .pace import Pace, rate
 from .peer import Peer
 from .schedule import Pieces
-from .stall import RESYNC, Stalls
+from .stall import Stalls, resync_after
 from .transport import ENGINE_CODE
 from .ts import TICKS, ahead, piece_duration
 from .upload import Uploads
@@ -790,7 +790,7 @@ class Swarm:
                 self.pieces.next, self.skip_to = self.skip_to, None
             self.stall_since, self.progress_at = None, now
 
-    def _recover_stall(self, peers, newest, behind, now):
+    def _recover_stall(self, peers, newest, behind, secs, now):
         # only unchoked peers can actually send us a piece
         if not any(not p.choked and self.pieces.next in p.have for p in peers):
             self.stall_since = self.stall_since or now
@@ -809,7 +809,10 @@ class Swarm:
                 ),
                 default=None,
             )
-            if later is not None and now - self.stall_since > STALL_SKIP:
+            skip_after = min(
+                max(STALL_SKIP, 1.5 * secs), max(STALL_SKIP, cfg.stream.dead_after / 2)
+            )
+            if later is not None and now - self.stall_since > skip_after:
                 log.warning(
                     "piece %d unavailable, skipping to %d",
                     self.pieces.next,
@@ -828,7 +831,7 @@ class Swarm:
         # counted from when the live edge last resumed: after the emitter
         # stood still, what it sends when it resumes is worth waiting for
         waited = now - max(self.progress_at, self.edge_resumed_at)
-        if waited <= RESYNC:
+        if waited <= resync_after(secs):
             return
         target = max(self.pieces.next + 1, newest - behind)
         log.warning(
@@ -860,7 +863,7 @@ class Swarm:
         self._emit_ready(peers, newest, now)
         self.stalls.watch(peers, newest, now, secs)
         if newest > self.pieces.next:
-            self._recover_stall(peers, newest, behind, now)
+            self._recover_stall(peers, newest, behind, secs, now)
         self.pieces.request_missing(peers, newest, now)
 
     async def run(self):
@@ -985,7 +988,7 @@ class Swarm:
                     "incoming": p.incoming,
                     "choked": p.choked,
                     "lagging": p.lagging,
-                    "rate": p.rate(now),
+                    "rate": p.recent_rate(now),
                     "up": rate(p.up_samples),
                     "got": p.got_bytes,
                     "sent": p.uploaded,

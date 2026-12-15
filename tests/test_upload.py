@@ -149,3 +149,36 @@ def test_room_is_capped_even_with_huge_keep(monkeypatch):
     monkeypatch.setattr(cfg.upload, "keep", 1e6)
     s = uploads()
     assert s.room() == up.MAX_UPLOAD_PIECES
+
+
+def test_choked_peer_with_old_rate_does_not_keep_priority_upload_slot(monkeypatch):
+    from aceclient import upload as up
+    from aceclient.peer import CHOKE, Peer
+
+    clock = [100.0]
+    monkeypatch.setattr(up.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(up.random, "randint", lambda a, b: b)
+    monkeypatch.setattr(cfg.upload, "slots", 1)
+
+    def make_peer(ip):
+        p = Peer(None, (ip, 8621))
+        p.since, p.wants, p.writer = 1.0, True, True
+        p.send = lambda *a: None
+        return p
+
+    # freeloader delivered fast once, then choked us; active feeds us now
+    freeloader, active = make_peer("192.0.2.1"), make_peer("192.0.2.2")
+    freeloader.delivered(100.0, 2_000_000)
+    freeloader.on_message(bytes([CHOKE]))
+    clock[0] = 115.0  # past RATE_WINDOW: freeloader's last_rate is stale
+    active.delivered(114.0, 50_000)
+
+    s = uploads(freeloader, active)
+    # 2 slots: 1 priority (active) + 1 optimistic (freeloader)
+    monkeypatch.setattr(cfg.upload, "slots", 2)
+    other = make_peer("192.0.2.3")
+    s.connected[other.addr] = other
+    s.turns = [other.addr, freeloader.addr, active.addr]
+    s.rechoke()
+    # active wins the priority slot; other wins the turn slot; freeloader is choked
+    assert not active.am_choking and not other.am_choking and freeloader.am_choking

@@ -311,3 +311,13 @@ def test_duplicate_have_and_repeated_extend_and_pex_spam_are_ignored(monkeypatch
     p.on_message(bytes([PEERS]) + PEERS_MSG)
     p.on_message(bytes([PEERS]) + PEERS_MSG)
     assert len(pex) == 1
+
+
+def test_recent_rate_drops_to_zero_when_silent_or_choked():
+    p = peer()
+    p.delivered(10.0, 500_000)
+    assert p.rate(11.0) == 500_000.0 and p.recent_rate(11.0) == 500_000.0
+    # after RATE_WINDOW with nothing pending (e.g. choked), rate() keeps last_rate
+    # for the download scheduler, while recent_rate() drops to 0 for tit-for-tat/status
+    assert p.rate(20.0) == 500_000.0
+    assert p.recent_rate(20.0) == 0.0

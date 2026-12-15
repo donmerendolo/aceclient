@@ -21,6 +21,14 @@ RECONNECT_PROBE = 2
 STALL_MIN = 2.0  # output gaps shorter than this (or 3 pieces) are jitter
 
 
+def resync_after(secs):
+    """Seconds without progress before reconnecting or resyncing: at least
+    RESYNC, scaling with piece duration on slow channels so a single piece
+    delay doesn't trigger a resync, capped at dead_after / 2."""
+    cap = max(RESYNC, cfg.stream.dead_after / 2)
+    return min(max(RESYNC, 3 * secs), cap)
+
+
 @dataclasses.dataclass
 class Stall:
     """The output stopped: what we saw meanwhile, to say whose fault it was."""
@@ -178,7 +186,7 @@ class Stalls:
         # Not all at once: a few first (those we get most from), and the rest only
         # if those come back further on; if they don't, it is the emitter, and
         # the others are better kept.
-        if s.reconnected_edge is None and s.still >= RESYNC:
+        if s.reconnected_edge is None and s.still >= resync_after(secs):
             up = self.reconnectable()
             probe = up[:RECONNECT_PROBE]
             # only a reconnection that happened can find the edge further on:

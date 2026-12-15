@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import fake
 import pytest
 
-from aceclient import collect, swarm
+from aceclient import collect, stall, swarm
 from aceclient.bencode import bdecode, bencode
 from aceclient.config import cfg
 from aceclient.peer import EXTEND, PIECE, Peer
@@ -158,7 +158,7 @@ def test_no_progress_for_long_resyncs_near_the_edge():
     s, p, _ = playing_swarm(range(1000, 1100))
     s.pieces.next = 1050  # far behind, after a long stall
     p.have.update(range(1000, 1100))  # and offered
-    s.progress_at -= swarm.RESYNC + 1  # offered, but nothing arrives
+    s.progress_at -= stall.RESYNC + 1  # offered, but nothing arrives
     s.edge_resumed_at = s.progress_at
     s.schedule()
     assert s.pieces.next == 1099 - int(cfg.stream.start_behind)
@@ -239,7 +239,7 @@ def test_once_playing_a_numbering_with_only_time_shift_is_never_switched_to():
     s, p, _ = playing_swarm(range(1000, 1100))
     p.have = set(range(10, 110))  # a numbering of old video only
     p.info[b"r"] = 109 + 86400
-    s.progress_at -= swarm.RESYNC + 1  # ours stalled
+    s.progress_at -= stall.RESYNC + 1  # ours stalled
     playing = s.pieces.next
     s.schedule()
     assert s.pieces.next == playing  # stays, stalled: better than old video
@@ -723,3 +723,29 @@ def test_startup_calibration_falls_back_on_timeout_or_no_video_dts():
     s.buffering_at -= swarm.PACE_WAIT + 1
     s.schedule()
     assert s.phase is Phase.PLAYING and len(out) == 1
+
+
+def test_slow_channel_scales_stall_skip_and_resync_with_piece_secs():
+    s, p, _ = playing_swarm(range(1000, 1100))
+    s.pace.piece_secs = 9.0  # slow channel: 9 s/piece -> skip >13.5s, resync >27s
+    gone = s.pieces.next
+    p.have.discard(gone)
+    s.schedule()
+    s.stall_since -= 8.0  # past STALL_SKIP (6 s), but under 1.5 * 9 s (13.5 s)
+    s.schedule()
+    assert s.pieces.next == gone
+    s.stall_since -= 7.0  # now 15 s > 13.5 s: skips
+    s.schedule()
+    assert s.pieces.next == gone + 1
+
+    # offered but nothing arrives: 18 s (> RESYNC=15 s) must not resync at 9 s/piece
+    cur = s.pieces.next
+    p.have.add(cur)
+    s.progress_at -= 18.0
+    s.edge_resumed_at = s.progress_at
+    s.schedule()
+    assert s.pieces.next == cur
+    s.progress_at -= 12.0  # now 30 s > 27 s: resyncs
+    s.edge_resumed_at = s.progress_at
+    s.schedule()
+    assert s.pieces.next == 1099 - round(cfg.stream.start_behind / 9.0)
