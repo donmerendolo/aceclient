@@ -15,6 +15,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 ### Cambiado
 
 - Las grabaciones y `[collect]` escriben al disco en bloque, no cosa a cosa: cuando el hilo que escribe se pone al día, o cada segundo si no para. Con una ráfaga real al abrir un canal, la grabación pasa de unas 4500 escrituras a unas 60, y `[collect]`, de 8000 sincronizaciones del disco por cada 2000 filas a menos de 100. En un disco compartido por red (9p) cada una de esas operaciones es un viaje de ida y vuelta.
+- `stream.max_age = 0` desactiva ahora también el bloqueo cuando solo hay peers atrasados (*time shift*), permitiendo reproducir canales con vídeo viejo o con el reloj del emisor desfasado si así se configura.
 
 ### Corregido
 
@@ -30,6 +31,11 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Un peer malformado o colgado a mitad de un mensaje (o anunciando números de pieza extremos o un `BITFIELD` gigante durante las sondas de `[collect]`) podía bloquear el bucle de eventos, consumir memoria de más o retener una plaza de peer para siempre.
 - En servidores abiertos durante días, la espera exponencial de reintentos de peers o de resolución de ids podía fallar con `OverflowError` al superar un millar de fallos seguidos.
 - Las sondas de `[collect]` pedían la pieza antes de que el peer dejara descargar (`UNCHOKE`), pudiendo dar por muerto un canal que sí respondía.
+- Las repeticiones en las que el emisor remultiplexa los mismos fotogramas con marcas de tiempo desplazadas o reiniciadas a cero pasaban sin detectarse y se veían repetidas; ahora se reconocen por el flujo elemental de vídeo y se dejan fuera igual que las copias exactas.
+- Tras un hueco de varios segundos de solo vídeo mientras el audio seguía continuo, la marca de discontinuidad de MPEG-TS se ponía antes del audio en vez de en el regreso del vídeo.
+- Un peer que fingía ser el emisor (`nt=2`) con piezas falsas muy por delante, que reenviaba chunks duplicados o no pedidos para inflar su velocidad o que enviaba un `PONG` gigante podía desviar el cálculo del directo, acaparar plazas de descarga/subida o consumir memoria de más.
+- En streams multiprograma donde una PMT de solo audio aparecía antes que la de vídeo, la búsqueda de fotograma clave podía dejar de esperar al vídeo antes de tiempo.
+- Al expulsar la sesión más antigua de la API de sesiones, un cliente que estuviera leyendo de ella podía quedarse esperando en vez de cerrarse al momento; y en `/status`, la tabla de peers se desbordaba en ventanas estrechas.
 
 ## [0.5.0] - 2026-12-12
 
