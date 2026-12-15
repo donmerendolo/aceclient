@@ -44,7 +44,8 @@ class Writer:
                     target=self.run, name=self.name, daemon=True
                 )
                 self.thread.start()
-        self.queue.put((job, size))
+            # enqueue inside the lock so concurrent callers preserve submission order
+            self.queue.put((job, size))
         return True
 
     def run(self):

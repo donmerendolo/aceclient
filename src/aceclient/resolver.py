@@ -106,7 +106,8 @@ class Resolver:
                 return
             data = json.dumps(resolved).encode()
             self.saved = len(resolved)
-        keep(path, data, "the resolved ids")
+            # enqueue inside the lock so an older snapshot can't overwrite a newer one
+            keep(path, data, "the resolved ids")
 
     def unknown_file(self):
         path = cache_file()
@@ -153,8 +154,8 @@ class Resolver:
             )
             self.unknown[cid] = [n, time.time() + wait]
             data = json.dumps(self.unknown).encode()
-        if path := self.unknown_file():
-            keep(path, data, "the unknown ids")
+            if path := self.unknown_file():
+                keep(path, data, "the unknown ids")
         return wait
 
     def is_unknown(self, cid):

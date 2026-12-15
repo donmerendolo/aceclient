@@ -340,3 +340,19 @@ def test_backoff_never_overflows_after_many_failures():
     assert r.outage(RuntimeError("down")) == res.OUTAGE_MAX_WAIT
     r.unknown[A] = [5000, 0.0]
     assert r.mark_unknown(A) == res.UNKNOWN_MAX_WAIT
+
+
+def test_concurrent_mark_unknown_keeps_every_entry(monkeypatch, tmp_path):
+    import json
+
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    r = res.Resolver()
+    ids = [f"{i:040x}" for i in range(20)]
+    threads = [threading.Thread(target=r.mark_unknown, args=(cid,)) for cid in ids]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    state.join()
+    saved = json.loads((tmp_path / "unknown.json").read_text(encoding="utf-8"))
+    assert set(saved) == set(ids)
