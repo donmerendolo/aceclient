@@ -59,6 +59,9 @@ class Pieces:
         # pieces from here on may still be wanted though behind `next` (a search
         # for where a repeat ends): what peers have of them is not forgotten
         self.floor = None
+        # piece near the live edge requested alongside `next` while calibrating
+        # the startup buffer: until cleared, only `next` and `probe` are asked
+        self.probe = None
         self.received = 0  # bytes of chunk data received
 
     def got_chunk(self, peer, idx, chunk, data, ts=0.0):
@@ -171,9 +174,10 @@ class Pieces:
                 elif now - t0 > REQUEST_TIMEOUT:
                     p.forget(i, cancel=True)
                     self.too_slow(p)
-            keep = self.next if self.floor is None else min(self.next, self.floor)
-            for i in [i for i in p.have if i < keep - window]:
-                p.have.discard(i)
+            if self.probe is None:
+                keep = self.next if self.floor is None else min(self.next, self.floor)
+                for i in [i for i in p.have if i < keep - window]:
+                    p.have.discard(i)
         # as the official engine: each peer gets pieces in proportion to how fast
         # it has been delivering, and each piece goes to the peer that should have
         # it soonest. Peers not measured yet are taken to be as fast as the
@@ -206,13 +210,14 @@ class Pieces:
             p.inflight_cap = MIN_INFLIGHT + math.ceil(r * BACKLOG / self.t.chunk_len)
             p.pump()
 
-        # the piece due next, late on its peer: ask another one too (priority,
-        # past the limits); whichever delivers later is cancelled. If that one is
-        # late too, a third, and so on: one more each time the last one asked
-        # falls behind, so a peer that never delivers can't hold the stream up.
-        i = self.next
-        holders = [p for p in peers if i in p.pending]
-        if i not in self.done and holders:
+        # the piece due next (or the startup probe once next is in hand), late
+        # on its peer: ask another one too (priority, past the limits); whichever
+        # delivers later is cancelled. If that one is late too, a third, and so
+        # on: one more each time the last one asked falls behind, so a peer that
+        # never delivers can't hold the stream up.
+        i = self.next if self.next not in self.done else self.probe
+        holders = [p for p in peers if i is not None and i in p.pending]
+        if i is not None and i not in self.done and holders:
             holder = max(holders, key=lambda p: p.pending[i])  # the last one asked
             got = self.chunks.get(i, {})
             missing = [c for c in range(self.t.n_chunks) if c not in got]
@@ -244,7 +249,13 @@ class Pieces:
                     else:
                         best.request(i, missing, first=True)
         busy = {i for p in peers for i in p.pending}
-        for i in range(self.next, min(self.next + window, newest + 1)):
+        if self.probe is not None:
+            wanted = [self.next]
+            if self.probe != self.next:
+                wanted.append(self.probe)
+        else:
+            wanted = range(self.next, min(self.next + window, newest + 1))
+        for i in wanted:
             if i in self.done or i in busy:
                 continue
             cands = [p for p in peers if can_give(p, i) and len(p.pending) < limit(p)]

@@ -68,3 +68,51 @@ def test_secs_has_a_safe_floor():
 
     p = Pace(SimpleNamespace(content_len=100, bitrate=10**12))
     assert p.secs() == MIN_PIECE_SECS
+
+
+def test_dts_pace_overrides_piece_ts_and_smoothly_averages():
+    p = Pace(T)
+    assert p.set_dts(2.0) is True
+    assert p.piece_secs == pytest.approx(2.0)
+    # noisy PIECE.ts bursts no longer overwrite DTS pace, though made is still tracked
+    honest(p, 100, 10, 1e9, 0.1)
+    assert p.piece_secs == pytest.approx(2.0)
+    assert p.gap(100, 109) == pytest.approx(0.1)
+    # subsequent pieces blend with the seeded startup span
+    assert p.note_video(1.0) is False
+    assert p.piece_secs == pytest.approx((2.0 * 3 + 1.0) / 4)
+
+
+def test_remembered_pace_persists_in_paces_json_and_ignores_corrupt(
+    monkeypatch, tmp_path
+):
+    import json
+
+    from aceclient import pace, writer
+
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(pace, "_known_paces", None)
+    (tmp_path / "paces.json").write_text("[]", encoding="utf-8")
+    assert pace.known_paces() == {}
+
+    ih = bytes.fromhex("ab" * 20)
+    t = SimpleNamespace(content_len=1000, bitrate=1000, infohash=ih)
+    p = Pace(t)
+    assert p.remembered is None and p.secs() == pytest.approx(1.0)
+    p.note_video(3.5)
+    p.remember()
+    writer.state.join()
+    saved = json.loads((tmp_path / "paces.json").read_text("utf-8"))
+    assert saved == {ih.hex(): 3.5}
+
+    # reopening loads it as initial estimate (piece_secs stays None until verified)
+    monkeypatch.setattr(pace, "_known_paces", None)
+    p2 = Pace(t)
+    assert p2.remembered == pytest.approx(3.5)
+    assert p2.piece_secs is None and p2.secs() == pytest.approx(3.5)
+
+    # out-of-range or boolean entries in paces.json are ignored
+    monkeypatch.setattr(pace, "_known_paces", {ih.hex(): True})
+    assert Pace(t).remembered is None
+    monkeypatch.setattr(pace, "_known_paces", {ih.hex(): 9999.0})
+    assert Pace(t).remembered is None

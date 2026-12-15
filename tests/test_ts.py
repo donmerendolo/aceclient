@@ -14,9 +14,12 @@ from aceclient.ts import (
     H264,
     HEVC,
     PACKET,
+    TICKS,
+    WRAP,
     KeyframeFinder,
     Marker,
     is_keyframe,
+    piece_duration,
 )
 
 
@@ -99,3 +102,61 @@ def test_keyframe_finder_waits_for_all_pmts_in_multiprogram_ts():
     assert f.feed(pat2 + audio_pmt + P_SLICE) is None
     assert f.feed(video_pmt + P_SLICE) is None
     assert f.feed(pat2 + IDR) == 5 * PACKET
+
+
+def test_piece_duration_measures_video_dts_and_survives_internal_cuts():
+    # 25 frames at 25 fps (0.04 s each) = 1.00 s; audio packets ignored
+    frames = [pes(VIDEO_PID, 0xE0, 10.0 + k * 0.04) for k in range(25)]
+    audio = [pes(VIDEO_PID + 1, 0xC0, 10.0 + k * 0.02) for k in range(10)]
+    dur, first, last, count, jumps = piece_duration(b"".join(frames + audio))
+    assert abs(dur - 1.0) < 1e-6
+    assert first == int(10.0 * TICKS) and last == int(10.96 * TICKS)
+    assert count == 25 and jumps == 0
+
+    # internal repeat (-20 s) and forward cut (+50 s): still ~1.00 s, jumps == 2
+    cut = (
+        [pes(VIDEO_PID, 0xE0, 100.0 + k * 0.04) for k in range(10)]
+        + [pes(VIDEO_PID, 0xE0, 80.0 + k * 0.04) for k in range(8)]
+        + [pes(VIDEO_PID, 0xE0, 130.0 + k * 0.04) for k in range(7)]
+    )
+    dur, _, _, count, jumps = piece_duration(b"".join(cut))
+    assert abs(dur - 1.0) < 1e-6 and count == 25 and jumps == 2
+
+    # 33-bit PTS/DTS wrap midway through the piece
+    wrap_s = WRAP / TICKS
+    across = [
+        pes(VIDEO_PID, 0xE0, (wrap_s - 0.2 + k * 0.04) % wrap_s) for k in range(10)
+    ]
+    dur, _, _, count, jumps = piece_duration(b"".join(across))
+    assert abs(dur - 0.4) < 1e-3 and count == 10 and jumps == 0
+
+    # B-frame PTS reordering when a muxer omits DTS: small backward steps are
+    # reordered frames, not cuts (exact duration, jumps == 0)
+    bframe_pts = [
+        0.00,
+        0.12,
+        0.04,
+        0.08,
+        0.24,
+        0.16,
+        0.20,
+        0.36,
+        0.28,
+        0.32,
+    ]
+    bframes = [pes(VIDEO_PID, 0xE0, t) for t in bframe_pts]
+    dur, _, _, count, jumps = piece_duration(b"".join(bframes))
+    assert abs(dur - 0.40) < 1e-6 and count == 10 and jumps == 0
+
+    # non-TS, audio-only, or single-frame pieces return None
+    assert piece_duration(b"not mpeg-ts" * 100) is None
+    assert piece_duration(b"".join(audio)) is None
+    assert piece_duration(PAT + PMT + frames[0]) is None
+
+
+@given(_ts())
+def test_fuzz_piece_duration(stream):
+    res = piece_duration(stream)
+    if res is not None:
+        dur, _, _, frames, jumps = res
+        assert dur > 0 and frames >= 2 and jumps >= 0

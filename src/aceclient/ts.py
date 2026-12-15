@@ -8,6 +8,7 @@ learns the programs (PAT, then PMT) before the frame itself.
 
 import collections
 import hashlib
+import itertools
 import re
 
 PACKET = 188
@@ -153,6 +154,9 @@ WRAP = 1 << 33  # PTS is 33 bits
 # writes the same each time, so the whole frame must match too (see Timeline)
 SAME = 184
 MAX_PIDS = 256  # PAT/PMT PID tables cap on hostile streams
+# largest step between consecutive video frames: anything bigger (or backwards)
+# is an internal cut or repeat, not one frame's duration
+MAX_FRAME_STEP = TICKS // 2
 
 
 def ahead(a, b):
@@ -184,6 +188,58 @@ def pes_start(pl):
     pts = stamp(pl[9:14])
     dts = stamp(pl[14:19]) if pl[7] & 0x40 and len(pl) >= 19 else pts
     return pl[3], pts, dts, bytes(pl[9 + pl[8] :][:SAME])
+
+
+def piece_duration(buf):
+    """Video duration in one MPEG-TS piece from its video PES DTSs:
+    (duration_secs, first_dts, last_dts, frames, jumps), or None if fewer than
+    two video frames have a valid consecutive step.
+
+    Adjacent timestamps within +/-0.5 s belong to the same continuous segment
+    (small backward steps are B-frame PTS reordering when a muxer omits DTS,
+    not cuts). Larger jumps split segments and are replaced with the median
+    frame step so a piece with an internal cut still yields its true bitrate."""
+    pos = sync_offset(buf)
+    if pos is None:
+        return None
+    dts, vpid, n = [], None, len(buf)
+    while pos + PACKET <= n:
+        if buf[pos] != 0x47:
+            pos = sync_offset(buf, pos)
+            if pos is None:
+                break
+            continue
+        b1 = buf[pos + 1]
+        if b1 & 0x40:
+            pid = (b1 & 0x1F) << 8 | buf[pos + 2]
+            if vpid is None or pid == vpid:
+                f = pes_start(payload(buf[pos : pos + PACKET])[0])
+                if f and is_video(f[0]):
+                    vpid = pid
+                    dts.append(f[2])
+        pos += PACKET
+    if len(dts) < 2:
+        return None
+    segs = [[0]]
+    for a, b in itertools.pairwise(dts):
+        d = ahead(b, a)
+        if -MAX_FRAME_STEP <= d <= MAX_FRAME_STEP:
+            segs[-1].append(segs[-1][-1] + d)
+        else:
+            segs.append([0])
+    pos_steps = []
+    span_ticks = 0
+    for seg in segs:
+        uniq = sorted(set(seg))
+        if len(uniq) >= 2:
+            span_ticks += uniq[-1] - uniq[0]
+            pos_steps.extend(b - a for a, b in itertools.pairwise(uniq))
+    if not pos_steps:
+        return None
+    jumps = len(segs) - 1
+    med = sorted(pos_steps)[len(pos_steps) // 2]
+    dur = (span_ticks + (jumps + 1) * med) / TICKS
+    return dur, dts[0], dts[-1], len(dts), jumps
 
 
 def frame_es_hash(buf, start, end, vpid):

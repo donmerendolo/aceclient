@@ -20,6 +20,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - `stream.max_age = 0` desactiva ahora también el bloqueo cuando solo hay peers atrasados (*time shift*), permitiendo reproducir canales con vídeo viejo o con el reloj del emisor desfasado si así se configura.
 - En `/status`, la tabla de peers se ordena ahora por el total recibido de cada peer (de más a menos, desempatando por orden de llegada), sin fijar al emisor en la primera fila ni dejar atrapados abajo a los peers que conectan después.
 - Las sondas de `[collect]` deduplican ahora por infohash (sumando los trackers de todos los `content_id` que apuntan al mismo stream), guardan el origen de cada peer y el segundo exacto en que llega su handshake/`HAVE`/`LAST_PIECE_V2`, y omiten campos vacíos o redundantes para ocupar menos disco.
+- El ritmo real del canal y la colocación del colchón inicial (`stream.start_behind`) se miden ahora directamente con los DTS de vídeo de las piezas firmadas (pidiendo en paralelo la pieza de arranque y una sonda cerca del directo, con memoria por `infohash` en `paces.json`) antes de enviar vídeo al reproductor. Los canales cuyo bitrate declarado estaba muy desfasado (hasta 8–14×) arrancan ahora cerca del colchón configurado en vez de varios minutos detrás del directo o demasiado pegados al borde.
 
 ### Corregido
 

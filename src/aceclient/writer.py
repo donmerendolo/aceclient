@@ -86,7 +86,7 @@ class Writer:
         self.queue.join()
 
 
-# the small state files (peers.json, unknown.json, the id cache): each write is
+# the small state files (peers.json, paces.json, unknown.json, the id cache): each write is
 # the whole file, so with too many waiting, one left out is made up by the next
 state = Writer("state", 100)
 

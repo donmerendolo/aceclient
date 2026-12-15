@@ -525,3 +525,201 @@ def test_status_and_describe_peer_report_node_roles():
                 and "support" not in text
                 and "bootstrap" not in text
             )
+
+
+def _video_piece(t0, dur, step=0.04):
+    """Build a synthetic MPEG-TS piece spanning `dur` seconds starting at `t0`."""
+    from tsdata import VIDEO_PID, pes
+
+    n = max(2, round(dur / step))
+    return b"".join(pes(VIDEO_PID, 0xE0, t0 + k * step) for k in range(n))
+
+
+def _deliver(s, idx, data, ts=None):
+    """Deliver a verified piece into a Swarm during tests."""
+    if ts is None:
+        ts = time.time()
+    s.pieces.done[idx] = data
+    s.got_piece(idx, data + bytes(96), ts)
+
+
+def _calibrating_swarm(declared_secs, have):
+    t = fake.transport()
+    t.content_len = 65536
+    t.bitrate = max(1, int(t.content_len / declared_secs))
+    out = []
+    s = Swarm(t, [], out.append)
+    p = Peer(s, ("192.0.2.1", 1))
+    p.send, p.writer, p.choked, p.have = (lambda *a: None), True, False, set(have)
+    s.connected[p.addr] = p
+    return s, p, out
+
+
+def test_startup_calibration_moves_forward_when_declared_bitrate_is_too_high(
+    monkeypatch,
+):
+    # declared 1 s/piece, real 5 s/piece -> initial start 30 pieces back (150 s!)
+    kept = []
+    monkeypatch.setattr(collect, "pace", lambda t, secs, why: kept.append((secs, why)))
+    s, p, out = _calibrating_swarm(1.0, range(900, 1100))
+    # even if connecting took > PACE_WAIT, calibration still runs from buffering_at
+    s.opened_at -= swarm.PACE_WAIT + 5
+    s.schedule()
+    assert s.phase is Phase.BUFFERING
+    assert s.pieces.next == 1069 and s.pieces.probe == 1098
+
+    # probe arrives first (5.0 s/piece > 1.8x declared): retargets immediately to 6 back
+    _deliver(s, 1098, _video_piece(1098 * 5.0, 5.0))
+    s.schedule()
+    assert s.pieces.next == 1093 and not out
+    assert 1069 not in p.pending
+    assert kept == []  # intermediate 1-piece retarget does not report "first" yet
+
+    # retargeted start arrives -> 2-piece span confirms 30 s (in 20..45 s) -> emits!
+    _deliver(s, 1093, _video_piece(1093 * 5.0, 5.0))
+    s.schedule()
+    assert s.phase is Phase.PLAYING and len(out) == 1
+    assert s.start_piece == 1093
+    assert s.pace.piece_secs == pytest.approx(5.0, rel=0.05)
+    assert len(kept) == 1 and kept[0][1] == "first"
+    assert 1098 in s.pieces.done  # probe kept for reuse
+
+
+def test_startup_calibration_moves_back_when_declared_bitrate_is_too_low():
+    # declared 2 s/piece, real 0.6 s/piece -> initial start 15 pieces back (~9.6 s)
+    s, _, out = _calibrating_swarm(2.0, range(1000, 1100))
+    s.schedule()
+    assert s.pieces.next == 1084 and s.pieces.probe == 1098
+
+    # both arrive -> 2-piece span sees ~9.6 s (< 20 s) -> hops back to ~50 pieces back
+    _deliver(s, 1084, _video_piece(1084 * 0.6, 0.6))
+    _deliver(s, 1098, _video_piece(1098 * 0.6, 0.6))
+    s.schedule()
+    assert s.pieces.next == 1049 and not out
+
+    _deliver(s, 1049, _video_piece(1049 * 0.6, 0.6))
+    s.schedule()
+    assert s.phase is Phase.PLAYING and s.start_piece == 1049 and len(out) == 1
+    assert s.pace.piece_secs == pytest.approx(0.6, rel=0.05)
+
+
+def test_startup_calibration_rejects_broken_span_across_repeat():
+    # repeat/DTS reset between start and probe: span is negative -> falls back to avg_dur
+    s, _, out = _calibrating_swarm(1.0, range(1000, 1100))
+    s.schedule()
+    assert s.pieces.next == 1069 and s.pieces.probe == 1098
+
+    _deliver(s, 1069, _video_piece(500.0, 1.2))
+    _deliver(s, 1098, _video_piece(100.0, 1.2))  # DTS reset in between!
+    s.schedule()
+    assert s.phase is Phase.PLAYING and s.start_piece == 1069 and len(out) == 1
+    assert s.pace.piece_secs == pytest.approx(1.2, rel=0.05)
+
+
+def test_startup_calibration_skips_tiny_padded_probe_piece():
+    from tsdata import PAT
+
+    s, _, out = _calibrating_swarm(1.0, range(1000, 1100))
+    s.schedule()
+    assert s.pieces.probe == 1098
+
+    # padded pre-cut piece with only 2 video frames (0.08 s) -> steps probe back to 1097
+    _deliver(s, 1098, PAT + _video_piece(1098.0, 0.08))
+    s.schedule()
+    assert s.pieces.probe == 1097 and s.phase is Phase.BUFFERING
+
+    _deliver(s, 1097, _video_piece(1097.0, 1.0))
+    _deliver(s, 1069, _video_piece(1069.0, 1.0))
+    s.schedule()
+    assert s.phase is Phase.PLAYING and len(out) == 1
+
+
+def test_startup_calibration_drops_probe_immediately_on_audio_only():
+    s, _, out = _calibrating_swarm(1.0, range(1000, 1100))
+    s.schedule()
+    assert s.pieces.probe == 1098
+    # audio-only probe has no video packets (piece_duration is None) -> drops probe
+    _deliver(s, 1098, b"audio-only" * 100)
+    s.schedule()
+    assert s.pieces.probe is None and not out
+
+
+def test_startup_calibration_buffer_matches_newest_minus_behind_for_slow_pieces():
+    # 16 s/piece with target 30 s: 2 pieces behind (1097..1098 = 32 s) must land
+    # directly inside 20..45 s without off-by-one overshoot
+    s, _, out = _calibrating_swarm(16.0, range(1000, 1100))
+    s.schedule()
+    assert s.pieces.next == 1097 and s.pieces.probe == 1098
+    _deliver(s, 1097, _video_piece(1097 * 16.0, 16.0, step=0.08))
+    _deliver(s, 1098, _video_piece(1098 * 16.0, 16.0, step=0.08))
+    s.schedule()
+    assert s.phase is Phase.PLAYING and s.start_piece == 1097 and s.start_hops == 0
+    assert len(out) == 2  # both 1097 and the reused adjacent probe 1098 went out
+
+
+def test_startup_calibration_scales_band_proportionally_to_start_behind(monkeypatch):
+    # target 15 s -> band is 10..22.5 s; a 25 s landing must hop forward
+    monkeypatch.setattr(cfg.stream, "start_behind", 15.0)
+    s, _, out = _calibrating_swarm(0.6, range(1000, 1100))
+    s.schedule()
+    assert s.pieces.next == 1074  # 25 pieces back
+
+    # real is 1.0 s/piece -> 26 s buffer > 22.5 s -> hops to 1099 - 15 = 1084
+    _deliver(s, 1074, _video_piece(1074.0, 1.0))
+    _deliver(s, 1098, _video_piece(1098.0, 1.0))
+    s.schedule()
+    assert s.pieces.next == 1084 and not out
+
+    _deliver(s, 1084, _video_piece(1084.0, 1.0))
+    s.schedule()
+    assert s.phase is Phase.PLAYING and s.start_piece == 1084 and len(out) == 1
+
+
+def test_startup_calibration_uses_remembered_pace_and_corrects_on_shift(
+    monkeypatch, tmp_path
+):
+    from aceclient import pace
+
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    t = fake.transport()
+    t.content_len, t.bitrate = 65536, 65536  # declared 1.0 s
+    monkeypatch.setattr(pace, "_known_paces", {t.infohash.hex(): 1.2})
+
+    out = []
+    s = Swarm(t, [], out.append)
+    p = Peer(s, ("192.0.2.1", 1))
+    p.send, p.writer, p.choked, p.have = (
+        (lambda *a: None),
+        True,
+        False,
+        set(range(1000, 1100)),
+    )
+    s.connected[p.addr] = p
+    s.schedule()
+    # initial placement used remembered 1.2 s/piece -> 25 pieces back (1074), not 30
+    assert s.pieces.next == 1074
+
+    # channel shifted to 2.5 s/piece (65 s behind > 45 s) -> hops to 12 pieces back (1087)
+    _deliver(s, 1074, _video_piece(1074 * 2.5, 2.5))
+    _deliver(s, 1098, _video_piece(1098 * 2.5, 2.5))
+    s.schedule()
+    assert s.pieces.next == 1087 and not out
+
+    _deliver(s, 1087, _video_piece(1087 * 2.5, 2.5))
+    s.schedule()
+    assert s.phase is Phase.PLAYING and s.start_piece == 1087 and len(out) == 1
+
+
+def test_startup_calibration_falls_back_on_timeout_or_no_video_dts():
+    s, _, out = _calibrating_swarm(1.0, range(1000, 1100))
+    s.schedule()
+    # non-MPEG-TS pieces: drops probe and waits up to PACE_WAIT as before
+    now_ts = time.time()
+    _deliver(s, 1069, b"audio-only" * 100, ts=now_ts)
+    _deliver(s, 1098, b"audio-only" * 100, ts=now_ts + 0.5)
+    s.schedule()
+    assert s.pieces.probe is None and s.start_ready is True and not out
+    # past PACE_WAIT (measured from buffering_at) it emits cleanly without hanging
+    s.buffering_at -= swarm.PACE_WAIT + 1
+    s.schedule()
+    assert s.phase is Phase.PLAYING and len(out) == 1

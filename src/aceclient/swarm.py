@@ -24,6 +24,7 @@ from .peer import Peer
 from .schedule import Pieces
 from .stall import RESYNC, Stalls
 from .transport import ENGINE_CODE
+from .ts import TICKS, ahead, piece_duration
 from .upload import Uploads
 
 log = logging.getLogger("ace")
@@ -38,6 +39,46 @@ PACE_WAIT = 3.0  # seconds the first video may wait for the pace to be measured
 STALL_SKIP = 6.0  # a piece nobody has is skipped after this long
 STATUS_EVERY = 30.0  # seconds between a channel's status lines (info)
 NO_PEERS_ROUNDS = 1  # tracker rounds after which, with no peer ever, give up
+
+# startup buffer calibration (percentage of stream.start_behind: 2/3..1.5 gives
+# 20..45 s for the default 30 s cushion)
+START_MIN_RATIO = 2 / 3
+START_MAX_RATIO = 1.5
+# retarget immediately if the live-edge probe differs from the estimate by >1.8x
+PROBE_RETARGET_RATIO = 1.8
+# 2-piece DTS span rate must fall within this band of the endpoint piece
+# durations; otherwise an internal cut or repeat sits between them
+SPAN_MIN_RATIO = 0.65
+SPAN_MAX_RATIO = 1.55
+MIN_VIDEO_FRAMES = 5  # ignore tiny pre-cut / padded pieces when measuring pace
+MIN_VIDEO_SECS = 0.25
+MAX_START_HOPS = 2  # corrective jumps at startup before emitting anyway
+
+
+def _valid_video(info):
+    return (
+        info is not None and info[3] >= MIN_VIDEO_FRAMES and info[0] >= MIN_VIDEO_SECS
+    )
+
+
+def _estimate_buffer(a, info_a, b, info_b, newest):
+    """Estimate (secs_per_piece, buffer_secs_to_newest, used_span) from
+    candidate start piece `a` and live-edge probe `b`."""
+    dur_a, f0_a, _, _, jmp_a = info_a
+    dur_b, f0_b, _, _, jmp_b = info_b
+    span = b - a
+    avg_dur = (dur_a + dur_b) / 2
+    if span >= 2 and jmp_a == 0 and jmp_b == 0:
+        dt_span = ahead(f0_b, f0_a) / TICKS
+        span_rate = dt_span / span
+        lo = min(dur_a, dur_b) * SPAN_MIN_RATIO
+        hi = max(dur_a, dur_b) * SPAN_MAX_RATIO
+        if lo <= span_rate <= hi:
+            # pieces a .. newest - 1 inclusive match `start = newest - behind`
+            tail = max(0, newest - 1 - b)
+            return span_rate, dt_span + dur_b + tail * span_rate, True
+    return avg_dur, avg_dur * max(1, newest - a), False
+
 
 # MYINFO keys, named after the official engine's getters for them (see docs/protocolo.md)
 MYINFO_KEYS = dict(
@@ -134,7 +175,12 @@ class Swarm:
         self.top_rate = 0
         self.start_piece = None
         self.pace = Pace(transport)
+        self.dts_info = {}  # idx -> piece_duration() while calibrating startup
+        self.start_hops = 0
+        self.start_ready = False
+        self._pace_reported = False
         self.opened_at = time.monotonic()
+        self.buffering_at = None  # when BUFFERING started (PACE_WAIT counts from here)
         self.video_at = None  # when the first piece went out
         self.skip_to = None  # where to go on once the piece going out is out
         # after skipping a repeat's pieces: (first piece it may end in, the piece
@@ -294,9 +340,14 @@ class Swarm:
         """Chunk delivery hook (overridden by ProbeSwarm)."""
         return self.pieces.got_chunk(peer, idx, chunk, data, ts)
 
+    def _report_first_pace(self):
+        if not self._pace_reported and self.pace.piece_secs is not None:
+            self._pace_reported = True
+            collect.pace(self.t, self.pace.piece_secs, "first")
+
     def got_piece(self, idx, piece, ts):
         """A piece we asked for came in whole and signed: kept to upload, and its
-        stamp (when the source made it) measures the pace."""
+        signed video DTS (and PIECE stamp) measure the pace."""
         if self.pieces.next is not None and idx < self.pieces.next:
             if self.recorder:  # asked for the recording only (see skip_to)
                 self.recorder.piece(idx, ts, piece, skipped=True)
@@ -304,8 +355,18 @@ class Swarm:
         if self.recorder:
             self.recorder.piece(idx, ts, piece)
         self.upload.keep(idx, piece, ts)
+        info = piece_duration(piece[: self.t.content_len])
+        if self.phase is Phase.BUFFERING and not self.start_ready:
+            if info is not None:
+                self.dts_info[idx] = info
+            if self.pace.note(idx, ts) and self.pieces.probe is None:
+                self._report_first_pace()
+                self.restart_further_back()
+            return
+        if _valid_video(info) and self.pace.note_video(info[0]):
+            self._report_first_pace()
         if self.pace.note(idx, ts):
-            collect.pace(self.t, self.pace.piece_secs, "first")
+            self._report_first_pace()
             self.restart_further_back()
 
     def restart_further_back(self):
@@ -456,6 +517,11 @@ class Swarm:
         self.pieces.done.clear()
         self.pieces.extra.clear()
         self.pieces.floor = None
+        self.pieces.probe = None
+        self.dts_info.clear()
+        self.start_hops = 0
+        self.start_ready = False
+        self.buffering_at = None
         self.landing = self.skip_to = None
         self.upload.drop()
         self.pace.reset()
@@ -493,6 +559,18 @@ class Swarm:
             self.pieces.next = max(newest - behind, min(min(p.have) for p in peers))
             self.start_piece = self.pieces.next
             self.start_live = self.live(peers)
+            self.start_hops = 0
+            self.start_ready = (
+                self.pace.piece_secs is not None or cfg.stream.start_behind <= 0
+            )
+            if not self.start_ready:
+                cand = (
+                    newest - 1
+                    if any(not p.choked and newest - 1 in p.have for p in peers)
+                    else newest
+                )
+                self.pieces.probe = cand if cand > self.pieces.next else None
+            self.buffering_at = now
             self.progress_at = now
             log.info("starting at piece %d (newest %d)", self.pieces.next, newest)
             if self.phase is Phase.STARTING:
@@ -505,13 +583,177 @@ class Swarm:
             self.edge_moved_at = now
         self.newest = newest
 
+    def _finish_start(self, rate=None):
+        self.pieces.probe = None
+        self.dts_info.clear()
+        self.start_ready = True
+        if rate is not None:
+            self.pace.set_dts(rate)
+            self._report_first_pace()
+
+    def _move_start(self, new_next):
+        old = self.pieces.next
+        if old is not None and old != new_next and old != self.pieces.probe:
+            for p in self.connected.values():
+                if old in p.pending:
+                    p.forget(old, cancel=True)
+        self.pieces.next = self.start_piece = new_next
+
+    def _place_start(self, peers, newest, now):
+        """Calibrate the starting piece before emitting video, using signed
+        MPEG-TS DTS durations of the candidate start piece and a live-edge probe."""
+        if self.phase is not Phase.BUFFERING or self.start_ready:
+            return
+        target = cfg.stream.start_behind
+        a, b = self.pieces.next, self.pieces.probe
+        if a is None:
+            return
+        if b is not None and b <= a:
+            self.pieces.probe = b = None
+        oldest = min(min(p.have) for p in peers)
+        wait_since = (
+            self.buffering_at if self.buffering_at is not None else self.opened_at
+        )
+
+        if now - wait_since >= PACE_WAIT:
+            info_a = self.dts_info.get(a)
+            info_b = self.dts_info.get(b) if b is not None else None
+            rate = (
+                info_a[0]
+                if _valid_video(info_a)
+                else info_b[0]
+                if _valid_video(info_b)
+                else None
+            )
+            self._finish_start(rate)
+            return
+
+        a_done = a in self.pieces.done
+        b_done = b is not None and b in self.pieces.done
+
+        if b is not None and not b_done:
+            # if the chosen probe isn't on any unchoked peer, switch to one that is
+            unchoked = [p for p in peers if not p.choked]
+            if unchoked and not any(b in p.have for p in unchoked):
+                cand = (
+                    newest - 1
+                    if any(newest - 1 in p.have for p in unchoked)
+                    else newest
+                    if any(newest in p.have for p in unchoked)
+                    else None
+                )
+                self.pieces.probe = b = cand if cand is not None and cand > a else None
+
+        if b_done and not a_done:
+            info_b = self.dts_info.get(b)
+            if not _valid_video(info_b):
+                # only step probe back when the piece did contain video frames
+                # (tiny pre-cut piece); an audio-only piece (None) drops probe
+                if (
+                    info_b is not None
+                    and b - 1 > a
+                    and newest - (b - 1) <= 3
+                    and any(not p.choked and b - 1 in p.have for p in peers)
+                ):
+                    self.pieces.probe = b - 1
+                else:
+                    self.pieces.probe = None
+                return
+            dur_b = info_b[0]
+            est = self.pace.secs()
+            has_a = any(not p.choked and a in p.have for p in peers)
+            off = (
+                dur_b / est > PROBE_RETARGET_RATIO
+                or est / dur_b > PROBE_RETARGET_RATIO
+                or not has_a
+            )
+            if off and self.start_hops < MAX_START_HOPS:
+                new_next = max(newest - max(1, round(target / dur_b)), oldest)
+                if new_next != a:
+                    log.info(
+                        "%s: probe piece %d is %.2fs of video (estimate %.2fs): "
+                        "moving start %d -> %d",
+                        self.t.content_id[:8],
+                        b,
+                        dur_b,
+                        est,
+                        a,
+                        new_next,
+                    )
+                    self._move_start(new_next)
+                    self.pace.set_dts(dur_b)
+                    self.start_hops += 1
+            return
+
+        if not a_done or (b is not None and not b_done):
+            return
+
+        info_a = self.dts_info.get(a)
+        info_b = self.dts_info.get(b) if b is not None else None
+        va, vb = _valid_video(info_a), _valid_video(info_b)
+        if not va and not vb:
+            self._finish_start(None)
+            return
+        if va and vb and b is not None and b > a:
+            rate, est_buf, _ = _estimate_buffer(a, info_a, b, info_b, newest)
+        else:
+            rate = info_a[0] if va else info_b[0]
+            est_buf = rate * max(1, newest - a)
+
+        lo, hi = target * START_MIN_RATIO, target * START_MAX_RATIO
+        if (
+            lo <= est_buf <= hi
+            or self.start_hops >= MAX_START_HOPS
+            or (est_buf < lo and a <= oldest)
+        ):
+            if (
+                self.start_hops
+                or abs(rate - self.pace.declared) / max(self.pace.declared, 0.05) > 0.25
+            ):
+                log.info(
+                    "%s: real pace %.2f s/piece (declared %.2f): starting at piece %d, "
+                    "%.0fs behind",
+                    self.t.content_id[:8],
+                    rate,
+                    self.pace.declared,
+                    a,
+                    est_buf,
+                )
+            self._finish_start(rate)
+            return
+
+        want = max(1, round(target / rate))
+        new_next = max(newest - want, oldest)
+        if new_next == a:
+            self._finish_start(rate)
+            return
+        log.info(
+            "%s: real pace %.2f s/piece (declared %.2f): moving start %d -> %d "
+            "(%.0fs behind instead of %.0fs)",
+            self.t.content_id[:8],
+            rate,
+            self.pace.declared,
+            a,
+            new_next,
+            (newest - new_next) * rate,
+            est_buf,
+        )
+        self._move_start(new_next)
+        self.pace.set_dts(rate)
+        self.start_hops += 1
+        if new_next in self.pieces.done:
+            self._place_start(peers, newest, now)
+
     def _emit_ready(self, peers, newest, now):
-        # flush in-order pieces; the very first ones wait (3 s at most) until the
-        # real pace is known, in case the start has to move further back
+        # flush in-order pieces; the very first ones wait (PACE_WAIT at most from
+        # when BUFFERING began) until startup calibration lands or pace is known
+        wait_since = (
+            self.buffering_at if self.buffering_at is not None else self.opened_at
+        )
         if (
             self.phase is Phase.BUFFERING
-            and self.pace.piece_secs is None
-            and now - self.opened_at < PACE_WAIT
+            and (not self.start_ready or self.pace.piece_secs is None)
+            and now - wait_since < PACE_WAIT
         ):
             return
         while self.pieces.next in self.pieces.done:
@@ -611,9 +853,10 @@ class Swarm:
             )
             self.start_over()
         newest = self.edge(peers)
-        secs = self.pace.secs()  # measured pace, else the declared one
-        behind = int(cfg.stream.start_behind / secs)
+        secs = self.pace.secs()  # measured pace, else remembered, else declared
+        behind = max(0, round(cfg.stream.start_behind / secs))
         self._pick_start(peers, newest, behind, secs, now)
+        self._place_start(peers, newest, now)
         self._emit_ready(peers, newest, now)
         self.stalls.watch(peers, newest, now, secs)
         if newest > self.pieces.next:
@@ -641,6 +884,7 @@ class Swarm:
                 self._schedule_handle = None
             if self.pace.piece_secs:
                 collect.pace(self.t, self.pace.piece_secs, "closed")
+            self.pace.remember()
             self.peers.remember()
             if swarms.get(self.t.infohash) is self:
                 del swarms[self.t.infohash]
@@ -662,6 +906,7 @@ class Swarm:
             if now - self.stats_at >= STATUS_EVERY:
                 self.stats(now)
                 self.log_peers(now, logging.DEBUG)
+                self.pace.remember()
                 self.peers.remember()
             if dead := self.dead(now):
                 if self.stalls.current:
