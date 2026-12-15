@@ -133,8 +133,16 @@ class Connections:
             if now - self.failed.get(a, -1e9) > self.retry_wait(a)
             and now >= self.banned.get(a[0], 0)
         ]
-        # peers others are connected to first: most a tracker lists are long gone
-        idle.sort(key=lambda a: (a not in self.pexed, behind_warp(a)))
+        # reconnects first, then remembered good peers (peers.json), then PEX
+        # peers (most tracker entries are stale), with WARP exits last in each tier
+        idle.sort(
+            key=lambda a: (
+                a not in self.rejoin,
+                a not in self.remembered,
+                a not in self.pexed,
+                behind_warp(a),
+            )
+        )
         established = self.established()
         slots = min(
             cfg.peers.max_peers - established,
@@ -156,10 +164,9 @@ class Connections:
         return listener.port or self.fixed_port
 
     def is_us(self, addr):
-        # trackers hand us back our own entry: our public IP with the port we announce
-        return (
-            addr in self.ignored or addr[1] == self.fixed_port or listener.is_us(addr)
-        )
+        # trackers hand us back our own entry: detected by public IP + forwarded
+        # port when listening, or by our own peer_id in the handshake (ignored)
+        return addr in self.ignored or listener.is_us(addr)
 
     def remember(self):
         """Keep the peers we connected to that sent us data, the best first."""

@@ -152,3 +152,28 @@ def test_known_peers_from_trackers_are_capped(monkeypatch):
 
     asyncio.run(s.announce("http://t.example/announce"))
     assert len(s.known) == 5
+
+
+def test_dial_prioritizes_rejoin_then_remembered_then_pex_then_tracker(monkeypatch):
+    monkeypatch.setattr(connections, "MAX_CONNECTING", 100)
+    s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
+    rejoin = ("8.8.1.1", 8621)
+    remembered = ("8.8.2.2", 8621)
+    pexed = ("8.8.3.3", 8621)
+    tracker = ("8.8.4.4", 8621)
+    warp = ("104.28.1.1", 8621)
+    s.known = {tracker, warp, pexed, remembered, rejoin}
+    s.rejoin[rejoin] = 1e12
+    s.remembered.add(remembered)
+    s.pexed.add(pexed)
+    dialled = []
+    s.connect, s.spawn = (lambda addr: addr), dialled.append
+    s.dial(1e9)
+    assert dialled == [rejoin, remembered, pexed, tracker, warp]
+
+
+def test_is_us_does_not_ignore_remote_peer_sharing_fixed_port():
+    s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
+    assert not s.is_us(("198.51.100.7", s.fixed_port))
+    s.ignored.add(("198.51.100.7", s.fixed_port))
+    assert s.is_us(("198.51.100.7", s.fixed_port))
