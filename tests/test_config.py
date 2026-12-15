@@ -86,8 +86,24 @@ def test_a_change_applied_while_running_is_told_to_the_listeners(monkeypatch):
         {"peers": {"max_peers": 0}},
         {"upload": {"keep": -1.0}},
         {"log": {"record_minutes": 0.0}},
+        {"stream": {"start_behind": float("nan")}},
+        {"stream": {"dead_after": float("inf")}},
+        {"peers": {"extra": ["1.2.3.4:0"]}},
+        {"peers": {"extra": ["1.2.3.4:70000"]}},
+        {"peers": {"extra": ["::1:8621"]}},
     ],
 )
 def test_out_of_range_settings_are_rejected(bad):
     with pytest.raises(ValueError):
         parse(bad)
+
+
+def test_ipv6_extra_peer_and_active_recording_debug_level(monkeypatch):
+    import logging
+
+    s = parse({"peers": {"extra": ["[::1]:8621"]}})
+    assert s.peers.extra == ["[::1]:8621"]
+    monkeypatch.setattr(config, "debug_needed", [lambda: True])
+    monkeypatch.setattr(config, "cfg", parse({}))
+    config.apply(parse({"log": {"level": "warning", "record": []}}), started=False)
+    assert logging.getLogger().level == logging.DEBUG

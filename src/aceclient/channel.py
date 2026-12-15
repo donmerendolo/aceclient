@@ -10,6 +10,7 @@ import time
 from . import collect, status
 from .config import cfg
 from .index import describe, live_index
+from .net import addr_of
 from .record import Recorder, wanted
 from .resolver import resolver
 from .swarm import ChannelDead, Swarm
@@ -236,7 +237,7 @@ class Output:
 
 
 def parse_peers(peers):
-    return [(h, int(p)) for h, p in (x.rsplit(":", 1) for x in peers)]
+    return [addr_of(x) for x in peers]
 
 
 class Channel:

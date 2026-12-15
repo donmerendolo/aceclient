@@ -1,5 +1,6 @@
 """BitTorrent tracker announces (HTTP compact and UDP BEP 15). Blocking: run in a thread."""
 
+import contextlib
 import ipaddress
 import random
 import socket
@@ -14,12 +15,18 @@ UDP_TIMEOUTS = (2.0, 3.0)  # seconds per try of a UDP announce
 
 def announce(url, infohash, peer_id, port, raw=None):
     """The peers worth dialling a tracker gives; `raw` (a list) gets all of them."""
+    connected = []
     fn = announce_udp if url.startswith("udp:") else announce_http
-    peers = fn(url, infohash, peer_id, port)
+    peers = fn(url, infohash, peer_id, port, connected)
     if raw is not None:
         raw.extend(peers)
-    host = urllib.parse.urlsplit(url).hostname
-    return usable(peers, ipaddress.ip_address(socket.getaddrinfo(host, None)[0][4][0]))
+    if connected:
+        # use the actual IP we talked to (no second DNS lookup / rebinding gap)
+        tracker_ip = ipaddress.ip_address(connected[-1])
+    else:
+        host = urllib.parse.urlsplit(url).hostname
+        tracker_ip = ipaddress.ip_address(socket.getaddrinfo(host, None)[0][4][0])
+    return usable(peers, tracker_ip)
 
 
 def scope(ip):
@@ -54,7 +61,7 @@ def usable(peers, tracker):
     return out
 
 
-def announce_http(url, infohash, peer_id, port):
+def announce_http(url, infohash, peer_id, port, peer=None):
     q = urllib.parse.urlencode(
         {
             "info_hash": infohash,
@@ -68,7 +75,9 @@ def announce_http(url, infohash, peer_id, port):
             "no_peer_id": 1,
         }
     )
-    d = bdecode(http_get(url + ("&" if "?" in url else "?") + q, sum(UDP_TIMEOUTS)))
+    d = bdecode(
+        http_get(url + ("&" if "?" in url else "?") + q, sum(UDP_TIMEOUTS), peer=peer)
+    )
     if not isinstance(d, dict):
         raise ValueError("malformed tracker response")  # noqa: TRY004
     peers = d.get(b"peers", b"")
@@ -130,9 +139,12 @@ def udp_connect(url):
         raise
 
 
-def announce_udp(url, infohash, peer_id, port):
+def announce_udp(url, infohash, peer_id, port, peer=None):
     s, family, conn = udp_connect(url)
     with s:
+        if peer is not None and hasattr(s, "getpeername"):
+            with contextlib.suppress(OSError):
+                peer.append(s.getpeername()[0])
         d = udp_call(
             s,
             url,

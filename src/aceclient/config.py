@@ -9,12 +9,12 @@ import asyncio
 import contextlib
 import dataclasses
 import logging
+import math
 import os
-import re
 import threading
 import tomllib
 from dataclasses import dataclass, field
-from typing import get_args, get_origin
+from typing import get_args, get_origin, get_type_hints
 
 log = logging.getLogger("ace")
 
@@ -158,6 +158,11 @@ def ago(secs):
     return f"{secs:.0f} s"
 
 
+def backoff(n, base, cap):
+    """Exponential backoff from base up to cap, safe for arbitrary failure counts."""
+    return min(base * 2 ** min(max(0, n - 1), 20), cap)
+
+
 def state_path(name):
     """A file in the state directory systemd gives us (StateDirectory=), or None:
     without one, what would go there lives in memory only."""
@@ -188,7 +193,10 @@ LEVELS = {"warning": logging.WARNING, "info": logging.INFO, "debug": logging.DEB
 
 def coerce(value, tp, name):
     if tp is float and isinstance(value, int | float) and not isinstance(value, bool):
-        return float(value)
+        f = float(value)
+        if not math.isfinite(f):
+            raise ValueError(f"{name}: must be a finite number, got {value!r}")
+        return f
     if get_origin(tp) is list and isinstance(value, list):
         (item,) = get_args(tp)
         return [coerce(v, item, name) for v in value]
@@ -309,7 +317,7 @@ def parse(data):
             continue
         if not dataclasses.is_dataclass(sec) or not isinstance(values, dict):
             raise ValueError(f"unknown section [{section}]")
-        types = {f.name: f.type for f in dataclasses.fields(sec)}
+        types = get_type_hints(type(sec))
         for key, value in values.items():
             if (new_name := RENAMED.get(f"{section}.{key}")) is not None:
                 new_key = new_name.split(".", 1)[1]
@@ -365,14 +373,26 @@ def validate(s):
     c = s.collect
     if min(c.every, c.scrape_every) <= 0:
         raise ValueError("collect.every and scrape_every must be > 0")
-    if bad := [p for p in s.peers.extra if not re.fullmatch(r".+:\d+", p)]:
-        raise ValueError(f"peers must be HOST:PORT, got {bad}")
+    for p in s.peers.extra:
+        host, sep, port_s = p.rpartition(":")
+        if (
+            not sep
+            or not host
+            or (host.startswith("[") != host.endswith("]"))
+            or (":" in host and not host.startswith("["))
+            or not port_s.isdigit()
+            or not 1 <= int(port_s) <= 65535
+        ):
+            raise ValueError(f"peers must be HOST:PORT (port 1..65535), got {p!r}")
     return s
 
 
 # called with {key: (old, new)} after a change to the settings file is applied:
 # recordings and collect keep what was in use when (record.py, collect.py)
 listeners = []
+# zero-arg predicates returning True when DEBUG log records are still needed
+# (e.g. an already-open recording after log.record is cleared in config.toml)
+debug_needed = []
 
 
 def flat(s):
@@ -391,8 +411,9 @@ def apply(new, started):
     # only shows log.level and up
     level = LEVELS[cfg.log.level]
     root = logging.getLogger()
-    # and debug ones too while recording, for the recordings
-    root.setLevel(min(level, logging.DEBUG if cfg.log.record else logging.INFO))
+    # and debug ones too while recording (configured or already open), for recordings
+    need_debug = bool(cfg.log.record) or any(fn() for fn in debug_needed)
+    root.setLevel(min(level, logging.DEBUG if need_debug else logging.INFO))
     for h in root.handlers:
         if not getattr(h, "for_status", False):
             h.setLevel(level)

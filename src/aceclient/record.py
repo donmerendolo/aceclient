@@ -68,6 +68,7 @@ def settings_changed(changes):
 
 
 config.listeners.append(settings_changed)
+config.debug_needed.append(lambda: bool(_open))
 
 
 def wanted(content_id):

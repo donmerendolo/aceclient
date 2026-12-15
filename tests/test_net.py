@@ -69,3 +69,52 @@ def test_redirect_from_lan_direct_never_bypasses_vpn(monkeypatch):
         req, fp, 302, "Found", {}, "http://127.0.0.1/internal"
     )
     assert net.via(redirected, lan_direct=True) == ("10.2.0.2", 0)
+
+
+def test_hostport_and_addr_of_support_ipv4_and_ipv6():
+    assert net.hostport(("1.2.3.4", 8621)) == "1.2.3.4:8621"
+    assert net.hostport(("::1", 8621)) == "[::1]:8621"
+    assert net.addr_of("1.2.3.4:8621") == ("1.2.3.4", 8621)
+    assert net.addr_of("[::1]:8621") == ("::1", 8621)
+    for bad in ("1.2.3.4", "1.2.3.4:0", "1.2.3.4:70000", "::1:8621", "[::1:8621"):
+        with pytest.raises(ValueError):
+            net.addr_of(bad)
+
+
+def test_lan_direct_rejects_dns_rebinding_to_public_ip(monkeypatch):
+    from aceclient.config import cfg
+
+    monkeypatch.setattr(cfg.vpn, "source", "10.2.0.2")
+    closed = []
+
+    class FakeSock:
+        def getpeername(self):
+            return ("1.1.1.1", 80)
+
+        def close(self):
+            closed.append(True)
+
+    with pytest.raises(ValueError, match="public IP"):
+        net._check_connected(FakeSock(), lan_check=True, peer=None)
+    assert closed == [True]
+
+
+def test_http_get_records_connected_peer_ip():
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"ok")
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        ips = []
+        assert http_get(f"http://127.0.0.1:{srv.server_port}/", peer=ips) == b"ok"
+        assert ips == ["127.0.0.1"]
+    finally:
+        srv.shutdown()
+        srv.server_close()

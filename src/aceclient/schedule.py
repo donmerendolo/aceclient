@@ -5,6 +5,7 @@ import math
 import time
 
 from .config import cfg
+from .net import hostport
 
 log = logging.getLogger("ace")
 
@@ -109,7 +110,7 @@ class Pieces:
         chunks are kept until a good copy comes, and then the ones that differ
         name who sent them (compare). Each attempt from one peer either names it
         or brings the good copy, so the same mix never comes back."""
-        names = ", ".join("%s:%d" % p.addr for p in senders)  # noqa: UP031
+        names = ", ".join(hostport(p.addr) for p in senders)
         log.warning("bad signature on piece %d from %s", idx, names)
         self.bad_copies.setdefault(idx, parts)  # the first mix is enough to tell
         if len(senders) == 1:

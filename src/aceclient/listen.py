@@ -13,6 +13,7 @@ import struct
 import time
 
 from .config import cfg
+from .net import hostport
 from .peer import HANDSHAKE_TIMEOUT, HEADER_LEN, PROTOCOL
 
 log = logging.getLogger("ace")
@@ -143,7 +144,7 @@ class Listener:
         if not peername:
             writer.close()
             return
-        addr = "%s:%d" % peername[:2]  # noqa: UP031
+        addr = hostport(peername)
         if self.handshaking >= MAX_INCOMING_HANDSHAKES:
             writer.close()
             return

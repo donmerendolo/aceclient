@@ -200,3 +200,25 @@ def test_fuzz_http_scrape(body):
         except ValueError:
             return
     assert all(isinstance(n, int) for c in counts.values() for n in c)
+
+
+def test_announce_uses_connected_ip_without_second_dns_lookup(monkeypatch):
+    # A public tracker answering with 127.0.0.1 must have that peer rejected
+    # even if a second DNS lookup (rebinding) would return 127.0.0.1.
+    body = bencode({b"peers": [{b"ip": b"127.0.0.1", b"port": 8621}]})
+
+    def fake_get(url, timeout, peer=None):
+        if peer is not None:
+            peer.append("1.1.1.1")
+        return body
+
+    monkeypatch.setattr(trackers, "http_get", fake_get)
+    monkeypatch.setattr(
+        socket,
+        "getaddrinfo",
+        lambda *a, **k: (_ for _ in ()).throw(AssertionError("unexpected DNS lookup")),
+    )
+    assert (
+        trackers.announce("http://tracker.example/announce", bytes(20), bytes(20), 6881)
+        == []
+    )
