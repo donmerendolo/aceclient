@@ -4,9 +4,11 @@ import base64
 import contextlib
 import hashlib
 import logging
+import math
 import os
 import random
 import re
+import threading
 import time
 import urllib.error
 import urllib.parse
@@ -54,10 +56,15 @@ INFOHASH_KEYS = (
 
 MAX_CHUNKS = 1024  # chunks in a piece at most
 MAX_CHUNK_LEN = 1 << 21  # a single PIECE message can't exceed peer.MAX_MESSAGE
+MAX_PIECE_LEN = 16 << 20  # real live pieces are 512 KB - 4 MB; never a 2 GB bomb
+MIN_RSA_BITS, MAX_RSA_BITS = 512, 4096  # huge keys would stall verification on the loop
+MAX_TRANSPORT_BYTES = 1 << 20  # an .acelive file is a few KB
+MAX_TRANSPORTS = 2048  # in-memory cache cap (disk copies remain in state_path)
 # trackers taken from a file, all announced to every minute: a made-up file with
 # thousands, all aimed at one host, would turn every client into a flood. Real
 # ones list a few (up to 50 seen)
 MAX_TRACKERS = 64
+CID_RE = re.compile(r"[0-9a-fA-F]{40}")
 
 # content_id -> transport file: GET http://sN.torrentstream.*/gettorrent, request and response are
 # "signed" with sha1(payload + fixed secret)
@@ -122,19 +129,29 @@ class Transport:
                 raise ValueError(
                     f"authmethod RSA, but not an RSA key: {type(self.pubkey)}"
                 )
+            if not MIN_RSA_BITS <= self.pubkey.key_size <= MAX_RSA_BITS:
+                raise ValueError(f"unsupported RSA key size {self.pubkey.key_size}")
             self.sig_len = self.pubkey.key_size // 8
         elif m.get(b"authmethod") not in (None, b"None"):
             raise ValueError(f"unsupported authmethod {m.get(b'authmethod')!r}")
         self.content_len = self.piece_len - self.sig_len  # piece = content + signature
         self.n_chunks = -(-self.piece_len // self.chunk_len)
         # every piece is asked for chunk by chunk: a made-up file must not have
-        # millions of them (real ones have 64 or fewer) or absurdly huge chunks
+        # millions of them (real ones have 64 or fewer) or absurdly huge chunks/pieces
         if (
             self.content_len <= 0
+            or self.piece_len > MAX_PIECE_LEN
             or self.n_chunks > MAX_CHUNKS
             or self.chunk_len > MAX_CHUNK_LEN
         ):
             raise ValueError(f"{self.name.strip()!r}: nonsensical piece size")
+
+    @property
+    def declared_pace(self):
+        return self.content_len / self.bitrate
+
+    def all_trackers(self, extra=()):
+        return list(dict.fromkeys([*self.trackers, *extra]))
 
     def verify(self, piece):
         if not self.pubkey:
@@ -169,9 +186,10 @@ def retry_after(e):
     if not isinstance(e, urllib.error.HTTPError) or e.code not in (429, 503):
         return None
     try:
-        return max(0.0, float(e.headers.get("Retry-After", "")))
+        secs = float(e.headers.get("Retry-After", ""))
     except ValueError:  # absent, or an HTTP date: no usable number
         return None
+    return max(0.0, secs) if math.isfinite(secs) else None
 
 
 _first_host = 0  # index in RESOLVE_HOSTS of the last responsive mirror
@@ -261,19 +279,29 @@ def resolve_content_id(cid):
     )
 
 
-_transports = {}  # content id -> transport file, as resolved
+_transports = {}  # content id -> transport file, as resolved (bounded)
+_transports_lock = threading.Lock()
+
+
+def _read_transport_file(path):
+    with open(path, "rb") as f:
+        raw = f.read(MAX_TRANSPORT_BYTES + 1)
+    if len(raw) > MAX_TRANSPORT_BYTES:
+        raise ValueError(f"transport file over {MAX_TRANSPORT_BYTES} bytes")
+    return raw
 
 
 def transport_for(cid):
     """The transport file of a content id: resolved once, then kept (in memory and
     in the state directory). A content id names one published file, so the
     answer never changes; asking again only costs time on every channel open."""
-    if (raw := _transports.get(cid)) is not None:
-        return raw
+    with _transports_lock:
+        if (raw := _transports.get(cid)) is not None:
+            return raw
     path = state_path(f"transports/{cid}.acelive")
     if path:
-        with contextlib.suppress(OSError), open(path, "rb") as f:
-            raw = f.read()
+        with contextlib.suppress(OSError, ValueError):
+            raw = _read_transport_file(path)
         if raw is not None:
             try:
                 Transport(raw)
@@ -286,20 +314,26 @@ def transport_for(cid):
                 write_atomic(path, raw)
             except OSError as e:
                 log.warning("can't keep the transport file of %s: %r", cid, e)
-    _transports[cid] = raw
+    with _transports_lock:
+        _transports[cid] = raw
+        while len(_transports) > MAX_TRANSPORTS:
+            del _transports[next(iter(_transports))]
     return raw
 
 
 def have_transport(cid):
     """Whether the transport file of this id is already kept (no request needed)."""
+    with _transports_lock:
+        if cid in _transports:
+            return True
     path = state_path(f"transports/{cid}.acelive")
-    return cid in _transports or bool(path and os.path.exists(path))
+    return bool(path and os.path.exists(path))
 
 
 def content_id(src):
     """The content id in src (bare or acestream://), lowercased; None if it's not one."""
     src = src.removeprefix("acestream://")
-    return src.lower() if re.fullmatch(r"[0-9a-fA-F]{40}", src) else None
+    return src.lower() if CID_RE.fullmatch(src) else None
 
 
 def load_source(src):
@@ -309,5 +343,4 @@ def load_source(src):
         return t
     if src.startswith(("http://", "https://")):
         return Transport(http_get(src))
-    with open(src, "rb") as f:
-        return Transport(f.read())
+    return Transport(_read_transport_file(src))

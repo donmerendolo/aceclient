@@ -94,6 +94,7 @@ def test_trackers_are_capped():
         (1 << 31, 1),  # 2**31 chunks a piece
         (64, 16),  # RSA's 96-byte signature alone
         (1 << 22, 1 << 22),  # chunk bigger than MAX_CHUNK_LEN (2 MB)
+        (32 << 20, 1 << 20),  # piece bigger than MAX_PIECE_LEN (16 MB)
     ],
 )
 def test_absurd_piece_sizes_are_refused(piece, chunk):
@@ -248,3 +249,36 @@ def test_resolve_prefers_last_working_mirror(monkeypatch):
     with pytest.raises(UnknownContentId):
         resolve_content_id(CID)
     assert transport.RESOLVE_HOSTS[0] not in tried
+
+
+def test_oversized_rsa_key_and_local_file_and_cache_are_bounded(monkeypatch, tmp_path):
+    monkeypatch.setattr(transport, "MAX_RSA_BITS", 512)
+    with pytest.raises(ValueError, match="RSA key size"):
+        Transport(encrypted(SYNTHETIC))  # SYNTHETIC uses a 1024-bit RSA key
+    monkeypatch.setattr(transport, "MAX_RSA_BITS", 4096)
+
+    big = tmp_path / "big.acelive"
+    big.write_bytes(b"x" * 64)
+    monkeypatch.setattr(transport, "MAX_TRANSPORT_BYTES", 32)
+    with pytest.raises(ValueError, match="over 32 bytes"):
+        transport.load_source(str(big))
+
+    raw = encrypted(SYNTHETIC)
+    monkeypatch.setattr(transport, "MAX_TRANSPORTS", 2)
+    monkeypatch.setattr(transport, "_transports", {})
+    monkeypatch.setattr(transport, "resolve_content_id", lambda c: raw)
+    for i in range(4):
+        transport.transport_for(f"{i:040x}")
+    assert len(transport._transports) == 2
+
+    h = email.message.Message()
+    h["Retry-After"] = "nan"
+    assert (
+        transport.retry_after(urllib.error.HTTPError("http://x", 429, "", h, None))
+        is None
+    )
+    h.replace_header("Retry-After", "inf")
+    assert (
+        transport.retry_after(urllib.error.HTTPError("http://x", 429, "", h, None))
+        is None
+    )

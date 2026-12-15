@@ -14,7 +14,6 @@ import asyncio
 import contextlib
 import logging
 import os
-import re
 import shlex
 import shutil
 import signal
@@ -31,7 +30,7 @@ from .playlist import keep_warm
 from .resolver import resolver
 from .server import serve_http
 from .swarm import ChannelDead
-from .transport import load_source
+from .transport import content_id, load_source
 
 
 def check(sources):
@@ -232,7 +231,7 @@ def main():
     if not args.source and not cfg.server.port:
         ap.error("a source is required unless --http (or server.port) is given")
     if args.source and not (
-        re.fullmatch(r"(acestream://)?[0-9a-fA-F]{40}", args.source)
+        content_id(args.source)
         or args.source.startswith(("http://", "https://"))
         or os.path.isfile(args.source)
     ):
