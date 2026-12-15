@@ -14,7 +14,8 @@ import time
 
 from .config import cfg
 from .net import hostport
-from .peer import HANDSHAKE_TIMEOUT, HEADER_LEN, PROTOCOL
+from .peer import HANDSHAKE_TIMEOUT
+from .wire import HEADER_LEN, PROTOCOL
 
 log = logging.getLogger("ace")
 

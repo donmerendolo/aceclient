@@ -33,7 +33,7 @@ import weakref
 from . import about, config
 from .config import cfg, state_path
 from .net import hostport
-from .peer import PIECE, PIECE_HEADER
+from .wire import PIECE, PIECE_HEADER
 from .writer import Writer
 
 log = logging.getLogger("ace")

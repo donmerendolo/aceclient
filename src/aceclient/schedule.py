@@ -6,7 +6,7 @@ import time
 
 from .config import cfg
 from .net import hostport
-from .peer import valid_chunk
+from .wire import valid_chunk
 
 log = logging.getLogger("ace")
 

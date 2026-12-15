@@ -10,7 +10,7 @@ import time
 
 from .config import cfg
 from .pace import rate
-from .peer import HAVE, LOST, MAX_BITFIELD
+from .wire import HAVE, LOST, MAX_BITFIELD
 
 # who gets the slots, as BitTornado's choker (method 1): those sending us the
 # most right now, all slots but one; that one, and any left over, in turn among

@@ -16,13 +16,17 @@ from .config import cfg
 from .index import live_index
 from .listen import swarms
 from .net import hostport
-from .peer import (
+from .peer import Peer
+from .resolver import resolver
+from .swarm import ChannelDead, Swarm
+from .trackers import SCRAPE_BATCH, scrape
+from .transport import have_transport, load_source
+from .wire import (
     BITFIELD,
     BROADCAST_V2,
     EXTEND,
     HAVE,
     MYINFO,
-    Peer,
     decode_bitfield,
     decode_broadcast,
     decode_extend,
@@ -30,10 +34,6 @@ from .peer import (
     decode_myinfo,
     valid_chunk,
 )
-from .resolver import resolver
-from .swarm import ChannelDead, Swarm
-from .trackers import SCRAPE_BATCH, scrape
-from .transport import have_transport, load_source
 
 log = logging.getLogger("ace")
 

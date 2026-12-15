@@ -11,7 +11,7 @@ from hypothesis import strategies as st
 from aceclient import collect
 from aceclient import peer as peer_mod
 from aceclient.bencode import bencode
-from aceclient.peer import BITFIELD, HAVE, INTERESTED, MYINFO, PING, Peer, pex_peers
+from aceclient.peer import BITFIELD, HAVE, INTERESTED, MYINFO, PING, Peer
 
 
 def peer(bitrate=100_000):
@@ -149,8 +149,7 @@ def test_an_idle_peer_keeps_its_speed_and_a_mute_one_is_slow():
     assert q.rate(200.0 + peer_mod.RATE_WINDOW + 1) == 0.0  # asked, and nothing
 
 
-# a PEERS message from the official engine in the lab: connected to the emitter
-# (port 7764) and to an aceclient (port 22966)
+# a PEERS message from the official engine in the lab, for rate-limit testing
 PEERS_MSG = bytes.fromhex(
     "050002000000110000006c4f1f304100012c9800002c99000000007f0000011e"
     "54020000019801000000000000000000000000000000135233302d2d2d2d2d2d"
@@ -161,32 +160,6 @@ PEERS_MSG = bytes.fromhex(
     "ffffff00000000000000130000000000000014000000000000001302002e192c"
     "ffffffff2d2d2d2d"
 )
-
-
-# another, from the official client: its CRC32 is past 2**31, stored the engine's way
-PEERS_HIGH_CRC = bytes.fromhex(
-    "050001000000110000006cbc090edb00000000000000002b5700007f000001e9"
-    "4a0100000191ff0000000000000000000000000000000f5233302d2d2d2d2d2d"
-    "544652504c7a774443514b00000000ffffffffffffffff000000000000000f00"
-    "00000000000010000000000000000f02002e192cffffffff2d2d2d2d"
-)
-
-
-def test_pex_message_decodes():
-    got = pex_peers(PEERS_MSG)
-    assert [(h, p) for h, p, _ in got] == [("127.0.0.1", 7764), ("127.0.0.1", 22966)]
-    assert got[1][2] == b"R30------iNJUl7D0hVm"
-    assert [(h, p) for h, p, _ in pex_peers(PEERS_HIGH_CRC)] == [("127.0.0.1", 59722)]
-
-
-def test_malformed_pex_messages_give_nothing():
-    assert pex_peers(PEERS_MSG[:-1]) == []
-    assert pex_peers(b"\x06" + PEERS_MSG[1:]) == []
-    assert pex_peers(PEERS_MSG[:16]) == []  # says two peers, carries none
-    assert pex_peers(b"") == []
-    bad_crc = bytearray(PEERS_MSG)
-    bad_crc[-1] ^= 1  # last byte of the last entry, not one we read
-    assert pex_peers(bytes(bad_crc)) == []
 
 
 def test_peers_are_asked_for_only_from_engines_that_answer():
@@ -243,12 +216,6 @@ def test_fuzz_messages(msgs):
         with contextlib.suppress(Exception):  # see above
             p.on_message(bytes([k]) + body)
         assert time.monotonic() - t0 < 0.5
-
-
-@given(st.binary(max_size=400))
-def test_fuzz_pex(m):
-    for _host, port, _pid in pex_peers(m):
-        assert 0 <= port < 1 << 16
 
 
 def test_a_broadcast_is_kept_once_per_originator_and_kind(monkeypatch):
