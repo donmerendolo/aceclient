@@ -266,6 +266,15 @@ class Swarm:
         log.debug("%s: %s", self.t.content_id[:8], phase.value)
         self.phase = phase
 
+    def on_wire(self, addr, way, data, kind=None):
+        """Wire message hook (overridden by ProbeSwarm; forwards to Recorder)."""
+        if self.recorder:
+            self.recorder.wire(addr, way, data, kind=kind or "msg")
+
+    def on_chunk(self, peer, idx, chunk, data, ts):
+        """Chunk delivery hook (overridden by ProbeSwarm)."""
+        return self.pieces.got_chunk(peer, idx, chunk, data, ts)
+
     def got_piece(self, idx, piece, ts):
         """A piece we asked for came in whole and signed: kept to upload, and its
         stamp (when the source made it) measures the pace."""

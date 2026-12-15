@@ -55,6 +55,66 @@ PEERS = 0x0C  # the peers it is connected to (PEX), about once a minute
 BROADCAST_V2 = 0x24  # a notice passed on through the swarm, with who originated it
 GET_PEERS = 0x26  # ask for a PEERS now: version 1, max count, use cache, external port, extended
 PEX_V5 = 3012599  # engine versions above this answer GET_PEERS (docs/protocolo.md)
+PIECE_HEADER = 1 + 8 + 8 + 2  # id, index, timestamp, chunk
+
+
+def decode_have(m):
+    """Piece index from a HAVE message, or None."""
+    return struct.unpack(">Q", m[1:9])[0] if len(m) >= 9 else None
+
+
+def decode_bitfield(m, max_count=MAX_BITFIELD):
+    """(first, count, bits) from a BITFIELD message, or None if malformed/oversized."""
+    if len(m) < 13:
+        return None
+    first, count = struct.unpack(">QI", m[1:13])
+    bits = m[13:]
+    if count > len(bits) * 8 or count > max_count:
+        return None
+    return first, count, bits
+
+
+def decode_myinfo(m):
+    """Bencoded dict from a MYINFO message, or None."""
+    if len(m) >= 4096:
+        return None
+    try:
+        info = bdecode(m[1:])
+    except (ValueError, IndexError, TypeError, RecursionError):
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def decode_extend(m):
+    """Bencoded dict from an EXTEND handshake (sub-id 0), or None."""
+    if len(m) <= 2 or m[1] != 0 or len(m) >= 1 << 16:
+        return None
+    try:
+        hs = bdecode(m[2:])
+    except (ValueError, IndexError, TypeError, RecursionError):
+        return None
+    return hs if isinstance(hs, dict) else None
+
+
+def decode_broadcast(m):
+    """(origin_addr, origin_id_hex, kind, ttl) from a BROADCAST_V2 message, or None."""
+    if len(m) < 44:
+        return None
+    port = int.from_bytes(m[13:15], "big")
+    return (
+        f"{socket.inet_ntoa(m[9:13])}:{port}",
+        m[15:35].hex(),
+        m[43],
+        int.from_bytes(m[5:7], "big"),
+    )
+
+
+def valid_chunk(t, chunk, data):
+    """Whether chunk index and byte length match transport t."""
+    if not 0 <= chunk < t.n_chunks:
+        return False
+    size = min(t.chunk_len, t.piece_len - chunk * t.chunk_len)
+    return len(data) == size
 
 
 def pex_peers(m):
@@ -184,6 +244,12 @@ class Peer:
         if self.writer:
             self.writer.close()
 
+    def _wire(self, way, data, kind=None):
+        if hook := getattr(self.swarm, "on_wire", None):
+            hook(self.addr, way, data, kind)
+        elif rec := getattr(self.swarm, "recorder", None):
+            rec.wire(self.addr, way, data, kind=kind or "msg")
+
     def send(self, msg_id, payload=b""):
         if self.writer.transport.is_closing():
             # it hung up and we haven't read that yet: asyncio would log a
@@ -191,8 +257,7 @@ class Peer:
             # a late piece's requests go to it at once)
             return
         self.writer.write(struct.pack(">IB", len(payload) + 1, msg_id) + payload)
-        if rec := getattr(self.swarm, "recorder", None):
-            rec.wire(self.addr, "out", bytes([msg_id]) + payload)
+        self._wire("out", bytes([msg_id]) + payload)
 
     async def run(self, incoming=None):
         """Outgoing: connect to self.addr. Incoming: (reader, writer, their header).
@@ -209,7 +274,6 @@ class Peer:
                 CONNECT_TIMEOUT,
             )
         self.tcp_at = time.monotonic()
-        rec = getattr(sw, "recorder", None)
         try:
             ours = (
                 bytes([len(PROTOCOL)])
@@ -219,8 +283,7 @@ class Peer:
                 + sw.peers.peer_id
             )
             self.writer.write(ours)
-            if rec:
-                rec.wire(self.addr, "out", ours, kind="handshake")
+            self._wire("out", ours, kind="handshake")
             self.send(EXTEND, b"\x00" + sw.handshake(self.addr[0]))
             self.send(INTERESTED)
             if incoming:
@@ -229,8 +292,7 @@ class Peer:
                 hs = await asyncio.wait_for(
                     reader.readexactly(HANDSHAKE_LEN), HANDSHAKE_TIMEOUT
                 )
-            if rec:
-                rec.wire(self.addr, "in", hs, kind="handshake")
+            self._wire("in", hs, kind="handshake")
             if hs[1 : 1 + len(PROTOCOL)] != PROTOCOL or hs[26:46] != sw.t.infohash:
                 raise ConnectionError("bad handshake")
             self.peer_id = hs[46:66]
@@ -311,47 +373,40 @@ class Peer:
 
     def on_message(self, m):
         """Handle one message; returns True when the scheduler should run."""
-        if rec := getattr(self.swarm, "recorder", None):
-            rec.wire(self.addr, "in", m)
+        self._wire("in", m)
         k = m[0]
         self.seen[k] += 1
-        if k == MYINFO and len(m) < 4096:
-            try:
-                info = bdecode(m[1:])
-            except (ValueError, IndexError, TypeError, RecursionError):
-                info = None
-            if isinstance(info, dict):  # its letters only: new keys can't pile up
-                self.info.update((k, v) for k, v in info.items() if len(k) == 1)
+        if k == MYINFO:
+            if info := decode_myinfo(m):
+                self.info.update((key, v) for key, v in info.items() if len(key) == 1)
             return False
-        if k == EXTEND and len(m) > 2 and m[1] == 0 and len(m) < 1 << 16:
-            # its handshake says the source's newest piece (lsp) before its first
-            # MYINFO does, and before its pieces could be taken for the live edge
-            try:
-                hs = bdecode(m[2:])
-            except (ValueError, IndexError, TypeError, RecursionError):
-                hs = None
-            if isinstance(hs, dict) and isinstance(hs.get(b"lsp"), int):
-                self.info.setdefault(b"r", hs[b"lsp"])
-            v = hs.get(b"v") if isinstance(hs, dict) else None
-            if isinstance(v, int) and v > PEX_V5 and not self.asked_peers:
-                # its peers now, not in up to a minute: as many as the engine asks for
-                # (50), its known peers too, with the ports they can be reached at.
-                # Once: a repeated handshake asks nothing more
-                self.asked_peers = True
-                self.send(GET_PEERS, struct.pack(">iibbb", 1, 50, 1, 1, 0))
-            if isinstance(hs, dict) and isinstance(hs.get(b"nt"), int):
-                self.node_type = hs[b"nt"]
-                collect.node(
-                    self.swarm,
-                    self.addr,
-                    self.node_type,
-                    *(
-                        hs.get(k) if isinstance(hs.get(k), int) else None
-                        for k in (b"v", b"platform")
-                    ),
-                )
-                if self.is_emitter:
-                    log.info("peer %s:%d is the emitter", *self.addr)
+        if k == EXTEND:
+            hs = decode_extend(m)
+            if hs is not None:
+                # its handshake says the source's newest piece (lsp) before its first
+                # MYINFO does, and before its pieces could be taken for the live edge
+                if isinstance(hs.get(b"lsp"), int):
+                    self.info.setdefault(b"r", hs[b"lsp"])
+                v = hs.get(b"v")
+                if isinstance(v, int) and v > PEX_V5 and not self.asked_peers:
+                    # its peers now, not in up to a minute: as many as the engine asks
+                    # for (50), its known peers too, with the ports they can be reached
+                    # at. Once: a repeated handshake asks nothing more
+                    self.asked_peers = True
+                    self.send(GET_PEERS, struct.pack(">iibbb", 1, 50, 1, 1, 0))
+                if isinstance(hs.get(b"nt"), int):
+                    self.node_type = hs[b"nt"]
+                    collect.node(
+                        self.swarm,
+                        self.addr,
+                        self.node_type,
+                        *(
+                            hs.get(key) if isinstance(hs.get(key), int) else None
+                            for key in (b"v", b"platform")
+                        ),
+                    )
+                    if self.is_emitter:
+                        log.info("peer %s:%d is the emitter", *self.addr)
             return False
         if k == PEERS:
             self.swarm.peers.from_pex(self.addr, pex_peers(m[1:]))
@@ -380,18 +435,25 @@ class Peer:
             key = (idx, chunk)
             if key in self.inflight:
                 self.inflight.discard(key)
-                done = self.swarm.pieces.got_chunk(self, idx, chunk, m[19:], ts)
+                on_chunk = getattr(self.swarm, "on_chunk", None) or (
+                    self.swarm.pieces.got_chunk
+                )
+                done = on_chunk(self, idx, chunk, m[19:], ts)
             elif not self.asked_chunks and idx in self.pending:
-                done = self.swarm.pieces.got_chunk(self, idx, chunk, m[19:], ts)
+                on_chunk = getattr(self.swarm, "on_chunk", None) or (
+                    self.swarm.pieces.got_chunk
+                )
+                done = on_chunk(self, idx, chunk, m[19:], ts)
             else:
                 return False
             self.pump()
             return done
         if k == HAVE:
-            if len(m) < 9:
+            idx = decode_have(m)
+            if idx is None:
                 return False
             if len(self.have) < MAX_BITFIELD:  # else a flood fills memory
-                self.have.add(struct.unpack(">Q", m[1:9])[0])
+                self.have.add(idx)
         elif k == LOST:  # never ask for these again; drop any request already out
             for i in range(1, len(m) - 7, 8):
                 (idx,) = struct.unpack(">Q", m[i : i + 8])
@@ -399,12 +461,10 @@ class Peer:
                 if idx in self.pending:
                     self.forget(idx)
         elif k == BITFIELD:
-            if len(m) < 13:
-                return False
-            first, count = struct.unpack(">QI", m[1:13])
-            bits = m[13:]
-            if count > len(bits) * 8 or count > MAX_BITFIELD - len(self.have):
+            bf = decode_bitfield(m, MAX_BITFIELD - len(self.have))
+            if bf is None:
                 return False  # malformed or absurd: ignore rather than drop the peer
+            first, count, bits = bf
             self.have.update(
                 first + i for i in range(count) if bits[i >> 3] & (0x80 >> (i & 7))
             )

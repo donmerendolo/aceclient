@@ -32,7 +32,6 @@ import hashlib
 import json
 import logging
 import random
-import socket
 import sqlite3
 import threading
 import time
@@ -350,19 +349,22 @@ def resolve(cid, host, secs, status, retry_after, outcome):
 
 def broadcast(swarm, sender, m):
     """A BROADCAST_V2 (docs/protocolo.md) a peer passed on: who originated it (the
-    emitter, for LAST_PIECE_V2, kind 4), of what kind, and how many hops it has left.
-    m is at least 44 bytes."""
-    port = int.from_bytes(m[13:15], "big")
+    emitter, for LAST_PIECE_V2, kind 4), of what kind, and how many hops it has left."""
+    from .peer import decode_broadcast
+
+    if (decoded := decode_broadcast(m)) is None:
+        return
+    origin, origin_id, kind, ttl = decoded
     row(
         "broadcasts",
         time.time(),
         swarm.t.infohash.hex(),
         source(),
         hostport(sender),
-        f"{socket.inet_ntoa(m[9:13])}:{port}",
-        m[15:35].hex(),
-        m[43],
-        int.from_bytes(m[5:7], "big"),
+        origin,
+        origin_id,
+        kind,
+        ttl,
     )
 
 

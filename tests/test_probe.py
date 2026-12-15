@@ -70,7 +70,7 @@ def test_a_probe_is_a_channel_that_asks_for_one_piece_and_stops_there(monkeypatc
     a.request(5)  # a probe's peers ask for nothing themselves
     for p, have in ((a, 7), (b, 9), (c, 30)):
         sw.connected[p.addr] = p
-        sw.recorder.wire(p.addr, "in", struct.pack(">BQ", 4, have))
+        sw.on_wire(p.addr, "in", struct.pack(">BQ", 4, have))
     a.since = b.since = time.monotonic()  # c is still connecting
     sw.schedule()
     assert asked == []  # choked peers are not asked
@@ -84,7 +84,7 @@ def test_a_probe_is_a_channel_that_asks_for_one_piece_and_stops_there(monkeypatc
     d = sw.peers.new_peer(("d", 1), False)
     d.since, d.choked = time.monotonic(), False
     sw.connected[d.addr] = d
-    sw.recorder.wire(d.addr, "in", struct.pack(">BQ", 4, 12))
+    sw.on_wire(d.addr, "in", struct.pack(">BQ", 4, 12))
     sw.schedule()
     assert asked[-1] == (d, 12)
     # the verdict is the channel's own: the one a viewer would get

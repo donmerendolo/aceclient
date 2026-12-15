@@ -6,6 +6,7 @@ import time
 
 from .config import cfg
 from .net import hostport
+from .peer import valid_chunk
 
 log = logging.getLogger("ace")
 
@@ -60,12 +61,7 @@ class Pieces:
 
     def got_chunk(self, peer, idx, chunk, data, ts=0.0):
         """Store a requested chunk; returns True when it completed a piece."""
-        size = min(self.t.chunk_len, self.t.piece_len - chunk * self.t.chunk_len)
-        if (
-            idx not in peer.pending
-            or not 0 <= chunk < self.t.n_chunks
-            or len(data) != size
-        ):
+        if idx not in peer.pending or not valid_chunk(self.t, chunk, data):
             return False
         parts = self.chunks.setdefault(idx, {})
         # a peer re-sending the same chunk must not inflate its rate or byte count;

@@ -5,16 +5,26 @@ said, that piece's checks, and the verdict a viewer would have got."""
 
 import asyncio
 import json
-import struct
 import time
 
 from . import collect
-from .bencode import bdecode
-from .channel import Output
 from .collect import MAX_TEXT, row
 from .listen import swarms
 from .net import hostport
-from .peer import MAX_BITFIELD, Peer
+from .peer import (
+    BITFIELD,
+    BROADCAST_V2,
+    EXTEND,
+    HAVE,
+    MYINFO,
+    Peer,
+    decode_bitfield,
+    decode_broadcast,
+    decode_extend,
+    decode_have,
+    decode_myinfo,
+    valid_chunk,
+)
 from .swarm import ChannelDead, Swarm
 from .transport import load_source
 
@@ -32,100 +42,78 @@ class Heard:
     def take(self, m):
         k = m[0]
         self.counts[k] = self.counts.get(k, 0) + 1
-        try:
-            if k == 4 and len(m) >= 9:  # HAVE
-                (i,) = struct.unpack(">Q", m[1:9])
-                h = self.have
-                h["n"] += 1
-                h["lo"] = i if h["lo"] is None else min(h["lo"], i)
-                h["hi"] = i if h["hi"] is None else max(h["hi"], i)
-            elif k == 5 and len(m) >= 13 and self.bitfield is None:  # BITFIELD
-                first, count = struct.unpack(">QI", m[1:13])
-                bits = m[13:]
-                # bound as peer.py does: a 2 MB message holds 16 million bits
-                if count <= len(bits) * 8 and count <= MAX_BITFIELD:
-                    n_bits = 0
-                    lo = hi = None
-                    full, rem = divmod(count, 8)
-                    for idx in range(full + bool(rem)):
-                        b = bits[idx]
-                        if idx == full:
-                            b &= 0xFF << (8 - rem)
-                        if b:
-                            n_bits += b.bit_count()
-                            if lo is None:
-                                lo = first + idx * 8 + (8 - b.bit_length())
-                            hi = first + idx * 8 + (8 - (b & -b).bit_length())
-                    self.bitfield = {
-                        "first": first,
-                        "count": count,
-                        "n": n_bits,
-                        "lo": lo,
-                        "hi": hi,
-                    }
-            elif k == 0x0B and len(m) < 4096:  # MYINFO
-                info = bdecode(m[1:])
-                r = info.get(b"r") if isinstance(info, dict) else None
-                self.myinfo["n"] += 1
-                if isinstance(r, int):
-                    self.myinfo["last_r"] = r
-                    if self.myinfo["first_r"] is None:
-                        self.myinfo["first_r"] = r
-            elif k == 0x14 and len(m) > 2 and m[1] == 0 and len(m) < 1 << 16:
-                hs = bdecode(m[2:])
-                if isinstance(hs, dict):
-                    self.handshake = {
-                        key: hs.get(key.encode())
-                        for key in ("nt", "lsp", "v", "p")
-                        if isinstance(hs.get(key.encode()), int)
-                    }
-            elif (
-                k == 0x24 and len(m) >= 44 and m[43] == 4
-            ):  # BROADCAST_V2: LAST_PIECE_V2
-                lp = self.last_piece
-                lp["n"] += 1
-                lp["last"] = m[1:].hex()[:MAX_TEXT]
-                if lp["first"] is None:
-                    lp["first"] = lp["last"]
-        except (ValueError, IndexError, TypeError, RecursionError, struct.error):
-            pass  # kept as counted, not decoded
-
-
-class Ear:
-    """A probe swarm's recorder (the hook peer.py calls for every message)."""
-
-    def __init__(self):
-        self.heard = {}  # addr -> Heard
-
-    def wire(self, addr, way, data, kind=None):
-        if way == "in" and kind is None and data:
-            self.heard.setdefault(addr, Heard()).take(data)
-
-    def piece(self, *args):
-        pass
+        if k == HAVE and (i := decode_have(m)) is not None:
+            h = self.have
+            h["n"] += 1
+            h["lo"] = i if h["lo"] is None else min(h["lo"], i)
+            h["hi"] = i if h["hi"] is None else max(h["hi"], i)
+        elif (
+            k == BITFIELD
+            and self.bitfield is None
+            and (bf := decode_bitfield(m)) is not None
+        ):
+            first, count, bits = bf
+            n_bits = 0
+            lo = hi = None
+            full, rem = divmod(count, 8)
+            for idx in range(full + bool(rem)):
+                b = bits[idx]
+                if idx == full:
+                    b &= 0xFF << (8 - rem)
+                if b:
+                    n_bits += b.bit_count()
+                    if lo is None:
+                        lo = first + idx * 8 + (8 - b.bit_length())
+                    hi = first + idx * 8 + (8 - (b & -b).bit_length())
+            self.bitfield = {
+                "first": first,
+                "count": count,
+                "n": n_bits,
+                "lo": lo,
+                "hi": hi,
+            }
+        elif k == MYINFO and (info := decode_myinfo(m)) is not None:
+            r = info.get(b"r")
+            self.myinfo["n"] += 1
+            if isinstance(r, int):
+                self.myinfo["last_r"] = r
+                if self.myinfo["first_r"] is None:
+                    self.myinfo["first_r"] = r
+        elif k == EXTEND and (hs := decode_extend(m)) is not None:
+            self.handshake = {
+                key: hs.get(key.encode())
+                for key in ("nt", "lsp", "v", "p")
+                if isinstance(hs.get(key.encode()), int)
+            }
+        elif (
+            k == BROADCAST_V2
+            and (bc := decode_broadcast(m)) is not None
+            and bc[2] == 4  # LAST_PIECE_V2
+        ):
+            lp = self.last_piece
+            lp["n"] += 1
+            lp["last"] = m[1:].hex()[:MAX_TEXT]
+            if lp["first"] is None:
+                lp["first"] = lp["last"]
 
 
 class Fetch:
-    """The one piece a probe asks for: its chunks go here instead of the swarm's
-    Pieces (which the rest of the swarm still reads), assembled, checked and
-    thrown away."""
+    """The one piece a probe asks for: its chunks go here via ProbeSwarm.on_chunk,
+    assembled, checked and thrown away."""
 
     def __init__(self, t):
         self.t, self.peer, self.idx, self.parts = t, None, None, {}
         self.made = self.started = self.finished = self.result = None
 
     def ask(self, peer, idx):
-        from .peer import Peer
-
         self.peer, self.idx, self.started = peer, idx, time.monotonic()
-        Peer.request(peer, idx)  # the real one: a probe's peers ask for nothing
+        peer.ask_piece(idx)
 
     def got_chunk(self, peer, idx, chunk, data, ts=0.0):
         t = self.t
-        size = min(t.chunk_len, t.piece_len - chunk * t.chunk_len)
         if peer is not self.peer or idx != self.idx or self.result:
             return False
-        if not 0 <= chunk < t.n_chunks or len(data) != size:
+        if not valid_chunk(t, chunk, data):
             return False
         self.parts[chunk] = data
         peer.got_bytes += len(data)  # what remember() keeps good peers by
@@ -152,6 +140,10 @@ class Quiet(Peer):
     def request(self, *args, **kwargs):
         pass
 
+    def ask_piece(self, idx):
+        """Explicitly request the single probe piece."""
+        super().request(idx)
+
     async def run(self, incoming=None):
         start, ended = time.monotonic(), "closed by the peer"
         try:
@@ -165,7 +157,7 @@ class Quiet(Peer):
         finally:
             if incoming is not None:
                 ended = f"incoming, {ended}"
-            h = self.swarm.recorder.heard.get(self.addr, Heard())
+            h = self.swarm.heard.get(self.addr, Heard())
             row(
                 "probes",
                 time.time(),
@@ -190,10 +182,16 @@ class ProbeSwarm(Swarm):
     peer_class = Quiet
 
     def __init__(self, t):
-        super().__init__(t, [], Output(t.content_id[:8]))
-        self.recorder = Ear()
+        super().__init__(t, [], lambda _: None)
+        self.heard = {}  # addr -> Heard
         self.fetch = Fetch(t)
-        self.pieces.got_chunk = self.fetch.got_chunk  # what peers deliver goes there
+
+    def on_wire(self, addr, way, data, kind=None):
+        if way == "in" and kind is None and data:
+            self.heard.setdefault(addr, Heard()).take(data)
+
+    def on_chunk(self, peer, idx, chunk, data, ts):
+        return self.fetch.got_chunk(peer, idx, chunk, data, ts)
 
     def schedule(self):
         """Once an unchoked peer announces a piece (HAVE), ask it for the newest
@@ -208,7 +206,7 @@ class ProbeSwarm(Swarm):
             return
         newest = [
             (h.have["hi"], a)
-            for a, h in self.recorder.heard.items()
+            for a, h in self.heard.items()
             if h.have["n"]
             and (p := self.connected.get(a)) is not None
             and p.since is not None

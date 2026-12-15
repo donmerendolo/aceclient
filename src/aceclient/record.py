@@ -33,14 +33,13 @@ import weakref
 from . import about, config
 from .config import cfg, state_path
 from .net import hostport
+from .peer import PIECE, PIECE_HEADER
 from .writer import Writer
 
 log = logging.getLogger("ace")
 
 SEGMENT = 60.0  # seconds per segment folder
 BUFFER = 1 << 20  # bytes each file holds in memory between writes to disk
-PIECE = 0x07
-PIECE_HEADER = 1 + 8 + 8 + 2  # id, index, timestamp, chunk: the data isn't kept
 # bytes waiting for the disk at most. Opening a channel downloads its whole
 # start cushion at once, and each piece is written twice (pieces.bin, then
 # out.ts): a 30 s cushion took over 100 MB in 5 s, which a disk shared over 9p
