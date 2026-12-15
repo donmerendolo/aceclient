@@ -20,13 +20,26 @@ def test_malformed_raises_instead_of_looping(bad):
 
 @pytest.mark.parametrize(
     "bad",
-    [b"l" * 5000, b"dl1:ae1:be"],  # past the recursion limit; a list as a dict key
+    [
+        b"l" * 5000,  # past the depth limit
+        b"l" * 70 + b"e" * 70,  # nested deeper than MAX_DEPTH
+        b"dl1:ae1:be",  # a list as a dict key
+        b"d1:ae",  # odd number of dict items
+    ],
 )
 def test_malformed_is_a_value_error(bad):
     # callers tell bad data (ValueError) from failures elsewhere: a transport file
     # nested this deep once read as the resolving servers failing, pausing them all
     with pytest.raises(ValueError, match="malformed"):
         bdecode(bad)
+
+
+def test_item_count_is_bounded(monkeypatch):
+    from aceclient import bencode as mod
+
+    monkeypatch.setattr(mod, "MAX_ITEMS", 20)
+    with pytest.raises(ValueError, match="over 20 items"):
+        bdecode(b"l" + b"i0e" * 25 + b"e")
 
 
 @given(hostile())
