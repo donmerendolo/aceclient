@@ -761,3 +761,147 @@ def test_recording_skipped_repeat_bounds_extra_to_window():
     s.pieces.done[here] = b"v" * T.content_len
     s.schedule()
     assert len(s.pieces.extra) <= s.pieces.window()
+
+
+def test_stateful_swarm_invariants(monkeypatch):
+    from hypothesis import settings
+    from hypothesis import strategies as st
+    from hypothesis.stateful import (
+        RuleBasedStateMachine,
+        invariant,
+        precondition,
+        rule,
+        run_state_machine_as_test,
+    )
+    from tsdata import PAT, PMT, VIDEO_PID, pes
+
+    from aceclient.peer import CHOKE, HAVE, LOST, UNCHOKE
+
+    def make_ts_piece(idx, dur):
+        n = max(2, round(dur / 0.04))
+        body = (
+            PAT
+            + PMT
+            + b"".join(pes(VIDEO_PID, 0xE0, idx * dur + k * 0.04) for k in range(n))
+        )
+        return body.ljust(16384, b"\xff")[:16384]
+
+    class Machine(RuleBasedStateMachine):
+        def __init__(self):
+            super().__init__()
+            self.now, self.wall = 1000.0, 1_750_000_000.0
+            self.t = SimpleNamespace(
+                infohash=b"\xab" * 20,
+                content_id="ab" * 20,
+                name="fuzz",
+                piece_len=16384 + 96,
+                content_len=16384,
+                chunk_len=4096,
+                n_chunks=4,
+                bitrate=16384,
+                declared_pace=1.0,
+                verify=lambda piece: piece[-4:] == b"GOOD",
+            )
+            self.restarted = False
+            self.last_idx = None
+            monkeypatch.setattr(time, "monotonic", lambda: self.now)
+            monkeypatch.setattr(time, "time", lambda: self.wall)
+            self.s = Swarm(self.t, [], self._on_out)
+            self.peers = []
+            for k in range(3):
+                p = Peer(self.s, (f"192.0.2.{k + 1}", 8621))
+                p.send = lambda *a: None
+                p.writer = SimpleNamespace(
+                    transport=SimpleNamespace(
+                        is_closing=lambda: False, get_write_buffer_size=lambda: 0
+                    ),
+                    close=lambda: None,
+                )
+                p.since, p.choked = self.now, False
+                self.s.connected[p.addr] = p
+                self.peers.append(p)
+
+        def _on_out(self, data):
+            idx = self.s.pieces.next
+            if not self.restarted and self.last_idx is not None:
+                assert idx > self.last_idx
+            self.last_idx = idx
+
+        @rule(
+            p_idx=st.integers(0, 2),
+            start=st.integers(960, 1080),
+            span=st.integers(1, 35),
+        )
+        def peer_have(self, p_idx, start, span):
+            p = self.peers[p_idx]
+            for i in range(start, start + span):
+                p.on_message(bytes([HAVE]) + struct.pack(">Q", i))
+            self.s.schedule()
+
+        @rule(p_idx=st.integers(0, 2), piece=st.integers(960, 1115))
+        def peer_lost(self, p_idx, piece):
+            self.peers[p_idx].on_message(bytes([LOST]) + struct.pack(">Q", piece))
+            self.s.schedule()
+
+        @rule(p_idx=st.integers(0, 2), choke=st.booleans())
+        def peer_choke(self, p_idx, choke):
+            self.peers[p_idx].on_message(bytes([CHOKE if choke else UNCHOKE]))
+            self.s.schedule()
+
+        @rule(
+            p_idx=st.integers(0, 2),
+            good=st.booleans(),
+            real_ts=st.booleans(),
+            dur=st.sampled_from([0.08, 0.5, 1.0, 4.0]),
+            dup=st.booleans(),
+        )
+        def deliver_piece(self, p_idx, good, real_ts, dur, dup):
+            p = self.peers[p_idx]
+            if not p.pending:
+                return
+            idx = next(iter(p.pending))
+            payload = make_ts_piece(idx, dur) if real_ts else (b"x" * 16384)
+            full = payload + (b"\x00" * 92) + (b"GOOD" if good else b"BAD!")
+            for c in range(self.t.n_chunks):
+                chunk = full[c * self.t.chunk_len : (c + 1) * self.t.chunk_len]
+                msg = bytes([PIECE]) + struct.pack(">QdH", idx, self.wall, c) + chunk
+                p.on_message(msg)
+                if dup and c == 0:
+                    p.on_message(msg)
+            self.s.schedule()
+
+        @rule(dt=st.floats(0.1, 12.0))
+        def tick(self, dt):
+            self.now += dt
+            self.wall += dt
+            self.s.schedule()
+
+        @rule(skip=st.integers(2, 15))
+        @precondition(lambda self: self.s.phase is Phase.PLAYING)
+        def skip_repeat(self, skip):
+            self.s.skip_repeat(float(skip), skip * self.t.content_len)
+            self.s.schedule()
+
+        @rule()
+        @precondition(lambda self: self.s.phase is Phase.BUFFERING)
+        def start_over(self):
+            self.restarted = True
+            self.last_idx = None
+            self.s.start_over()
+            self.s.schedule()
+
+        @invariant()
+        def verify_invariants(self):
+            s = self.s
+            if s.phase is Phase.PLAYING:
+                assert s.pieces.probe is None and not s.dts_info and s.start_ready
+            if s.pieces.next is not None:
+                for p in self.peers:
+                    for idx in p.pending:
+                        assert idx >= s.pieces.next or idx in s.pieces.extra
+            assert len(s.pieces.done) <= 600 and len(s.pieces.extra) <= 600
+
+    run_state_machine_as_test(
+        Machine,
+        settings=settings(max_examples=50, stateful_step_count=30, deadline=None),
+    )

@@ -86,12 +86,14 @@ class Listener:
                 want = cfg.vpn.port_forwarding and cfg.vpn.source
                 if not want and self.server:
                     await self.stop()
+                    renew_at = 0.0
                     log.warning("port forwarding off: not accepting incoming peers")
-                if want and time.monotonic() >= renew_at:
+                fixed = cfg.vpn.listen_port
+                moved = fixed and self.local_port != fixed
+                rebind = bool(self.server and (self.address != cfg.vpn.source or moved))
+                if want and (rebind or time.monotonic() >= renew_at):
                     try:
-                        fixed = cfg.vpn.listen_port
-                        moved = fixed and self.local_port != fixed
-                        if not self.server or self.address != cfg.vpn.source or moved:
+                        if not self.server or rebind:
                             await self.start(cfg.vpn.source)
                         public_ip, port, internal, lifetime = await asyncio.to_thread(
                             forward,

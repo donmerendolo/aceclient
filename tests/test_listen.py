@@ -61,3 +61,45 @@ def test_incoming_without_peername_closes_cleanly():
     )
     asyncio.run(listen.Listener().handle(None, writer))
     assert closed == [1]
+
+
+def test_listener_rebinds_immediately_on_source_change_and_retries_after_failure(
+    monkeypatch,
+):
+    clock, calls = [0.0], []
+    monkeypatch.setattr(cfg.vpn, "port_forwarding", True)
+    monkeypatch.setattr(cfg.vpn, "source", "10.2.0.2")
+    monkeypatch.setattr(listen.time, "monotonic", lambda: clock[0])
+
+    def forward(gateway, source, internal, public=0):
+        calls.append((clock[0], source))
+        if source == "10.2.0.9":
+            raise OSError("gateway down")
+        return "198.51.100.7", 40000, internal, 60
+
+    async def start(self, address):
+        self.server, self.address, self.local_port = True, address, 8621
+
+    real_sleep = asyncio.sleep
+
+    async def sleep(secs):
+        clock[0] += secs
+        if clock[0] == 3.0:  # hot-reload VPN source before 30 s renewal
+            cfg.vpn.source = "10.2.0.3"
+        elif clock[0] == 5.0:  # trigger a failure: must wait MAPPING_RETRY (15 s)
+            cfg.vpn.source = "10.2.0.9"
+        elif clock[0] >= 22.0:
+            raise asyncio.CancelledError
+        await real_sleep(0)
+
+    monkeypatch.setattr(listen, "forward", forward)
+    monkeypatch.setattr(listen.Listener, "start", start)
+    monkeypatch.setattr(listen.asyncio, "sleep", sleep)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(listen.Listener().run())
+    assert calls == [
+        (0.0, "10.2.0.2"),
+        (3.0, "10.2.0.3"),
+        (5.0, "10.2.0.9"),
+        (20.0, "10.2.0.9"),
+    ]

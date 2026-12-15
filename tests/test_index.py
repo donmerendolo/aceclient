@@ -18,3 +18,24 @@ def test_describe_tolerates_malformed_index_entries():
     assert (
         describe({ih.hex(): "not-a-dict"}, ih) == "not in Ace's index of live channels"
     )
+
+
+def test_fetch_skips_malformed_items_and_rejects_non_list(monkeypatch):
+    from aceclient import index
+
+    monkeypatch.setattr(index, "_data", None)
+    monkeypatch.setattr(index, "_next_fetch", 0.0)
+    monkeypatch.setattr(
+        index,
+        "http_get",
+        lambda url, timeout: (
+            b'[{"infohash": "aa"}, {"no_hash": 1}, "junk", {"infohash": 123}]'
+        ),
+    )
+    data = index.live_index()
+    assert data == {"aa": {"infohash": "aa"}}
+
+    # non-list JSON keeps previous data and backs off
+    monkeypatch.setattr(index, "_next_fetch", 0.0)
+    monkeypatch.setattr(index, "http_get", lambda url, timeout: b'{"error": "down"}')
+    assert index.live_index() == {"aa": {"infohash": "aa"}}

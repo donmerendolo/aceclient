@@ -451,13 +451,13 @@ class ConfigFile:
         while True:
             await asyncio.sleep(every)
             try:
-                st = os.stat(self.path)
+                st = await asyncio.to_thread(os.stat, self.path)
             except OSError:
                 continue  # being replaced, or gone: keep the current values
             if (st.st_mtime_ns, st.st_size) == self.stamp:
                 continue
             try:
-                apply(self.read(), started=True)
+                apply(await asyncio.to_thread(self.read), started=True)
             except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
                 log.warning(
                     "config %s not reloaded, keeping the old values: %s", self.path, e

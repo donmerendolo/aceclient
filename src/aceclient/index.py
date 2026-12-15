@@ -39,7 +39,13 @@ def _fetch():
         raw = http_get(INDEX_URL, 15)
         collect.index(raw)
         items = json.loads(raw)
-        _data = {i["infohash"]: i for i in items}
+        if not isinstance(items, list):
+            raise TypeError("expected a JSON list")
+        _data = {
+            i["infohash"]: i
+            for i in items
+            if isinstance(i, dict) and isinstance(i.get("infohash"), str)
+        }
         _next_fetch = time.monotonic() + TTL
     except Exception as e:  # noqa: BLE001 - the index is only a hint
         # keep whatever we had, and don't make every channel wait on a dead API
