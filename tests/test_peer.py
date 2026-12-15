@@ -314,3 +314,25 @@ def test_duplicate_or_unrequested_chunks_do_not_inflate_rate():
     q.request(10, chunks=[0])
     q.on_message(msg0)
     assert q.got_chunks == 1 and q.got_bytes == 4 and q.delivery_bytes == 4
+
+
+def test_duplicate_have_and_repeated_extend_and_pex_spam_are_ignored(monkeypatch):
+    from aceclient.peer import EXTEND, PEERS
+
+    p = peer()
+    nodes, pex = [], []
+    monkeypatch.setattr(collect, "node", lambda *a: nodes.append(a))
+    p.swarm.peers = SimpleNamespace(from_pex=lambda *a: pex.append(a))
+    # duplicate HAVE returns False (does not re-trigger scheduler)
+    have = bytes([HAVE]) + struct.pack(">Q", 42)
+    assert p.on_message(have) is True
+    assert p.on_message(have) is False
+    # EXTEND processed only once per peer (prevents collect.node / log spam)
+    ext = bytes([EXTEND, 0]) + bencode({b"nt": 2, b"v": 3021100})
+    p.on_message(ext)
+    p.on_message(ext)
+    assert len(nodes) == 1
+    # PEERS rate-limited per peer
+    p.on_message(bytes([PEERS]) + PEERS_MSG)
+    p.on_message(bytes([PEERS]) + PEERS_MSG)
+    assert len(pex) == 1

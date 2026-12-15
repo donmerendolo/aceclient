@@ -29,8 +29,10 @@ RATE_WINDOW = 5.0  # seconds a peer's delivery speed is measured over
 MAX_MESSAGE = 1 << 21  # bytes
 MAX_BITFIELD = 1 << 16  # pieces it may say it has (BITFIELD and HAVE)
 MIN_PING_INTERVAL = 5.0  # peers PING every ~10 s; more often is abuse
-MAX_PONG = 16 << 20  # hard cap on PONG padding regardless of declared bitrate
+MIN_PEX_INTERVAL = 15.0  # peers send PEERS ~1/min; faster is spam
+MAX_PONG = 4 << 20  # hard cap on PONG padding regardless of declared bitrate
 MAX_REQUESTS = 256  # chunk requests it may have queued with us
+MYINFO_KEYS_KEEP = (b"r", b"k")  # only MYINFO keys aceclient actually reads
 
 PROTOCOL = b"AceStreamProtocol"
 HEADER_LEN = 1 + len(PROTOCOL) + 8 + 20  # + reserved bytes and infohash
@@ -164,8 +166,9 @@ class Peer:
         )  # pending: piece -> request time
         self.writer = None
         self.kicked = False  # we hung up to reconnect: see kick()
-        self.info = {}  # its MYINFO stats; later messages only carry what changed
+        self.info = {}  # its MYINFO integer stats we use (r, k)
         self.node_type = None  # from its extended handshake (nt): 2 is the emitter
+        self.got_extend = False  # accepted its extended handshake once
         self.asked_peers = False  # sent it GET_PEERS
         self.queue = (
             collections.deque()
@@ -175,6 +178,7 @@ class Peer:
         self.origins = set()  # BROADCAST_V2 originators (and kinds) it passed on
         self.started = time.monotonic()  # connection attempt began
         self.last_ping = -MIN_PING_INTERVAL
+        self.last_pex = -MIN_PEX_INTERVAL
         self.tcp_at = None  # when the TCP connection was up
         self.since = None  # when the handshake completed
         # uploading: we choke everyone until it asks (INTERESTED) and gets a slot
@@ -323,7 +327,10 @@ class Peer:
                     if n and self.on_message(
                         await asyncio.wait_for(reader.readexactly(n), READ_TIMEOUT)
                     ):
-                        sw.schedule()
+                        if need := getattr(sw, "need_schedule", None):
+                            need()
+                        else:
+                            sw.schedule()
                     await asyncio.wait_for(self.writer.drain(), READ_TIMEOUT)
             finally:
                 keepalive.cancel()
@@ -378,14 +385,22 @@ class Peer:
         self.seen[k] += 1
         if k == MYINFO:
             if info := decode_myinfo(m):
-                self.info.update((key, v) for key, v in info.items() if len(key) == 1)
+                for key in MYINFO_KEYS_KEEP:
+                    v = info.get(key)
+                    if isinstance(v, int) and not isinstance(v, bool):
+                        self.info[key] = v
             return False
         if k == EXTEND:
+            if self.got_extend:
+                return False  # one extended handshake per peer: ignore spam
             hs = decode_extend(m)
             if hs is not None:
+                self.got_extend = True
                 # its handshake says the source's newest piece (lsp) before its first
                 # MYINFO does, and before its pieces could be taken for the live edge
-                if isinstance(hs.get(b"lsp"), int):
+                if isinstance(hs.get(b"lsp"), int) and not isinstance(
+                    hs.get(b"lsp"), bool
+                ):
                     self.info.setdefault(b"r", hs[b"lsp"])
                 v = hs.get(b"v")
                 if isinstance(v, int) and v > PEX_V5 and not self.asked_peers:
@@ -394,7 +409,9 @@ class Peer:
                     # at. Once: a repeated handshake asks nothing more
                     self.asked_peers = True
                     self.send(GET_PEERS, struct.pack(">iibbb", 1, 50, 1, 1, 0))
-                if isinstance(hs.get(b"nt"), int):
+                if isinstance(hs.get(b"nt"), int) and not isinstance(
+                    hs.get(b"nt"), bool
+                ):
                     self.node_type = hs[b"nt"]
                     collect.node(
                         self.swarm,
@@ -409,6 +426,10 @@ class Peer:
                         log.info("peer %s:%d is the emitter", *self.addr)
             return False
         if k == PEERS:
+            now = time.monotonic()
+            if now - self.last_pex < MIN_PEX_INTERVAL:
+                return False
+            self.last_pex = now
             self.swarm.peers.from_pex(self.addr, pex_peers(m[1:]))
             return False
         if k == BROADCAST_V2:
@@ -439,21 +460,15 @@ class Peer:
                     self.swarm.pieces.got_chunk
                 )
                 done = on_chunk(self, idx, chunk, m[19:], ts)
-            elif not self.asked_chunks and idx in self.pending:
-                on_chunk = getattr(self.swarm, "on_chunk", None) or (
-                    self.swarm.pieces.got_chunk
-                )
-                done = on_chunk(self, idx, chunk, m[19:], ts)
             else:
                 return False
             self.pump()
             return done
         if k == HAVE:
             idx = decode_have(m)
-            if idx is None:
+            if idx is None or idx in self.have or len(self.have) >= MAX_BITFIELD:
                 return False
-            if len(self.have) < MAX_BITFIELD:  # else a flood fills memory
-                self.have.add(idx)
+            self.have.add(idx)
         elif k == LOST:  # never ask for these again; drop any request already out
             for i in range(1, len(m) - 7, 8):
                 (idx,) = struct.unpack(">Q", m[i : i + 8])
@@ -505,11 +520,14 @@ class Peer:
             # requests than real peers make would just have us upload for nothing.
             _seq, size = struct.unpack(">II", m[1:9])
             log.debug("PING from %s:%d asks for %d bytes", *self.addr, size)
-            if size > min(max(8 * self.swarm.t.bitrate, 1 << 20), MAX_PONG):
+            if size > min(max(4 * self.swarm.t.bitrate, 1 << 20), MAX_PONG):
                 raise ConnectionError(f"absurd PING size {size}")
             now = time.monotonic()
             if now - self.last_ping < MIN_PING_INTERVAL:
                 raise ConnectionError("PINGs too often")
+            w = self.writer
+            if w is not None and w.transport.get_write_buffer_size() >= 1 << 20:
+                raise ConnectionError("PING while write buffer is full")
             self.last_ping = now
             self.send(PONG, m[1:9] + bytes(size))
             return False

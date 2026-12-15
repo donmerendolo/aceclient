@@ -65,12 +65,12 @@ def test_only_pieces_asked_for_and_signed_set_the_pace():
     s, p = swarm_with_peer()
     p.on_message(chunk_msg(7, 0, 1e9))  # nobody asked it for piece 7
     assert s.pace.made == {}
-    p.pending[7] = time.monotonic()
+    p.request(7)
     for c in range(3):
         p.on_message(chunk_msg(7, c, 1e9 + 1))
     assert s.pace.made == {7: 1e9 + 1}
     bad, q = swarm_with_peer(verify=False)
-    q.pending[8] = time.monotonic()
+    q.request(8)
     for c in range(3):
         q.on_message(chunk_msg(8, c, 1e9))
     assert bad.pace.made == {}
@@ -451,7 +451,7 @@ def test_the_pace_is_kept_for_collect_when_first_measured(monkeypatch):
     monkeypatch.setattr(collect, "pace", lambda t, secs, why: kept.append((secs, why)))
     _, p = swarm_with_peer()
     for idx, ts in ((7, 1e9), (9, 1e9 + 3)):  # 2 pieces, 3 s: 1.5 s each
-        p.pending[idx] = time.monotonic()
+        p.request(idx)
         for c in range(3):
             p.on_message(chunk_msg(idx, c, ts))
     assert kept == [(1.5, "first")]

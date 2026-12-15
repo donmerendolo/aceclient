@@ -3,6 +3,7 @@ dialling them, retrying the silent ones less and less, and remembering the good.
 
 import asyncio
 import concurrent.futures
+import contextlib
 import contextvars
 import ipaddress
 import json
@@ -12,7 +13,7 @@ import string
 import time
 
 from . import collect
-from .config import cfg, state_path
+from .config import backoff, cfg, state_path
 from .listen import listener
 from .net import addr_of, hostport
 from .peer import Closed, Duplicate
@@ -32,12 +33,9 @@ RETRY_AFTER = 30.0  # wait before retrying a peer that failed, doubled each time
 MAX_RETRY_WAIT = 600.0  # up to this
 
 MAX_PEXED = 1000  # peers known through PEX at most: they come from anyone
+MAX_KNOWN = 4096  # total known peers per channel (trackers + PEX)
+MAX_ANNOUNCE_PEERS = 500  # peers taken from one tracker announce
 BAN = 600.0  # seconds a peer that sent bad data is kept away (the engine: 300-600)
-# Cloudflare's (ARIN: CLOUDFLARENET) but not its published CDN ranges: WARP's
-# exits, which take no incoming connections. In the first [collect] database
-# (Dec 2026), 634 attempts to them and none answered; they did connect to us.
-# Tried last, not left out: one database is not proof
-WARP = ipaddress.ip_network("104.28.0.0/16")
 
 _announce_pool = None
 
@@ -63,15 +61,20 @@ def good_peers():
         if path := state_path("peers.json"):
             try:
                 with open(path, encoding="utf-8") as f:
-                    _good_peers = json.load(f)
+                    loaded = json.load(f)
+                if not isinstance(loaded, dict):
+                    raise TypeError("expected a JSON object")
+                _good_peers = loaded
             except FileNotFoundError:
                 pass
-            except (OSError, ValueError) as e:
+            except (OSError, ValueError, TypeError) as e:
                 log.warning("ignoring %s: %r", path, e)
     return _good_peers
 
 
 def behind_warp(addr):
+    # Cloudflare's WARP exits (104.28.0.0/16) don't accept incoming connections;
+    # tried last, not left out
     return addr[0].startswith("104.28.")
 
 
@@ -95,7 +98,11 @@ class Connections:
         self.rejoin = {}  # addr -> until when to retry it often (we hung up on it)
         self.banned = {}  # IP -> until when it is kept away (it sent bad data)
         remembered = good_peers().get(t.infohash.hex(), [])
-        self.known = set(peers) | {addr_of(a) for a in remembered if isinstance(a, str)}
+        self.known = set(peers)
+        for a in remembered if isinstance(remembered, list) else ():
+            if isinstance(a, str):
+                with contextlib.suppress(ValueError):
+                    self.known.add(addr_of(a))
         self.connected = {}  # addr -> Peer, connecting or connected
         self.failed = {}  # addr -> when it last failed
         self.rounds = 0  # completed tracker rounds
@@ -114,6 +121,9 @@ class Connections:
     def dial(self, now):
         """Connect to known peers not connected, within the limits, leaving the
         ones that failed lately alone for a while."""
+        for table in (self.banned, self.rejoin):
+            for k in [k for k, until in table.items() if now >= until]:
+                del table[k]
         idle = [
             a
             for a in self.known - set(self.connected)
@@ -253,8 +263,7 @@ class Connections:
         hung up on to reconnect are retried every few seconds for a while."""
         if time.monotonic() < self.rejoin.get(addr, 0):
             return REJOIN_EVERY
-        n = self.fails.get(addr, 1)
-        return min(RETRY_AFTER * 2 ** min(n - 1, 20), MAX_RETRY_WAIT)
+        return backoff(self.fails.get(addr, 1), RETRY_AFTER, MAX_RETRY_WAIT)
 
     def from_pex(self, sender, peers):
         """The peers another peer is connected to (PEERS). Filtered as a tracker's
@@ -268,7 +277,11 @@ class Connections:
         new = [
             a for a in dict.fromkeys(addrs) if a not in self.known and not self.is_us(a)
         ]
-        new = new[: max(0, MAX_PEXED - len(self.pexed))]
+        new = new[
+            : min(
+                max(0, MAX_PEXED - len(self.pexed)), max(0, MAX_KNOWN - len(self.known))
+            )
+        ]
         self.known.update(new)
         self.pexed.update(new)
         if new:
@@ -295,13 +308,17 @@ class Connections:
             return None
         collect.announce(self.t.infohash, url, time.monotonic() - start, raw)
         log.debug("%s: %d peers", url, len(peers))
-        peers = [a for a in peers if not self.is_us(a)]
-        self.known.update(peers)
+        peers = [a for a in peers[:MAX_ANNOUNCE_PEERS] if not self.is_us(a)]
+        room = max(0, MAX_KNOWN - len(self.known))
+        if room:
+            self.known.update(
+                [a for a in dict.fromkeys(peers) if a not in self.known][:room]
+            )
         return peers
 
     async def trackers(self):
         while True:
-            urls = dict.fromkeys(self.t.trackers + cfg.trackers.extra)
+            urls = self.t.all_trackers(cfg.trackers.extra)
             # all trackers at once: a dead one delays nobody
             before = len(self.known)
             got = await asyncio.gather(*(self.announce(u) for u in urls))

@@ -171,6 +171,25 @@ class Swarm:
         self.start_live = True  # the start was placed by peers at the live edge
         self.made_out = None  # when the source made the last piece that went out
         self.stats_at, self.stats_from = self.opened_at, (None, 0)  # (edge, written)
+        self._schedule_handle = None
+
+    def need_schedule(self):
+        """Coalesce schedule() calls triggered by a burst of wire messages."""
+        if self._schedule_handle is not None:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            self.schedule()
+            return
+        self._schedule_handle = loop.call_soon(self._run_scheduled)
+
+    def _run_scheduled(self):
+        self._schedule_handle = None
+        try:
+            self.schedule()
+        except Exception:
+            log.exception("scheduler error")
 
     def handshake(self, peer_ip):
         """Extended handshake, as the official engine (3.2.11) sends it as a downloader.
@@ -205,7 +224,7 @@ class Swarm:
                 pass
         raw = bencode(d)
         signature = self.node_key.sign(hashlib.sha256(raw).digest())
-        return raw.replace(bencode(placeholder), bencode(signature))
+        return raw.replace(bencode(placeholder), bencode(signature), 1)
 
     def own_stats(self):
         """What we tell peers about ourselves: in the handshake (EXTEND "mi", by
@@ -611,6 +630,9 @@ class Swarm:
             self.log_peers(now)
             raise
         finally:
+            if self._schedule_handle is not None:
+                self._schedule_handle.cancel()
+                self._schedule_handle = None
             if self.pace.piece_secs:
                 collect.pace(self.t, self.pace.piece_secs, "closed")
             self.peers.remember()

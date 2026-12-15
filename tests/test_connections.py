@@ -129,3 +129,26 @@ def test_accept_without_peername_is_refused():
     s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
     writer = SimpleNamespace(get_extra_info=lambda k: None)
     assert s.accept(None, writer, b"") is False
+
+
+def test_corrupted_non_dict_peers_json_is_ignored(monkeypatch, tmp_path):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(connections, "_good_peers", None)
+    (tmp_path / "peers.json").write_text("[]", encoding="utf-8")
+    assert connections.good_peers() == {}
+    s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
+    assert s.known == set()
+
+
+def test_known_peers_from_trackers_are_capped(monkeypatch):
+    monkeypatch.setattr(connections, "MAX_KNOWN", 5)
+    s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
+    monkeypatch.setattr(
+        connections,
+        "announce",
+        lambda *a: [(f"8.8.8.{i}", 8621) for i in range(1, 20)],
+    )
+    import asyncio
+
+    asyncio.run(s.announce("http://t.example/announce"))
+    assert len(s.known) == 5
