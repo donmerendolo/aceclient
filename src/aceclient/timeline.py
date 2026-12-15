@@ -4,6 +4,7 @@ import collections
 import hashlib
 
 from .ts import (
+    MAX_FRAME_STEP,
     PACKET,
     PUSI,
     TICKS,
@@ -464,14 +465,14 @@ class Timeline:
             else:
                 d = ahead(dts, self.top)
                 self.dropping = None  # it never reached its cut: see feed
-                if d < 0:  # frames never sent, back: a new stretch
+                if d < -MAX_FRAME_STEP:  # frames never sent, back: a new stretch
                     events.append(("back", d / TICKS))
                     self.top = dts
                 elif d > self.gap:  # past where it was, by more: frames went missing
                     # after skipping the repeat's pieces: maybe more than its rest
                     events.append(("overshot", d / TICKS))
                     self.top = dts
-                # else past where the stream was: go on
+                # else past where the stream was (or B-frame reordering): go on
         elif self.top is not None:
             d = ahead(dts, self.top)
             if isinstance(whole, tuple) and whole[0] == "remux":
@@ -521,11 +522,15 @@ class Timeline:
                 events.append(("repeat shown", back / TICKS))
             elif d < 0:
                 if not (self.was_sent(pts, start) and whole is True):
-                    events.append(("back", d / TICKS))
-                    self.breaks.append(end)
-                    if self.cut is None:  # where the stream was cut: see feed
-                        self.cut = (end, None)
-                        self.last_back = (self.peak, end, self.sent)
+                    # small backward steps without a matching frame are B-frame
+                    # PTS reordering when a muxer omits DTS, not a clock reset
+                    if d < -MAX_FRAME_STEP:
+                        events.append(("back", d / TICKS))
+                        self.breaks.append(end)
+                        if self.cut is None:  # where the stream was cut: see feed
+                            self.cut = (end, None)
+                            self.last_back = (self.peak, end, self.sent)
+                        self.top = dts
                 elif self.skip_repeats and self.skip_ahead(
                     -d / TICKS, self.ends(pts, end, into)
                 ):
@@ -535,7 +540,7 @@ class Timeline:
                 else:
                     events.append(("repeat shown", -d / TICKS))
                     self.breaks.append(end)
-                self.top = dts
+                    self.top = dts
             elif d > self.gap:
                 events.append(("ahead", d / TICKS))
                 # mark where video resumes, not at `end`: audio between frames

@@ -540,3 +540,17 @@ def test_repeat_started_before_channel_open_marks_discontinuity_on_resume():
     marked = m.feed(out, breaks, t.pids)
     # The resumed video starts with a discontinuity marker for VIDEO_PID
     assert marked.endswith(marker(VIDEO_PID, 15) + resumed)
+
+
+def test_bframe_pts_reordering_without_dts_does_not_trigger_back_or_breaks():
+    # A muxer that emits B-frames with PTS only (no DTS): timestamps step back
+    # by 40..200 ms every GOP. Must pass through cleanly with no "back" events
+    # and no discontinuity breaks.
+    t = Timeline()
+    pts_order = [10.00, 10.12, 10.04, 10.08, 10.24, 10.16, 10.20, 10.36, 10.28, 10.32]
+    stream = PAT + PMT + b"".join(pes_with_pts(p) + P_SLICE for p in pts_order)
+    out, events = t.feed(stream)
+    assert out == stream
+    assert events == []
+    assert t.take_breaks() == []
+    assert t.cut is None
