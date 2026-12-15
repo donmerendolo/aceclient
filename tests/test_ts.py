@@ -432,3 +432,24 @@ def test_a_repeat_that_stops_short_of_its_cut_is_marked_where_it_ends():
     out, events = t.feed(repeat + new)
     assert [e for e, _ in events] == ["repeat"]
     assert m.feed(out, t.breaks, t.pids) == marker(VIDEO_PID, 15) + new
+
+
+def test_keyframe_finder_handles_short_pes_payloads():
+    short3 = (
+        bytes([0x47, 0x41, 0x00, 0x30, 180, 0x00]) + b"\xff" * 179 + b"\x00\x00\x01"
+    )
+    short6 = (
+        bytes([0x47, 0x41, 0x00, 0x30, 177, 0x00])
+        + b"\xff" * 176
+        + b"\x00\x00\x01\xe0\x00\x00"
+    )
+    f = KeyframeFinder()
+    assert f.feed(PAT + PMT + short3 + short6) is None
+    assert f.feed(IDR) is not None
+
+
+def test_marker_handles_short_trailing_bytes():
+    m = Marker()
+    assert m.feed(bytes([0x47, 0x01, 0x00, 0x20]), [0], {0x100}) == bytes(
+        [0x47, 0x01, 0x00, 0x20]
+    )

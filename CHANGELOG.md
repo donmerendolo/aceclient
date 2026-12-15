@@ -25,6 +25,11 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Un emisor que reenvía el mismo trozo dos veces seguidas: la segunda copia se descargaba entera para tirarla (un parón mientras tanto). Ahora también se saltan sus piezas.
 - En `/status`, desplazar el log con clic en la rueda se cortaba a cada refresco, y lo que se estaba mirando saltaba cuando un canal de más arriba ganaba o perdía peers. Ahora el refresco cambia las tarjetas en su sitio en vez de rehacerlas.
 - El `/status` y el log podían decir que el canal iba por delante del directo (`-85s behind the live edge`) mientras esperaba una pieza que el emisor aún no había hecho. Ahora dice 0 s.
+- Cuando un peer respondía `LOST` a una pieza que ya se le había pedido, la pieza seguía reservada a ese peer hasta agotarse el plazo de 10 s en vez de pedirse enseguida a otro.
+- Una redirección HTTP desde una lista M3U remota hacia una dirección local o de la LAN podía saltarse `vpn.source`. Ahora todas las redirecciones salen siempre por la VPN.
+- Un peer malformado o colgado a mitad de un mensaje (o anunciando números de pieza extremos o un `BITFIELD` gigante durante las sondas de `[collect]`) podía bloquear el bucle de eventos, consumir memoria de más o retener una plaza de peer para siempre.
+- En servidores abiertos durante días, la espera exponencial de reintentos de peers o de resolución de ids podía fallar con `OverflowError` al superar un millar de fallos seguidos.
+- Las sondas de `[collect]` pedían la pieza antes de que el peer dejara descargar (`UNCHOKE`), pudiendo dar por muerto un canal que sí respondía.
 
 ## [0.5.0] - 2026-12-12
 

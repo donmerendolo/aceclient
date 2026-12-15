@@ -131,7 +131,7 @@ class Output:
             return
         now = time.monotonic()
         self.recent.append((now, data))
-        while now - self.recent[0][0] > cfg.stream.start_behind:
+        while self.recent and now - self.recent[0][0] > cfg.stream.start_behind:
             self.recent.popleft()
         for q, read_at in list(self.queues.items()):
             # a viewer may fall behind for a while (players pause reading when they
@@ -149,7 +149,7 @@ class Output:
             if (at := f.feed(data)) is None and len(f.buf) <= MAX_START_BYTES:
                 return
             data, self.rec_start = (
-                f.buf[at if at is not None else f.first_sync() or 0 :],
+                bytes(f.buf[at if at is not None else f.first_sync() or 0 :]),
                 None,
             )
         if data:
@@ -205,10 +205,10 @@ class Output:
             except TimeoutError:
                 data = b""
             if (start := finder.feed(data)) is not None:
-                return finder.buf[start:]
+                return bytes(finder.buf[start:])
             if time.monotonic() >= deadline:
                 if (start := finder.first_sync()) is not None:
-                    return finder.buf[start:]
+                    return bytes(finder.buf[start:])
                 deadline = None  # no TS sync yet either: keep reading
             if len(finder.buf) > MAX_START_BYTES:
                 raise ValueError("no MPEG-TS sync in stream")

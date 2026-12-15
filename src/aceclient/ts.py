@@ -8,10 +8,12 @@ learns the programs (PAT, then PMT) before the frame itself.
 
 import collections
 import hashlib
+import re
 
 PACKET = 188
 NULL_PID = 0x1FFF
 H264, HEVC, MPEG2 = 0x1B, 0x24, (0x01, 0x02)  # PMT stream types
+PUSI = re.compile(rb"[\x40-\x7f\xc0-\xff]")  # TS header byte 1 with PUSI bit set
 
 
 def sync_offset(buf, start=0):
@@ -71,7 +73,7 @@ class KeyframeFinder:
     """Fed the stream as it comes; says where a viewer should start."""
 
     def __init__(self):
-        self.buf = b""
+        self.buf = bytearray()
         self.pos = None  # next packet to look at
         self.pmts = set()  # PMT PIDs, from the PAT
         self.video = {}  # video PID -> stream type, from the PMT
@@ -84,23 +86,24 @@ class KeyframeFinder:
     def feed(self, data):
         """Add data; returns where to start, or None until a keyframe shows up.
         A stream with no video starts at its first packet."""
-        self.buf += data
+        self.buf.extend(data)
         buf = self.buf
+        n = len(buf)
         if self.pos is None:
             self.pos = sync_offset(buf)
             if self.pos is None:
                 return None
         i = self.pos
-        while i + PACKET <= len(buf):
+        while i + PACKET <= n:
             if buf[i] != 0x47:  # lost sync: find it again
                 j = sync_offset(buf, i)
                 if j is None:
                     break
                 i = j
-            pkt = buf[i : i + PACKET]
-            pid = (pkt[1] & 0x1F) << 8 | pkt[2]
-            if pkt[1] & 0x40:  # a PES or section starts here
-                pl, rai = payload(pkt)
+            b1 = buf[i + 1]
+            if b1 & 0x40:  # a PES or section starts here
+                pid = (b1 & 0x1F) << 8 | buf[i + 2]
+                pl, rai = payload(buf[i : i + PACKET])
                 if pid == 0:
                     self.last_pat = i
                     self.read_pat(section(pl))
@@ -109,7 +112,11 @@ class KeyframeFinder:
                     if self.programs_seen and not self.video:
                         return self.first_sync()
                 elif pid in self.video and self.last_pat is not None:
-                    pes = pl[:3] == b"\x00\x00\x01" and 0xE0 <= pl[3] <= 0xEF
+                    pes = (
+                        len(pl) >= 9
+                        and pl[:3] == b"\x00\x00\x01"
+                        and 0xE0 <= pl[3] <= 0xEF
+                    )
                     if pes and (rai or is_keyframe(pl[9 + pl[8] :], self.video[pid])):
                         return self.last_pat
             i += PACKET
@@ -277,7 +284,7 @@ class Timeline:
         self.finder = None  # after a jump: looking for a keyframe to go on from
         self.whole = {}  # PTS -> sha1 of that frame as it went out, start to end
         self.unhashed = collections.deque()  # (where, PTS) of frames not hashed yet
-        self.out_tail = b""  # what went out since the first of them
+        self.out_tail = bytearray()  # what went out since the first of them
         self.out_tail_at = 0  # where that starts
         self.pids = set()  # every PID seen: the ones a break is marked on
         # where what goes out doesn't follow what went before (bytes passed on
@@ -296,99 +303,175 @@ class Timeline:
                 if len(self.finder.buf) <= self.jump_wait:
                     return b"", []
                 start = self.finder.first_sync() or 0  # no keyframe: go on as is
-            data, self.finder = self.finder.buf[start:], None
-        buf = self.rest + data
+            data, self.finder = bytes(self.finder.buf[start:]), None
+        buf = self.rest + data if self.rest else data
+        n = len(buf)
         i, piece = 0, len(self.rest)  # where this piece's data starts in buf
         if not self.synced:
             i = sync_offset(buf)
             if i is None:  # not yet: hold a little, in case a packet starts there
                 self.rest = buf[-2 * PACKET :]
-                self.offset += max(0, len(buf) - 2 * PACKET)
+                self.offset += max(0, n - 2 * PACKET)
                 return buf[: -2 * PACKET], []
             self.synced = True
-        out, kept_from, events, hold = [], i, [], None
+        out, out_len, kept_from, events, hold = [], 0, i, [], None
         # where the frame starting now began: right after the last packet of the
         # frame before (its PAT, PMT and audio come before its video starts), so
         # a repeat is cut out whole, and what goes on starts whole
         frame_from = i
         # events and audio state then: the audio of a repeat's first frame comes
         # before its video, and is the repeat's, so not compared with the stream
-        mark, apart_then = len(events), self.av_apart
-        resume = self.find_end(self.carry + buf, 0, len(self.carry))
-        while i + PACKET <= len(buf):
+        mark, apart_then = 0, self.av_apart
+        resume = (
+            self.find_end(self.carry + buf, 0, len(self.carry))
+            if self.dropping is not None and self.splice
+            else None
+        )
+        pids_add = self.pids.add
+        last_pid = -1
+        vpid = self.pid
+
+        def on_pusi(pos, nxt, pid):
+            nonlocal vpid, hold, kept_from, out_len, resume
+            cut = frame_from
+            found = pes_start(payload(buf[pos:nxt])[0])
+            was = self.dropping
+            if found and is_video(found[0]) and vpid in (None, pid):
+                self.pid = vpid = pid
+                whole = self.whole_frame(found, buf, pos)
+                if whole is None:  # maybe a repeat: wait for all of its frame
+                    hold = frame_from
+                    return
+                # where buf's bytes go out, if they do: buf[x] at at + x
+                at = self.offset + out_len - kept_from
+                events.extend(
+                    self.frame(
+                        *found[1:],
+                        at + pos,
+                        at + max(kept_from, cut),
+                        pos - piece,
+                        whole,
+                    )
+                )
+                if self.cut is not None and self.cut[1] is None:  # just went back
+                    before = self.tail + b"".join(out) + buf[kept_from:cut]
+                    self.cut = (self.cut[0], before[-TAIL:])
+                if was is None and self.dropping is not None:
+                    chunk = buf[kept_from : max(kept_from, cut)]
+                    out.append(chunk)
+                    out_len += len(chunk)
+                    tail = self.cut_tail or (self.tail + b"".join(out))[-TAIL:]
+                    self.cut_tail = None
+                    self.splice = tail if len(tail) == TAIL else None
+                    resume = self.find_end(buf, max(kept_from, cut))
+                    events[mark:-1] = [
+                        e for e in events[mark:-1] if e[0] not in AV_EVENTS
+                    ]
+                    self.av_apart = apart_then
+                elif was is not None and self.dropping is None:
+                    kept_from = cut  # what goes out next doesn't follow
+                    self.breaks.append(self.offset + out_len)
+                    self.splice, resume = None, None
+            elif found and is_audio(found[0]) and self.apid in (None, pid):
+                self.apid = pid
+                events.extend(self.sound(found[1]))
+
+        # Fast path: cleanly synced buffer while not dropping a repeat. Scan sync
+        # bytes and PUSI flags at C speed instead of iterating every 188 B packet
+        # in Python; fall through to the packet loop if a repeat starts or sync
+        # is broken.
+        if self.dropping is None and i + PACKET <= n:
+            syncs = buf[i:n:PACKET]
+            if syncs.count(0x47) == len(syncs):
+                end = i + ((n - i) // PACKET) * PACKET
+                b1s = buf[i + 1 : end : PACKET]
+                b2s = buf[i + 2 : end : PACKET]
+                prev_k, done_k = 0, len(b1s)
+                for m in PUSI.finditer(b1s):
+                    k = m.start()
+                    if vpid is not None:
+                        vhi, vlo = vpid >> 8, vpid & 0xFF
+                        for j in range(k - 1, prev_k - 1, -1):
+                            if (b1s[j] & 0x1F) == vhi and b2s[j] == vlo:
+                                frame_from = i + (j + 1) * PACKET
+                                mark, apart_then = len(events), self.av_apart
+                                break
+                    pos = i + k * PACKET
+                    nxt = pos + PACKET
+                    pid = (b1s[k] & 0x1F) << 8 | b2s[k]
+                    on_pusi(pos, nxt, pid)
+                    if hold is not None:
+                        done_k = k + 1
+                        break
+                    if pid == vpid:
+                        frame_from = nxt
+                        mark, apart_then = len(events), self.av_apart
+                    prev_k = k + 1
+                    if self.dropping is not None:
+                        done_k = k + 1
+                        i = nxt
+                        break
+                else:
+                    i = end
+                self.pids.update(
+                    (a & 0x1F) << 8 | b
+                    for a, b in set(zip(b1s[:done_k], b2s[:done_k], strict=True))
+                )
+
+        while hold is None and (nxt := i + PACKET) <= n:
             if resume is not None and i >= resume:  # the repeat reached the tail
                 i = kept_from = frame_from = resume
                 self.dropping, self.splice, resume = None, None, None
                 continue
             # lost sync: find it again; the packet before the break was cut short
             # (an emitter stopping mid-packet, say), so it is left out too
-            if buf[i] != 0x47 or (i + PACKET < len(buf) and buf[i + PACKET] != 0x47):
+            if buf[i] != 0x47 or (nxt < n and buf[nxt] != 0x47):
                 if (j := sync_offset(buf, i + 1)) is None:
                     break
                 if self.dropping is None:
-                    out.append(buf[kept_from:i])
+                    chunk = buf[kept_from:i]
+                    out.append(chunk)
+                    out_len += len(chunk)
                 i = kept_from = frame_from = j
                 continue
-            pid = (buf[i + 1] & 0x1F) << 8 | buf[i + 2]
-            self.pids.add(pid)
-            cut = frame_from
-            if buf[i + 1] & 0x40:  # a PES starts here
-                found = pes_start(payload(buf[i : i + PACKET])[0])
-                was = self.dropping
-                if found and is_video(found[0]) and self.pid in (None, pid):
-                    self.pid = pid
-                    whole = self.whole_frame(found, buf, i)
-                    if whole is None:  # maybe a repeat: wait for all of its frame
-                        hold = frame_from
-                        break
-                    # where buf's bytes go out, if they do: buf[x] at at + x
-                    at = self.offset + sum(map(len, out)) - kept_from
-                    events += self.frame(
-                        *found[1:], at + i, at + max(kept_from, cut), i - piece, whole
-                    )
-                    if self.cut is not None and self.cut[1] is None:  # just went back
-                        before = self.tail + b"".join(out) + buf[kept_from:cut]
-                        self.cut = (self.cut[0], before[-TAIL:])
-                    if was is None and self.dropping is not None:
-                        out.append(buf[kept_from : max(kept_from, cut)])
-                        tail = self.cut_tail or (self.tail + b"".join(out))[-TAIL:]
-                        self.cut_tail = None
-                        self.splice = tail if len(tail) == TAIL else None
-                        resume = self.find_end(buf, max(kept_from, cut))
-                        events[mark:-1] = [
-                            e for e in events[mark:-1] if e[0] not in AV_EVENTS
-                        ]
-                        self.av_apart = apart_then
-                    elif was is not None and self.dropping is None:
-                        kept_from = cut  # what goes out next doesn't follow
-                        self.breaks.append(self.offset + sum(map(len, out)))
-                        self.splice, resume = None, None
-                elif found and is_audio(found[0]) and self.apid in (None, pid):
-                    self.apid = pid
-                    events += self.sound(found[1])
-            if pid == self.pid:
-                frame_from = i + PACKET
+            b1 = buf[i + 1]
+            pid = (b1 & 0x1F) << 8 | buf[i + 2]
+            if pid != last_pid:
+                last_pid = pid
+                pids_add(pid)
+            if b1 & 0x40:  # a PES starts here
+                on_pusi(i, nxt, pid)
+                if hold is not None:
+                    break
+            if pid == vpid:
+                frame_from = nxt
                 mark, apart_then = len(events), self.av_apart
-            i += PACKET
+            i = nxt
         if hold is not None:  # what is held goes through again with more data
             i = hold
         if self.dropping is None:
             out.append(buf[kept_from:i])
         # sync lost for good: pass the rest on as is
-        if hold is None and i + PACKET <= len(buf):
+        if hold is None and i + PACKET <= n:
             # all but the last two packets' worth, held back in case sync is found
             # there; none of it when that is all there is (sent once, not again)
-            end = max(i, len(buf) - 2 * PACKET)
+            end = max(i, n - 2 * PACKET)
             if self.dropping is None:
                 out.append(buf[i:end])
             i = end
         self.rest = buf[i:]
         if self.dropping is not None and self.splice:
-            self.carry = (self.carry + buf[:i])[1 - TAIL :]
+            if i >= TAIL - 1:
+                self.carry = buf[i - (TAIL - 1) : i]
+            elif i:
+                self.carry = (self.carry + buf[:i])[1 - TAIL :]
         else:
             self.splice, self.carry = None, b""
-        sent = b"".join(out)
-        self.tail = (self.tail + sent)[-TAIL:]
+        sent = out[0] if len(out) == 1 else b"".join(out)
+        if len(sent) >= TAIL:
+            self.tail = sent[-TAIL:]
+        elif sent:
+            self.tail = (self.tail + sent)[-TAIL:]
         self.hash_frames(sent)
         self.offset += len(sent)
         return sent, events
@@ -405,7 +488,7 @@ class Timeline:
         self.dropping, self.splice, self.carry = None, None, b""
         self.cut = None
         self.unhashed.clear()  # what went out before doesn't go on into what comes
-        self.out_tail = b""
+        self.out_tail.clear()
 
     def landing(self, data):
         """Before the piece a skipped repeat landed on goes out: None if the stream
@@ -581,23 +664,26 @@ class Timeline:
         """Hash the frames that went out whole by now, each from its start to the
         next one's, as they went out: what a repeat of them must be."""
         if not self.unhashed:
-            self.out_tail, self.out_tail_at = b"", self.offset + len(sent)
+            self.out_tail.clear()
+            self.out_tail_at = self.offset + len(sent)
             return
-        self.out_tail += sent
-        while len(self.unhashed) >= 2:
-            (a, pts), (b, _) = self.unhashed[0], self.unhashed[1]
-            entry = self.seen.get(pts)
-            if entry and entry[2] == a and a >= self.out_tail_at:
-                frame = self.out_tail[a - self.out_tail_at : b - self.out_tail_at]
-                self.whole[pts] = hashlib.sha1(frame).digest()
-            self.unhashed.popleft()
+        self.out_tail.extend(sent)
+        with memoryview(self.out_tail) as mv:
+            while len(self.unhashed) >= 2:
+                (a, pts), (b, _) = self.unhashed[0], self.unhashed[1]
+                entry = self.seen.get(pts)
+                if entry and entry[2] == a and a >= self.out_tail_at:
+                    with mv[a - self.out_tail_at : b - self.out_tail_at] as frame:
+                        self.whole[pts] = hashlib.sha1(frame).digest()
+                self.unhashed.popleft()
         a = self.unhashed[0][0]
         if a - self.out_tail_at > 0:
-            self.out_tail = self.out_tail[a - self.out_tail_at :]
+            del self.out_tail[: a - self.out_tail_at]
             self.out_tail_at = a
         if len(self.out_tail) > MAX_FRAME:  # too big to keep: not told by
             self.unhashed.popleft()
-            self.out_tail, self.out_tail_at = b"", self.offset + len(sent)
+            self.out_tail.clear()
+            self.out_tail_at = self.offset + len(sent)
 
 
 def marker(pid, cc):
@@ -641,7 +727,7 @@ class Marker:
             if self.pending is None:
                 break
             i = self.at - base
-            if i + 4 > len(data):
+            if i + 6 > len(data):
                 break  # its header comes with the next data
             # shortcut: a header split between two feeds ends the marking; what
             # Timeline passes on ends on a packet boundary, so it doesn't happen
