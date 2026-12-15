@@ -412,3 +412,65 @@ def test_evicting_an_active_session_stops_its_readers(monkeypatch):
     second = srv.session_for(CID, IH.hex(), "b")
     assert second.id in srv.sessions and first.id not in srv.sessions
     assert reader.stopped.is_set()
+
+
+def test_empty_pid_requests_do_not_share_a_session():
+    srv = server.Server()
+    s1 = srv.session_for(CID, IH.hex(), "")
+    s2 = srv.session_for(CID, IH.hex(), "")
+    assert s1 is not s2 and s1.id != s2.id
+
+
+def test_schedule_reap_resets_idle_timer_per_channel(monkeypatch):
+    monkeypatch.setattr(cfg.server, "idle_close", 0.05)
+
+    async def run():
+        srv = server.Server()
+        srv.schedule_reap(CID)
+        first = srv.reapers[CID]
+        srv.schedule_reap(CID)
+        second = srv.reapers[CID]
+        await asyncio.sleep(0)
+        assert first.cancelled() and second is not first
+        second.cancel()
+        await asyncio.gather(first, second, return_exceptions=True)
+
+    asyncio.run(run())
+
+
+def test_invalid_host_header_and_ipv4_mapped_trusted_proxy(monkeypatch):
+    monkeypatch.setattr(cfg.server, "trusted_proxies", ["127.0.0.1"])
+
+    async def run():
+        reader = asyncio.StreamReader()
+        reader.feed_data(
+            b"GET /ace/getstream?id="
+            + CID.encode()
+            + b" HTTP/1.1\r\n"
+            + b"Host: evil.example@bad/path\r\n"
+            + b"X-Forwarded-For: 203.0.113.9\r\n"
+            + b"X-Forwarded-Proto: https\r\n\r\n"
+        )
+        reader.feed_eof()
+        writer = SimpleNamespace(get_extra_info=lambda k: ("::ffff:127.0.0.1", 50000))
+        req = server.Request(reader, writer)
+        await req.head()
+        return req
+
+    req = asyncio.run(run())
+    assert req.host is None
+    assert req.scheme == "https" and req.client == "203.0.113.9 (via 127.0.0.1)"
+
+
+def test_connection_limit_rejects_excess_clients(monkeypatch):
+    monkeypatch.setattr(server, "MAX_CONNECTIONS", 1)
+
+    async def run():
+        srv = server.Server()
+        srv.connections = 1
+        closed = []
+        writer = SimpleNamespace(close=lambda: closed.append(True))
+        await srv.handle(None, writer)
+        assert closed == [True] and srv.connections == 1
+
+    asyncio.run(run())

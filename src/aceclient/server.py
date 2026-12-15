@@ -15,19 +15,40 @@ import urllib.parse
 from . import status
 from .channel import Channel
 from .config import cfg
+from .net import hostport
+from .pace import rate
 from .playlist import playlist
 from .swarm import ChannelDead, Phase
-from .transport import content_id
+from .transport import CID_RE, content_id
 
 log = logging.getLogger("ace")
 
 STATUS_PATHS = ("/status", "/status.json", "/status/status.json")
 HEAD_TIMEOUT = 10.0  # seconds a client has to send its request line and headers
+WRITE_TIMEOUT = 30.0  # seconds a write drain may block on a stalled TCP client
+MAX_CONNECTIONS = 128  # concurrent HTTP connections accepted at most
 OK_VIDEO = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
 MAX_SESSIONS = 256  # sessions kept; past it, the oldest one nobody reads goes
 MAX_PID = 64  # characters of a pid
 LIVE_WITHIN = 20  # seconds behind the live edge still counted as live (livepos)
 SESSION_PATH = re.compile(r"/ace/(r|stat|cmd)/([0-9a-f]{40})/([0-9a-f]{32})/?")
+HOST_RE = re.compile(r"^[A-Za-z0-9._-]+(:\d{1,5})?$|^\[[0-9a-fA-F:]+\](:\d{1,5})?$")
+
+
+def _norm_ip(text):
+    try:
+        ip = ipaddress.ip_address(text)
+    except ValueError:
+        return None
+    return getattr(ip, "ipv4_mapped", None) or ip
+
+
+def _ready_channel(task, alive=False):
+    """Return the Channel of a finished open-task without error, else None."""
+    if not task or not task.done() or task.cancelled() or task.exception():
+        return None
+    chan = task.result()
+    return None if alive and chan.task.done() else chan
 
 
 class Session:
@@ -47,8 +68,8 @@ class Request:
     def __init__(self, reader, writer):
         self.reader, self.writer = reader, writer
         peername = writer.get_extra_info("peername")
-        host, port = peername[:2] if peername else ("?", 0)
-        self.client = f"{host}:{port}"
+        self.peer_host = peername[0] if peername else None
+        self.client = hostport(peername) if peername else "?:0"
         self.t0 = time.monotonic()
         self.sent = 0  # bytes of body sent
         self.outcome = "error"
@@ -60,7 +81,7 @@ class Request:
 
     async def send(self, data):
         self.writer.write(data)
-        await self.writer.drain()
+        await asyncio.wait_for(self.writer.drain(), WRITE_TIMEOUT)
 
     async def status(self, line, outcome, headers=b""):
         """Answer with an empty body, e.g. status(b"404 Not Found", "why")."""
@@ -89,7 +110,8 @@ class Request:
             k.strip().lower(): v.strip()
             for k, _, v in (line.partition(":") for line in request.split("\r\n")[1:])
         }
-        self.host = headers.get("host")
+        host = headers.get("host", "")
+        self.host = host if HOST_RE.fullmatch(host) else None
         self.proxied(headers)
         url = urllib.parse.urlsplit(target)
         if url.path.rstrip("/") in STATUS_PATHS or url.path.startswith("/ace/stat/"):
@@ -103,12 +125,17 @@ class Request:
         says (the last address of X-Forwarded-For: the one it added), and so is
         the scheme. From anyone else these headers are ignored: anyone can send
         them."""
-        proxy = self.client.rpartition(":")[0]
-        if proxy not in cfg.server.trusted_proxies:
+        if not self.peer_host or not cfg.server.trusted_proxies:
+            return
+        peer_ip = _norm_ip(self.peer_host)
+        trusted = {
+            ip for p in cfg.server.trusted_proxies if (ip := _norm_ip(p)) is not None
+        }
+        if peer_ip is None or peer_ip not in trusted:
             return
         last = headers.get("x-forwarded-for", "").rpartition(",")[2].strip()
         with contextlib.suppress(ValueError):
-            self.client = f"{ipaddress.ip_address(last)} (via {proxy})"
+            self.client = f"{ipaddress.ip_address(last)} (via {peer_ip})"
         if headers.get("x-forwarded-proto", "").lower() in ("http", "https"):
             self.scheme = headers["x-forwarded-proto"].lower()
 
@@ -120,10 +147,27 @@ class Server:
     def __init__(self, fixed=None):
         self.fixed = fixed
         self.channels = {}  # content_id -> task resolving to a Channel
-        self.reapers = set()  # keeps close_if_idle tasks alive until they run
+        self.reapers = {}  # content_id -> single pending close_if_idle task
         self.sessions = {}  # session id -> Session, oldest first
+        self.connections = 0
+
+    def schedule_reap(self, cid):
+        """Keep at most one idle-close timer per channel (resets on each departure)."""
+        if old := self.reapers.pop(cid, None):
+            old.cancel()
+        task = asyncio.create_task(self.close_if_idle(cid))
+        self.reapers[cid] = task
+        task.add_done_callback(
+            lambda t: (
+                self.reapers.pop(cid, None) if self.reapers.get(cid) is t else None
+            )
+        )
 
     async def handle(self, reader, writer):
+        if self.connections >= MAX_CONNECTIONS:
+            writer.close()
+            return
+        self.connections += 1
         r = Request(reader, writer)
         try:
             method, url = await r.head()
@@ -141,12 +185,14 @@ class Server:
         except (
             ConnectionError,
             OSError,
+            TimeoutError,
             ValueError,
             asyncio.IncompleteReadError,
             asyncio.LimitOverrunError,
         ) as e:
             r.outcome = f"{r.outcome} ({e!r})"
         finally:
+            self.connections -= 1
             writer.close()
             log.log(
                 r.level,
@@ -158,9 +204,7 @@ class Server:
             )
             # cancelled: the server is shutting down, no channel to close later
             if r.cid and not asyncio.current_task().cancelling():
-                task = asyncio.create_task(self.close_if_idle(r.cid))
-                self.reapers.add(task)
-                task.add_done_callback(self.reapers.discard)
+                self.schedule_reap(r.cid)
 
     async def playlist(self, r, method, url):
         name = url.path.removeprefix("/ace/playlist/").removesuffix(".m3u")
@@ -207,8 +251,8 @@ class Server:
         stream or, with format=json, as the engine's URLs for it."""
         q = urllib.parse.parse_qs(url.query)
         as_json = q.get("format", [""])[0] == "json"
-        given = (q.get("id") or q.get("content_id") or [None])[0] or next(
-            iter(re.findall(r"[0-9a-fA-F]{40}", url.path)), None
+        given = (q.get("id") or q.get("content_id") or [None])[0] or (
+            m.group(0) if (m := CID_RE.search(url.path)) else None
         )
         pid = q.get("pid", q.get("sid", [""]))[0]
         if not given:
@@ -254,17 +298,20 @@ class Server:
         )
 
     def session_for(self, cid, infohash, pid):
-        """The pid's session on that channel, or a new one: a pid that asks again
-        (the same player reconnecting) keeps its URLs, as with the engine."""
-        for s in self.sessions.values():
-            if s.cid == cid and s.pid == pid:
-                return s
+        """The pid's session on that channel, or a new one: a non-empty pid that
+        asks again (the same player reconnecting) keeps its URLs, as with the engine.
+        Requests without a pid always get their own unguessable session."""
+        if pid:
+            for existing in self.sessions.values():
+                if existing.cid == cid and existing.pid == pid:
+                    return existing
         if len(self.sessions) >= MAX_SESSIONS:
-            idle = next((k for k, s in self.sessions.items() if not s.readers), None)
+            idle = next((k for k, v in self.sessions.items() if not v.readers), None)
             evicted = self.sessions.pop(idle or next(iter(self.sessions)))
             for reader in evicted.readers:
                 reader.stopped.set()
-        s = self.sessions[s.id] = Session(cid, infohash, pid)
+        s = Session(cid, infohash, pid)
+        self.sessions[s.id] = s
         return s
 
     async def session(self, r, method, url, what, infohash, sid):
@@ -283,23 +330,17 @@ class Server:
                 reader.stopped.set()
             log.info("session %s stopped", sid[:8])
             return await r.json("ok")
-        task = self.channels.get(s.cid)
         if what == "stat":
-            chan = (
-                task.result()
-                if task
-                and task.done()
-                and not task.cancelled()
-                and not task.exception()
-                else None
-            )
-            swarm = chan and chan.record.swarm
+            chan = _ready_channel(self.channels.get(s.cid))
+            swarm = chan and (getattr(chan, "swarm", None) or chan.record.swarm)
             return await r.json(stat(swarm, s) if swarm else {})
         r.cid = s.cid
         try:
             chan = await self.channel(s.cid)
         except Exception as e:  # noqa: BLE001 - reported to the HTTP client
             return await cannot_open(r, s.cid, e)
+        if old := self.reapers.pop(s.cid, None):
+            old.cancel()
         s.readers.add(r)
         try:
             await self.stream(r, method, chan)
@@ -310,11 +351,7 @@ class Server:
         """The open channel of that content id, opened if need be (raises if it
         can't be)."""
         old = self.channels.get(cid)
-        if (
-            old is None
-            or (old.done() and (old.cancelled() or old.exception()))
-            or (old.done() and old.result().task.done())  # died: start over
-        ):
+        if old is None or (old.done() and _ready_channel(old, alive=True) is None):
             self.channels[cid] = asyncio.create_task(
                 Channel.open(cid, cfg.server.require_listed, self.open_one)
             )
@@ -329,10 +366,9 @@ class Server:
     def open_one(self, infohash):
         """The open channel of that infohash (under another content id), if any."""
         for task in self.channels.values():
-            if task.done() and not task.cancelled() and not task.exception():
-                chan = task.result()
-                if not chan.task.done() and chan.t.infohash == infohash:
-                    return chan
+            chan = _ready_channel(task, alive=True)
+            if chan is not None and chan.t.infohash == infohash:
+                return chan
         return None
 
     async def stream(self, r, method, chan):
@@ -368,6 +404,7 @@ class Server:
         finally:
             for t in tasks:
                 t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         r.outcome = (
             "client hung up"
             if tasks[1] in done
@@ -376,6 +413,9 @@ class Server:
             else "stream ended"
         )
         if not answered:  # channel died or session stopped before any video
+            for t in done:  # retrieve exceptions so asyncio does not warn
+                if not t.cancelled():
+                    t.exception()
             if tasks[1] in done:  # the client hung up: don't write to a closed socket
                 return
             if tasks[0] in done:
@@ -388,26 +428,12 @@ class Server:
 
     async def close_if_idle(self, cid):
         await asyncio.sleep(cfg.server.idle_close)
-        task = self.channels.get(cid)
-        if (
-            task
-            and task.done()
-            and not task.cancelled()
-            and not task.exception()
-            and not task.result().out.queues
-        ):
-            chan = task.result()
+        chan = _ready_channel(self.channels.get(cid))
+        if chan is not None and not chan.out.queues:
             log.warning("closing idle channel %s", cid)
             chan.task.cancel()
             # every content id of it (the same stream under other ids)
-            ids = {
-                c
-                for c, t in self.channels.items()
-                if t.done()
-                and not t.cancelled()
-                and not t.exception()
-                and t.result() is chan
-            }
+            ids = {c for c, t in self.channels.items() if _ready_channel(t) is chan}
             for c in ids:
                 del self.channels[c]
             for sid in [k for k, s in self.sessions.items() if s.cid in ids]:
@@ -429,14 +455,18 @@ def stat(swarm, s):
     """A session's /ace/stat, in the engine's names, units and types (livepos
     holds numbers as strings, as the engine's does). The figures are the
     channel's: every session on it shares them."""
-    now = time.monotonic()
-    st = swarm.status(now)
+    if hasattr(swarm, "connected") and hasattr(swarm, "rates"):
+        peers = sum(p.since is not None for p in swarm.connected.values())
+        down, up = rate(swarm.rates), swarm.upload.rate()
+    else:
+        st = swarm.status(time.monotonic())
+        peers, down, up = len(st["peers"]), st["down"], st["up"]
     made, newest, nxt = swarm.pace.made, swarm.newest, swarm.pieces.next
     d = {
         "status": "dl" if swarm.phase in (Phase.PLAYING, Phase.STALLED) else "prebuf",
-        "peers": len(st["peers"]),
-        "speed_down": st["down"] // 1000,
-        "speed_up": st["up"] // 1000,
+        "peers": peers,
+        "speed_down": down // 1000,
+        "speed_up": up // 1000,
         "downloaded": swarm.pieces.received,
         "uploaded": swarm.upload.uploaded,
         "total_progress": 0,
