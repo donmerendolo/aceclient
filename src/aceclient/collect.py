@@ -255,6 +255,8 @@ def transport(t):
             else b""
         )
         with s.lock:
+            if not s.db.in_transaction:
+                s.db.execute("BEGIN")
             s.db.execute(
                 "INSERT OR IGNORE INTO transports VALUES (?,?,?,?,?,?,?,?)",
                 (

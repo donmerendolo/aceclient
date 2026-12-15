@@ -59,7 +59,13 @@ def test_a_probe_keeps_only_whether_its_piece_was_whole_and_signed():
 def test_a_probe_is_a_channel_that_asks_for_one_piece_and_stops_there(monkeypatch):
     sw = probe.ProbeSwarm(fake.transport())
     asked = []
-    monkeypatch.setattr(probe.Fetch, "ask", lambda f, p, i: asked.append((p, i)))
+
+    def fake_ask(f, p, i):
+        f.peer, f.idx = p, i
+        p.pending[i] = time.monotonic()
+        asked.append((p, i))
+
+    monkeypatch.setattr(probe.Fetch, "ask", fake_ask)
     a, b, c = (sw.peers.new_peer((x, 1), False) for x in "abc")
     a.request(5)  # a probe's peers ask for nothing themselves
     for p, have in ((a, 7), (b, 9), (c, 30)):
@@ -67,13 +73,31 @@ def test_a_probe_is_a_channel_that_asks_for_one_piece_and_stops_there(monkeypatc
         sw.recorder.wire(p.addr, "in", struct.pack(">BQ", 4, have))
     a.since = b.since = time.monotonic()  # c is still connecting
     sw.schedule()
-    assert asked == [(b, 9)]  # the newest of the peers it can ask
-    sw.fetch.peer = b
+    assert asked == []  # choked peers are not asked
+    a.choked = b.choked = False
+    sw.schedule()
+    assert asked == [(b, 9)]  # the newest of the unchoked peers it can ask
     del sw.connected[b.addr]  # it left without sending it: another one
     sw.schedule()
     assert asked[-1] == (a, 7)
+    a.choked = True  # choked while fetching: won't keep blocking another peer
+    d = sw.peers.new_peer(("d", 1), False)
+    d.since, d.choked = time.monotonic(), False
+    sw.connected[d.addr] = d
+    sw.recorder.wire(d.addr, "in", struct.pack(">BQ", 4, 12))
+    sw.schedule()
+    assert asked[-1] == (d, 12)
     # the verdict is the channel's own: the one a viewer would get
     now = sw.opened_at + cfg.stream.start_deadline + 1
     assert sw.dead(now).startswith("no video within")
     sw.fetch.result = ("whole", True)
     assert sw.dead(now) == "got its piece"
+
+
+def test_huge_bitfield_in_probe_is_ignored_fast():
+    h = probe.Heard()
+    data = b"\xff" * (1 << 21)
+    t0 = time.monotonic()
+    h.take(msg(5, struct.pack(">QI", 0, len(data) * 8) + data))
+    assert time.monotonic() - t0 < 1.0
+    assert h.bitfield is None

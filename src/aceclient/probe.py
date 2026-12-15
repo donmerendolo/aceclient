@@ -14,7 +14,7 @@ from .channel import Output
 from .collect import MAX_TEXT, row
 from .listen import swarms
 from .net import hostport
-from .peer import Peer
+from .peer import MAX_BITFIELD, Peer
 from .swarm import ChannelDead, Swarm
 from .transport import load_source
 
@@ -42,15 +42,27 @@ class Heard:
             elif k == 5 and len(m) >= 13 and self.bitfield is None:  # BITFIELD
                 first, count = struct.unpack(">QI", m[1:13])
                 bits = m[13:]
-                n = min(count, len(bits) * 8)
-                got = [i for i in range(n) if bits[i >> 3] & (0x80 >> (i & 7))]
-                self.bitfield = {
-                    "first": first,
-                    "count": count,
-                    "n": len(got),
-                    "lo": first + got[0] if got else None,
-                    "hi": first + got[-1] if got else None,
-                }
+                # bound as peer.py does: a 2 MB message holds 16 million bits
+                if count <= len(bits) * 8 and count <= MAX_BITFIELD:
+                    n_bits = 0
+                    lo = hi = None
+                    full, rem = divmod(count, 8)
+                    for idx in range(full + bool(rem)):
+                        b = bits[idx]
+                        if idx == full:
+                            b &= 0xFF << (8 - rem)
+                        if b:
+                            n_bits += b.bit_count()
+                            if lo is None:
+                                lo = first + idx * 8 + (8 - b.bit_length())
+                            hi = first + idx * 8 + (8 - (b & -b).bit_length())
+                    self.bitfield = {
+                        "first": first,
+                        "count": count,
+                        "n": n_bits,
+                        "lo": lo,
+                        "hi": hi,
+                    }
             elif k == 0x0B and len(m) < 4096:  # MYINFO
                 info = bdecode(m[1:])
                 r = info.get(b"r") if isinstance(info, dict) else None
@@ -184,15 +196,23 @@ class ProbeSwarm(Swarm):
         self.pieces.got_chunk = self.fetch.got_chunk  # what peers deliver goes there
 
     def schedule(self):
-        """Once a connected peer announces a piece (HAVE), ask it for the newest
-        one announced, whole; another peer if that one leaves without it."""
+        """Once an unchoked peer announces a piece (HAVE), ask it for the newest
+        one announced, whole; another peer if that one leaves, chokes or loses it."""
         f = self.fetch
-        if f.result or (f.peer and self.connected.get(f.peer.addr) is f.peer):
+        if f.result or (
+            f.peer
+            and self.connected.get(f.peer.addr) is f.peer
+            and not f.peer.choked
+            and f.idx in f.peer.pending
+        ):
             return
         newest = [
             (h.have["hi"], a)
             for a, h in self.recorder.heard.items()
-            if h.have["n"] and getattr(self.connected.get(a), "since", None)
+            if h.have["n"]
+            and (p := self.connected.get(a)) is not None
+            and p.since is not None
+            and not p.choked
         ]
         if newest:
             idx, addr = max(newest)
