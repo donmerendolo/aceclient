@@ -14,7 +14,7 @@ import os
 import threading
 import time
 
-from .config import ago, cfg, state_path
+from .config import ago, backoff, cfg, state_path
 from .transport import (
     Transport,
     UnknownContentId,
@@ -37,6 +37,7 @@ UNKNOWN_MAX_WAIT = 7 * 86400.0
 OUTAGE_BACKOFF = 60.0
 OUTAGE_MAX_WAIT = 900.0
 TRANSPORT_EVERY = 2.0  # seconds between fetching the transport files of the lists
+MAX_UNKNOWN = 10_000  # cap on unknown content ids remembered across restarts
 
 
 def cache_file():
@@ -148,11 +149,14 @@ class Resolver:
             if time.time() < until:
                 return until - time.time()
             n += 1
-            wait = min(
-                UNKNOWN_RETRY * 2 ** min(n - 1, 20),
-                UNKNOWN_MAX_WAIT,
-            )
-            self.unknown[cid] = [n, time.time() + wait]
+            wait = backoff(n, UNKNOWN_RETRY, UNKNOWN_MAX_WAIT)
+            now = time.time()
+            self.unknown[cid] = [n, now + wait]
+            if len(self.unknown) > MAX_UNKNOWN:
+                for old in [k for k, (_, u) in self.unknown.items() if now >= u]:
+                    del self.unknown[old]
+                while len(self.unknown) > MAX_UNKNOWN:
+                    del self.unknown[next(iter(self.unknown))]
             data = json.dumps(self.unknown).encode()
             if path := self.unknown_file():
                 keep(path, data, "the unknown ids")
@@ -178,7 +182,8 @@ class Resolver:
 
     def pause(self, secs):
         """Ask the servers nothing for secs (or longer, if already paused longer)."""
-        self.down_until = max(self.down_until, time.monotonic() + secs)
+        with self.lock:
+            self.down_until = max(self.down_until, time.monotonic() + secs)
 
     def outage(self, e):
         """The servers failed (no answer, errors): pause asking them, the lists and
@@ -198,7 +203,7 @@ class Resolver:
             pause = min(
                 asked
                 if asked is not None
-                else OUTAGE_BACKOFF * 2 ** min(self.failures - 1, 20),
+                else backoff(self.failures, OUTAGE_BACKOFF, OUTAGE_MAX_WAIT),
                 OUTAGE_MAX_WAIT,
             )
             self.pause(pause)
@@ -207,7 +212,8 @@ class Resolver:
     def answered(self):
         """The servers gave an answer (even "unknown"): the next failure starts
         the backoff over."""
-        self.failures = 0
+        with self.lock:
+            self.failures = 0
 
     def infohash_of(self, cid):
         hit, infohash = self.cached(cid)
@@ -307,12 +313,14 @@ class Resolver:
 
     async def fetch_next_transport(self):
         """One step of keep_transports: the next missing transport file."""
-        todo = self.missing_transports()
+        # missing_transports() checks have_transport() on disk: run off the event loop
+        todo = await asyncio.to_thread(self.missing_transports)
         if todo and (self.said is None or len(todo) > self.said):  # new ids
             log.info("transport files: %d listed ids to fetch", len(todo))
         self.said = len(todo)
         # not one the lists are resolving right now: that asks the same servers
-        cid = next((c for c in todo if c not in self.inflight), None)
+        with self.lock:
+            cid = next((c for c in todo if c not in self.inflight), None)
         if cid is None:
             return
         try:

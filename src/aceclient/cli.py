@@ -62,6 +62,7 @@ async def main_async(args, config):
     finally:
         for t in background:
             t.cancel()
+        await asyncio.gather(*background, return_exceptions=True)
 
 
 PLAYERS = ("mpv", "vlc", "ffplay")
@@ -97,13 +98,21 @@ async def play(chan, output, player=None):
         await asyncio.to_thread(proc.wait)
         raise BrokenPipeError("player closed")
 
+    tasks = [
+        asyncio.ensure_future(chan.task),
+        asyncio.create_task(
+            chan.out.consume(lambda data: asyncio.to_thread(write, data))
+        ),
+        *([asyncio.create_task(player_closed())] if proc else []),
+    ]
     try:
-        await asyncio.gather(
-            chan.task,
-            chan.out.consume(lambda data: asyncio.to_thread(write, data)),
-            *([player_closed()] if proc else []),
-        )
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        for t in done:
+            t.result()
     finally:
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         if to_file:
             f.close()
         if proc:

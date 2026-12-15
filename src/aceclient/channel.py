@@ -293,7 +293,7 @@ class Channel:
         if cid and resolver.is_unknown(cid):
             raise ChannelDead(f"content id {cid}: no server knew it lately")
         wait = resolver.down_until - time.monotonic()
-        if cid and wait > 0 and not have_transport(cid):
+        if cid and wait > 0 and not await asyncio.to_thread(have_transport, cid):
             raise ResolveFailed(f"content id {cid}: resolving paused for {wait:.0f}s")
         # the index is downloaded alongside the transport file (or comes from the
         # cache), so looking the channel up costs no extra wait

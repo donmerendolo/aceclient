@@ -356,3 +356,11 @@ def test_concurrent_mark_unknown_keeps_every_entry(monkeypatch, tmp_path):
     state.join()
     saved = json.loads((tmp_path / "unknown.json").read_text(encoding="utf-8"))
     assert set(saved) == set(ids)
+
+
+def test_unknown_cache_is_capped(monkeypatch):
+    monkeypatch.setattr(res, "MAX_UNKNOWN", 5)
+    r = res.Resolver()
+    for i in range(10):
+        r.mark_unknown(f"{i:040x}")
+    assert len(r.unknown) == 5

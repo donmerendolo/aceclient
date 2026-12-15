@@ -159,5 +159,6 @@ def by_list(listed, known, emitters):
 
 
 if __name__ == "__main__":
-    signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # `| less`, quit: no traceback
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # `| less`, quit: no traceback
     main()

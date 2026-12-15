@@ -80,47 +80,52 @@ class Listener:
 
     async def run(self):
         renew_at = 0.0
-        while True:
-            want = cfg.vpn.port_forwarding and cfg.vpn.source
-            if not want and self.server:
-                await self.stop()
-                log.warning("port forwarding off: not accepting incoming peers")
-            if want and time.monotonic() >= renew_at:
-                try:
-                    fixed = cfg.vpn.listen_port
-                    moved = fixed and self.local_port != fixed
-                    if not self.server or self.address != cfg.vpn.source or moved:
-                        await self.start(cfg.vpn.source)
-                    public_ip, port, internal, lifetime = await asyncio.to_thread(
-                        forward,
-                        cfg.vpn.gateway,
-                        cfg.vpn.source,
-                        self.local_port,
-                        self.port or 0,
-                    )
-                    if internal != self.local_port:
-                        log.warning(
-                            "the VPN forwards to port %d, not %d where we listen",
-                            internal,
-                            self.local_port,
-                        )
-                    if (public_ip, port) != (self.public_ip, self.port):
-                        log.warning(
-                            "incoming peers reach us at %s:%d (forwarded to %s:%d)",
-                            public_ip,
-                            port,
-                            self.address,
-                            self.local_port,
-                        )
-                    self.public_ip, self.port = public_ip, port
-                    # at half the lifetime granted, as RFC 6886 says (it may be
-                    # less than we asked for)
-                    renew_at = time.monotonic() + max(1, lifetime) / 2
-                except (OSError, ConnectionError) as e:
-                    log.warning("port forwarding via %s failed: %r", cfg.vpn.gateway, e)
+        try:
+            while True:
+                want = cfg.vpn.port_forwarding and cfg.vpn.source
+                if not want and self.server:
                     await self.stop()
-                    renew_at = time.monotonic() + MAPPING_RETRY
-            await asyncio.sleep(1)
+                    log.warning("port forwarding off: not accepting incoming peers")
+                if want and time.monotonic() >= renew_at:
+                    try:
+                        fixed = cfg.vpn.listen_port
+                        moved = fixed and self.local_port != fixed
+                        if not self.server or self.address != cfg.vpn.source or moved:
+                            await self.start(cfg.vpn.source)
+                        public_ip, port, internal, lifetime = await asyncio.to_thread(
+                            forward,
+                            cfg.vpn.gateway,
+                            cfg.vpn.source,
+                            self.local_port,
+                            self.port or 0,
+                        )
+                        if internal != self.local_port:
+                            log.warning(
+                                "the VPN forwards to port %d, not %d where we listen",
+                                internal,
+                                self.local_port,
+                            )
+                        if (public_ip, port) != (self.public_ip, self.port):
+                            log.warning(
+                                "incoming peers reach us at %s:%d (forwarded to %s:%d)",
+                                public_ip,
+                                port,
+                                self.address,
+                                self.local_port,
+                            )
+                        self.public_ip, self.port = public_ip, port
+                        # at half the lifetime granted, as RFC 6886 says (it may be
+                        # less than we asked for)
+                        renew_at = time.monotonic() + max(1, lifetime) / 2
+                    except (OSError, ConnectionError) as e:
+                        log.warning(
+                            "port forwarding via %s failed: %r", cfg.vpn.gateway, e
+                        )
+                        await self.stop()
+                        renew_at = time.monotonic() + MAPPING_RETRY
+                await asyncio.sleep(1)
+        finally:
+            await self.stop()
 
     async def start(self, address):
         await self.stop()
@@ -132,7 +137,7 @@ class Listener:
         log.warning("listening for peers on %s:%d", address, self.local_port)
 
     async def stop(self):
-        if self.server:
+        if hasattr(self.server, "close"):
             self.server.close()
             with contextlib.suppress(Exception):
                 await self.server.wait_closed()

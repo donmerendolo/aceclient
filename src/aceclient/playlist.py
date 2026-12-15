@@ -9,22 +9,26 @@ as they are.
 import asyncio
 import logging
 import re
+import threading
 
 from . import collect
 from .config import cfg
 from .index import live_index
-from .net import http_get
+from .net import MAX_BODY, http_get
 from .resolver import resolver
+from .transport import CID_RE
 
 log = logging.getLogger("ace")
 
 # a list name the pattern may take: it goes into a URL, so nothing that could
 # change more than its own place in it (no "/", ".", "%", "?", "#", ":", "@")
 NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+MAX_PATTERNED = 64  # patterned playlist names kept warm at most
 patterned = set()  # names served through the pattern: kept warm like the others
+_patterned_lock = threading.Lock()
 
-CONTENT_ID = re.compile(r"(?:acestream://|[?&](?:id|content_id)=)([0-9a-fA-F]{40})")
-INFOHASH = re.compile(r"[?&]infohash=([0-9a-fA-F]{40})")
+CONTENT_ID = re.compile(rf"(?:acestream://|[?&](?:id|content_id)=)({CID_RE.pattern})")
+INFOHASH = re.compile(rf"[?&]infohash=({CID_RE.pattern})")
 
 
 def entries(text):
@@ -99,7 +103,9 @@ async def keep_warm():
     while True:
         names = list(cfg.playlists.sources)
         if cfg.playlists.pattern:  # those asked for through it, while it is set
-            names += sorted(patterned - set(names))
+            with _patterned_lock:
+                extra = sorted(patterned - set(names))
+            names += extra
         resolver.keep_lists(names)
         for name in names:
             try:
@@ -130,10 +136,14 @@ def playlist(name):
         text = http_get(source, 30, lan_direct=True).decode("utf-8", errors="replace")
     else:
         with open(source, encoding="utf-8", errors="replace") as f:
-            text = f.read()
+            text = f.read(MAX_BODY + 1)
+        if len(text) > MAX_BODY:
+            raise ValueError(f"playlist over {MAX_BODY} bytes: {source!r}")
     collect.playlist(name, text)
     if name not in cfg.playlists.sources:  # through the pattern, and it exists
-        patterned.add(name)
+        with _patterned_lock:
+            if len(patterned) < MAX_PATTERNED:
+                patterned.add(name)
     ids = {}
     for lines, url in entries(text)[1]:
         if m := CONTENT_ID.search(url):

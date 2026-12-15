@@ -167,3 +167,23 @@ def test_bad_patterns_are_refused(pattern):
     s.playlists.pattern = pattern
     with pytest.raises(ValueError, match=r"playlists\.pattern"):
         validate(s)
+
+
+def test_patterned_names_and_local_playlist_size_are_bounded(monkeypatch, tmp_path):
+    from aceclient.config import cfg
+
+    monkeypatch.setattr(cfg.playlists, "pattern", "http://127.0.0.1:10000/{name}.m3u")
+    monkeypatch.setattr(cfg.playlists, "filter", False)
+    monkeypatch.setattr(playlist, "patterned", set())
+    monkeypatch.setattr(playlist, "MAX_PATTERNED", 3)
+    monkeypatch.setattr(playlist, "http_get", lambda *a, **k: M3U.encode())
+    for i in range(6):
+        playlist.playlist(f"list{i}")
+    assert len(playlist.patterned) == 3
+
+    big = tmp_path / "big.m3u"
+    big.write_bytes(b"x" * 64)
+    monkeypatch.setattr(playlist, "MAX_BODY", 32)
+    monkeypatch.setattr(cfg.playlists, "sources", {"big": str(big)})
+    with pytest.raises(ValueError, match="over 32 bytes"):
+        playlist.playlist("big")
