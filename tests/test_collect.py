@@ -118,14 +118,37 @@ def test_a_database_from_before_gets_the_new_columns(tmp_path, monkeypatch):
         "CREATE TABLE nodes (at REAL, infohash TEXT, source TEXT, peer TEXT, nt INTEGER)"
     )
     old.execute("INSERT INTO nodes VALUES (1.0, 'ih', 'channel', '1.2.3.4:5', 1)")
+    old.execute(
+        "CREATE TABLE probes (at REAL, infohash TEXT, peer TEXT, secs REAL, "
+        "ended TEXT, handshake TEXT, bitfield TEXT, have TEXT, myinfo TEXT, "
+        "last_piece TEXT, counts TEXT)"
+    )
     old.commit()
     old.close()
     store = collect.Store(str(path))
     collect.Store(str(path)).db.close()  # opened again: added once
     store.add("nodes", 2.0, "ih", "probe", "1.2.3.4:5", 2, 3021100, 2)
+    store.add(
+        "probes",
+        2.0,
+        "ih",
+        "1.2.3.4:5",
+        1.0,
+        "probe over",
+        None,
+        None,
+        None,
+        None,
+        None,
+        None,
+        "tracker",
+        '{"hs": 0.2}',
+    )
     rows = store.db.execute("SELECT nt, v, platform FROM nodes").fetchall()
+    prows = store.db.execute("SELECT source, timings FROM probes").fetchall()
     store.db.close()
     assert rows == [(1, None, None), (2, 3021100, 2)]
+    assert prows == [("tracker", '{"hs": 0.2}')]
 
 
 def test_a_probe_says_so(db):
@@ -191,13 +214,13 @@ def test_probes_wait_for_the_lists_and_keep_the_index_as_it_was(db, monkeypatch)
         pass
 
     seen, sleeps, real_sleep = [], [], asyncio.sleep
-    rounds = iter([[], ["a"]])  # the lists loaded, but no channel in them yet
+    rounds = iter([[], [("a", ("udp://t:1",))]])  # empty first, then one stream
     monkeypatch.setattr(playlist, "loaded", False)
-    monkeypatch.setattr(probe_module, "listed", lambda: next(rounds))
+    monkeypatch.setattr(probe_module, "probe_targets", lambda: next(rounds))
     monkeypatch.setattr(probe_module, "live_index", lambda: seen.append("index"))
 
-    async def fake_probe(cid):
-        seen.append(cid)
+    async def fake_probe(cid, trackers=None):
+        seen.append((cid, trackers))
 
     async def sleep(secs):
         sleeps.append(secs)
@@ -212,7 +235,7 @@ def test_probes_wait_for_the_lists_and_keep_the_index_as_it_was(db, monkeypatch)
         asyncio.run(probe_module.probes())
     # not loaded, then empty: a minute each, not a whole round (cfg.collect.every)
     assert sleeps[:2] == [60, 60]
-    assert seen == ["index", "a"]
+    assert seen == ["index", ("a", ("udp://t:1",))]
 
 
 def test_the_version_and_settings_in_use_are_kept_and_each_change(db, monkeypatch):

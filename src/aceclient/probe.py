@@ -42,20 +42,24 @@ class Heard:
     """What one peer said while listened to: counts and the values that move,
     every one bounded (a peer can send anything)."""
 
-    def __init__(self):
+    def __init__(self, start=None):
+        self.start = time.monotonic() if start is None else start
         self.counts, self.handshake, self.bitfield = {}, None, None
         self.have = {"n": 0, "lo": None, "hi": None}
         self.myinfo = {"n": 0, "first_r": None, "last_r": None}
         self.last_piece = {"n": 0, "first": None, "last": None}
+        self.timings = {}  # first seen (seconds since probe start): hs, bf, have, lp
 
-    def take(self, m):
+    def take(self, m, now=None):
         k = m[0]
         self.counts[k] = self.counts.get(k, 0) + 1
+        dt = round((time.monotonic() if now is None else now) - self.start, 3)
         if k == HAVE and (i := decode_have(m)) is not None:
             h = self.have
             h["n"] += 1
             h["lo"] = i if h["lo"] is None else min(h["lo"], i)
             h["hi"] = i if h["hi"] is None else max(h["hi"], i)
+            self.timings.setdefault("have", dt)
         elif (
             k == BITFIELD
             and self.bitfield is None
@@ -81,6 +85,7 @@ class Heard:
                 "lo": lo,
                 "hi": hi,
             }
+            self.timings.setdefault("bf", dt)
         elif k == MYINFO and (info := decode_myinfo(m)) is not None:
             r = info.get(b"r")
             self.myinfo["n"] += 1
@@ -94,6 +99,7 @@ class Heard:
                 for key in ("nt", "lsp", "v", "p")
                 if isinstance(hs.get(key.encode()), int)
             }
+            self.timings.setdefault("hs", dt)
         elif (
             k == BROADCAST_V2
             and (bc := decode_broadcast(m)) is not None
@@ -104,6 +110,7 @@ class Heard:
             lp["last"] = m[1:].hex()[:MAX_TEXT]
             if lp["first"] is None:
                 lp["first"] = lp["last"]
+            self.timings.setdefault("lp", dt)
 
 
 class Fetch:
@@ -166,7 +173,16 @@ class Quiet(Peer):
         finally:
             if incoming is not None:
                 ended = f"incoming, {ended}"
-            h = self.swarm.heard.get(self.addr, Heard())
+            origin = (
+                "incoming"
+                if incoming is not None
+                else "remembered"
+                if self.addr in self.swarm.peers.remembered
+                else "pex"
+                if self.addr in self.swarm.peers.pexed
+                else "tracker"
+            )
+            h = self.swarm.heard.get(self.addr)
             row(
                 "probes",
                 time.time(),
@@ -174,12 +190,16 @@ class Quiet(Peer):
                 hostport(self.addr),
                 round(time.monotonic() - start, 3),
                 ended,
-                json.dumps(h.handshake),
-                json.dumps(h.bitfield),
-                json.dumps(h.have),
-                json.dumps(h.myinfo),
-                json.dumps(h.last_piece),
-                json.dumps({hex(k): n for k, n in h.counts.items()}),
+                None if not h or h.handshake is None else json.dumps(h.handshake),
+                None if not h or h.bitfield is None else json.dumps(h.bitfield),
+                None if not h or not h.have["n"] else json.dumps(h.have),
+                None if not h or not h.myinfo["n"] else json.dumps(h.myinfo),
+                None if not h or not h.last_piece["n"] else json.dumps(h.last_piece),
+                None
+                if not h or not h.counts
+                else json.dumps({hex(k): n for k, n in h.counts.items()}),
+                origin,
+                None if not h or not h.timings else json.dumps(h.timings),
             )
 
 
@@ -197,7 +217,7 @@ class ProbeSwarm(Swarm):
 
     def on_wire(self, addr, way, data, kind=None):
         if way == "in" and kind is None and data:
-            self.heard.setdefault(addr, Heard()).take(data)
+            self.heard.setdefault(addr, Heard(self.opened_at)).take(data)
 
     def on_chunk(self, peer, idx, chunk, data, ts):
         return self.fetch.got_chunk(peer, idx, chunk, data, ts)
@@ -249,7 +269,7 @@ class ProbeSwarm(Swarm):
         )
 
 
-async def probe(cid):
+async def probe(cid, trackers=None):
     """One channel, opened as for a viewer, until its first piece comes or it
     gets the verdict a viewer would."""
     collect.probing.set(True)
@@ -257,6 +277,8 @@ async def probe(cid):
     if t.infohash in swarms:  # open for a viewer: what it sees is kept already
         return
     collect.transport(t)
+    if trackers:
+        t.trackers = list(dict.fromkeys([*t.trackers, *trackers]))
     sw, start = ProbeSwarm(t), time.monotonic()
     try:
         await sw.run()
@@ -275,6 +297,26 @@ async def probe(cid):
 def listed():
     """The listed channels whose transport file is kept: nothing to resolve."""
     return [c for c in resolver.listed() if have_transport(c)]
+
+
+def probe_targets():
+    """One (cid, trackers) per unique infohash among the listed channels,
+    combining trackers across content ids that share an infohash so each stream
+    is probed once with the union of all its trackers."""
+    by_ih = {}
+    for cid in listed():
+        try:
+            t = load_source(cid)
+        except Exception:  # noqa: BLE001, S112 - a damaged copy: left out this time
+            continue
+        collect.transport(t)
+        entry = by_ih.get(t.infohash)
+        if entry is None:
+            by_ih[t.infohash] = (cid, dict.fromkeys(t.trackers))
+        else:
+            for url in t.trackers:
+                entry[1].setdefault(url, None)
+    return [(cid, tuple(urls)) for cid, urls in by_ih.values()]
 
 
 async def run():
@@ -303,9 +345,10 @@ async def scrapes():
 
     async def one(url, infohashes):
         for i in range(0, len(infohashes), SCRAPE_BATCH):
-            batch, start, counts, error = (
+            batch, start, got, counts, error = (
                 infohashes[i : i + SCRAPE_BATCH],
                 time.time(),
+                None,
                 None,
                 None,
             )
@@ -314,13 +357,19 @@ async def scrapes():
                 counts = json.dumps({ih.hex(): list(n) for ih, n in got.items()})
             except Exception as e:  # noqa: BLE001 - no answer is data too
                 error = repr(e)[:MAX_TEXT]
+            # keep asked only when counts didn't cover the whole batch (no error)
+            asked = (
+                json.dumps([ih.hex() for ih in batch])
+                if error is None and got is not None and set(got) != set(batch)
+                else None
+            )
             row(
                 "scrapes",
                 start,
                 url,
                 round(time.time() - start, 3),
                 error,
-                json.dumps([ih.hex() for ih in batch]),
+                asked,
                 counts,
             )
             await asyncio.sleep(1)  # one packet a second to each tracker at most
@@ -346,22 +395,24 @@ async def probes():
                 await asyncio.sleep(60)
                 continue
             # not before the lists are loaded: a round has the channels it starts with
-            cids = await asyncio.to_thread(listed) if playlist.loaded else []
-            if not cids:
+            targets = await asyncio.to_thread(probe_targets) if playlist.loaded else []
+            if not targets:
                 await asyncio.sleep(60)
                 continue
-            random.shuffle(cids)
+            random.shuffle(targets)
             start, every = loop.time(), cfg.collect.every
-            for i, cid in enumerate(cids):
+            for i, (cid, trackers) in enumerate(targets):
                 await asyncio.sleep(
-                    max(0.0, start + i * every / len(cids) - loop.time())
+                    max(0.0, start + i * every / len(targets) - loop.time())
                 )
                 if not collect.active():
                     break
                 # Ace's index as it was then (downloaded at most once per 5 min):
                 # otherwise it is only fetched when a channel is opened
                 await asyncio.to_thread(live_index)
-                task = asyncio.create_task(probe(cid), context=contextvars.Context())
+                task = asyncio.create_task(
+                    probe(cid, trackers), context=contextvars.Context()
+                )
                 tasks.add(task)
                 task.add_done_callback(tasks.discard)
                 task.add_done_callback(report)

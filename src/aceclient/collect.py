@@ -85,7 +85,8 @@ CREATE TABLE IF NOT EXISTS settings (at REAL, version TEXT, settings TEXT);
 CREATE TABLE IF NOT EXISTS verdicts (at REAL, infohash TEXT, secs REAL, verdict TEXT);
 CREATE TABLE IF NOT EXISTS probes (
     at REAL, infohash TEXT, peer TEXT, secs REAL, ended TEXT, handshake TEXT,
-    bitfield TEXT, have TEXT, myinfo TEXT, last_piece TEXT, counts TEXT);
+    bitfield TEXT, have TEXT, myinfo TEXT, last_piece TEXT, counts TEXT,
+    source TEXT, timings TEXT);
 """
 
 # columns added to a table after its first version, at its end, in this order
@@ -93,6 +94,8 @@ ADDED = [
     ("nodes", "v INTEGER"),
     ("nodes", "platform INTEGER"),
     ("settings", "git_commit TEXT"),
+    ("probes", "source TEXT"),
+    ("probes", "timings TEXT"),
 ]
 
 MAX_TEXT = 300  # an error, a LAST_PIECE_V2 in hex: no more than this kept

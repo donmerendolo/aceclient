@@ -99,10 +99,13 @@ class Connections:
         self.banned = {}  # IP -> until when it is kept away (it sent bad data)
         remembered = good_peers().get(t.infohash.hex(), [])
         self.known = set(peers)
+        self.remembered = set()
         for a in remembered if isinstance(remembered, list) else ():
             if isinstance(a, str):
                 with contextlib.suppress(ValueError):
-                    self.known.add(addr_of(a))
+                    addr = addr_of(a)
+                    self.known.add(addr)
+                    self.remembered.add(addr)
         self.connected = {}  # addr -> Peer, connecting or connected
         self.failed = {}  # addr -> when it last failed
         self.rounds = 0  # completed tracker rounds

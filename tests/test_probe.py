@@ -15,25 +15,27 @@ def msg(k, payload=b""):
 
 
 def test_what_a_peer_says_is_summed_up_bounded():
-    h = probe.Heard()
+    h = probe.Heard(start=10.0)
     h.take(
-        msg(0x14, b"\x00" + bencode({b"nt": 1, b"lsp": 59, b"v": 3012600, b"x": b"y"}))
+        msg(0x14, b"\x00" + bencode({b"nt": 1, b"lsp": 59, b"v": 3012600, b"x": b"y"})),
+        now=10.25,
     )
     bits = bytes([0b10100000])
-    h.take(msg(5, struct.pack(">QI", 100, 4) + bits))
-    for i in (101, 105, 103):
-        h.take(msg(4, struct.pack(">Q", i)))
-    h.take(msg(0x0B, bencode({b"r": 58})))
-    h.take(msg(0x0B, bencode({b"r": 60})))
-    h.take(msg(0x24, bytes(42) + b"\x04" + bytes(8) + b"d1:ai1ee"))
-    h.take(msg(4, b"\x01"))  # too short: counted, not decoded
-    h.take(msg(0x0B, b"not bencode"))
-    h.take(msg(5, b"short"))
+    h.take(msg(5, struct.pack(">QI", 100, 4) + bits), now=10.5)
+    for i, t_at in ((101, 11.2), (105, 11.8), (103, 12.0)):
+        h.take(msg(4, struct.pack(">Q", i)), now=t_at)
+    h.take(msg(0x0B, bencode({b"r": 58})), now=11.3)
+    h.take(msg(0x0B, bencode({b"r": 60})), now=12.3)
+    h.take(msg(0x24, bytes(42) + b"\x04" + bytes(8) + b"d1:ai1ee"), now=11.5)
+    h.take(msg(4, b"\x01"), now=12.5)  # too short: counted, not decoded
+    h.take(msg(0x0B, b"not bencode"), now=12.5)
+    h.take(msg(5, b"short"), now=12.5)
     assert h.handshake == {"nt": 1, "lsp": 59, "v": 3012600}
     assert h.bitfield == {"first": 100, "count": 4, "n": 2, "lo": 100, "hi": 102}
     assert h.have == {"n": 3, "lo": 101, "hi": 105}
     assert (h.myinfo["first_r"], h.myinfo["last_r"]) == (58, 60)
     assert h.last_piece["n"] == 1 and h.last_piece["last"].endswith(b"d1:ai1ee".hex())
+    assert h.timings == {"hs": 0.25, "bf": 0.5, "have": 1.2, "lp": 1.5}
     assert h.counts == {0x14: 1, 5: 2, 4: 4, 0x0B: 3, 0x24: 1}
     json.dumps(h.have)  # what is stored
 
@@ -101,3 +103,41 @@ def test_huge_bitfield_in_probe_is_ignored_fast():
     h.take(msg(5, struct.pack(">QI", 0, len(data) * 8) + data))
     assert time.monotonic() - t0 < 1.0
     assert h.bitfield is None
+
+
+def test_probe_targets_deduplicates_by_infohash_and_merges_trackers(monkeypatch):
+    t1 = SimpleNamespace(
+        content_id="a" * 40,
+        infohash=b"\x01" * 20,
+        trackers=["udp://t1:1", "udp://t2:1"],
+        raw=b"",
+        pubkey=None,
+        name="Ch A",
+    )
+    t2 = SimpleNamespace(
+        content_id="b" * 40,
+        infohash=b"\x01" * 20,
+        trackers=["udp://t2:1", "udp://t3:1"],
+        raw=b"",
+        pubkey=None,
+        name="Ch A dup",
+    )
+    t3 = SimpleNamespace(
+        content_id="c" * 40,
+        infohash=b"\x02" * 20,
+        trackers=["udp://t4:1"],
+        raw=b"",
+        pubkey=None,
+        name="Ch B",
+    )
+    by_cid = {t.content_id: t for t in (t1, t2, t3)}
+    monkeypatch.setattr(
+        probe, "listed", lambda: [t1.content_id, t2.content_id, t3.content_id]
+    )
+    monkeypatch.setattr(probe, "load_source", lambda cid: by_cid[cid])
+    monkeypatch.setattr(probe.collect, "transport", lambda t: None)
+    targets = probe.probe_targets()
+    assert targets == [
+        (t1.content_id, ("udp://t1:1", "udp://t2:1", "udp://t3:1")),
+        (t3.content_id, ("udp://t4:1",)),
+    ]
