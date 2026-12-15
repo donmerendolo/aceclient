@@ -59,17 +59,25 @@ def title(lines):
     return "?"
 
 
-def live_only(text, name):
-    index = live_index()
-    if index is None:  # can't tell: better the whole list than an empty one
-        log.warning("playlist %s: Ace's index unavailable, serving it unfiltered", name)
-        return text
+def filter_list(text, name, *, live=True, deduplicate=False):
+    index = None
+    if live:
+        index = live_index()
+        if index is None:  # can't tell: better the whole list than an empty one
+            log.warning(
+                "playlist %s: Ace's index unavailable, serving it unfiltered", name
+            )
+            live = False
+            if not deduplicate:
+                return text
     header, blocks, trailer = entries(text)
     cids = {m.group(1).lower() for _, url in blocks if (m := CONTENT_ID.search(url))}
     resolver.load_cache()
     resolved = resolver.resolve_all(cids)
     resolver.save_cache()
-    out, live, ace, unknown = list(header), 0, 0, 0
+    seen = resolver.earlier_infohashes(name) if deduplicate else None
+    list_ihs = set()
+    out, kept, ace, unknown, dupes = list(header), 0, 0, 0, 0
     for lines, url in blocks:
         if m := INFOHASH.search(url):
             infohash = m.group(1).lower()
@@ -80,17 +88,51 @@ def live_only(text, name):
             out += [*lines, url]  # not an Ace channel: keep it
             continue
         ace += 1
-        if infohash in index:
-            live += 1
-            out += [*lines, url]
-    log.info(
-        "playlist %s: %d of %d Ace channels live (%d ids don't resolve to a live stream)",
-        name,
-        live,
-        ace,
-        unknown,
-    )
+        if live and (infohash is None or infohash not in index):
+            continue
+        if infohash is not None:
+            list_ihs.add(infohash)
+        if deduplicate and infohash is not None:
+            if infohash in seen:
+                dupes += 1
+                continue
+            seen.add(infohash)
+        kept += 1
+        out += [*lines, url]
+    resolver.set_list_infohashes(name, list_ihs)
+    if live and deduplicate:
+        log.info(
+            "playlist %s: %d of %d Ace channels live (%d duplicate infohashes, "
+            "%d ids don't resolve to a live stream)",
+            name,
+            kept,
+            ace,
+            dupes,
+            unknown,
+        )
+    elif live:
+        log.info(
+            "playlist %s: %d of %d Ace channels live (%d ids don't resolve to a live stream)",
+            name,
+            kept,
+            ace,
+            unknown,
+        )
+    else:
+        log.info(
+            "playlist %s: %d of %d Ace channels kept (%d duplicate infohashes, "
+            "%d unresolved)",
+            name,
+            kept,
+            ace,
+            dupes,
+            unknown,
+        )
     return "\n".join([*out, *trailer]) + "\n"
+
+
+def live_only(text, name):
+    return filter_list(text, name, live=True, deduplicate=False)
 
 
 loaded = False  # every configured list read once since starting (keep_warm)
@@ -101,11 +143,11 @@ async def keep_warm():
     are already resolved when Dispatcharr asks (the first pass can take a while)."""
     global loaded
     while True:
-        names = list(cfg.playlists.sources)
+        names = set(cfg.playlists.sources)
         if cfg.playlists.pattern:  # those asked for through it, while it is set
             with _patterned_lock:
-                extra = sorted(patterned - set(names))
-            names += extra
+                names |= patterned
+        names = sorted(names)
         resolver.keep_lists(names)
         for name in names:
             try:
@@ -144,9 +186,18 @@ def playlist(name):
         with _patterned_lock:
             if len(patterned) < MAX_PATTERNED:
                 patterned.add(name)
-    ids = {}
+    ids, bare_ihs = {}, set()
     for lines, url in entries(text)[1]:
         if m := CONTENT_ID.search(url):
             ids.setdefault(m.group(1).lower(), title(lines))
-    resolver.set_list(name, ids)
-    return live_only(text, name) if cfg.playlists.filter else text
+        elif m := INFOHASH.search(url):
+            bare_ihs.add(m.group(1).lower())
+    resolver.set_list(name, ids, bare_ihs)
+    if cfg.playlists.filter or cfg.playlists.deduplicate:
+        return filter_list(
+            text,
+            name,
+            live=cfg.playlists.filter,
+            deduplicate=cfg.playlists.deduplicate,
+        )
+    return text

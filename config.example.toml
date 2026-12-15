@@ -85,6 +85,10 @@ peers = true
 # Desactivado por defecto: el índice deja fuera algunos canales en directo, y el
 # filtro los quitaría
 filter = false
+# true: quita canales duplicados con el mismo infohash (dentro de cada lista y
+# entre listas, por orden alfabético del nombre de lista); funciona aunque
+# filter sea false
+deduplicate = false
 # fichero donde se guardan los ids resueltos entre reinicios; "" usa
 # $STATE_DIRECTORY (StateDirectory= de systemd) si existe, y si no, se
 # guardan solo en memoria

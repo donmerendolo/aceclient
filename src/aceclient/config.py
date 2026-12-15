@@ -92,6 +92,9 @@ class Playlists:
     # true: only the channels in Ace's index. Off by default: the index leaves out
     # some live channels (whole providers), so it would drop them
     filter: bool = False
+    # true: drop duplicate streams with the same infohash (within each list and
+    # across lists, in alphabetical order by list name); works with filter = false
+    deduplicate: bool = False
     # where resolved ids are kept across restarts; "" uses $STATE_DIRECTORY (set by
     # systemd's StateDirectory=) if there is one, else they live in memory only
     cache_file: str = ""

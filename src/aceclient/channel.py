@@ -275,6 +275,10 @@ class Channel:
         """Another content id for the same stream: its transport file differs
         only in what the infohash leaves out (categories, trackers...), so it is
         the same swarm, and its viewers share this channel."""
+        if extra := getattr(t, "trackers", None):
+            self.t.trackers = list(
+                dict.fromkeys([*getattr(self.t, "trackers", ()), *extra])
+            )
         if t.content_id not in self.record.ids:
             self.record.ids.append(t.content_id)
             log.info(
@@ -313,4 +317,6 @@ class Channel:
         if open_one and (chan := open_one(t.infohash)):
             chan.also(t)
             return chan
+        if extra := await asyncio.to_thread(resolver.trackers_for, t.infohash.hex()):
+            t.trackers = list(dict.fromkeys([*t.trackers, *extra]))
         return cls(t, index)

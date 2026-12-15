@@ -12,6 +12,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Mientras se graba un canal (`log.record`), aceclient pide también las piezas de las repeticiones del emisor que se saltan, solo con lo que sobra después de las del directo, y las guarda aparte en `skipped.bin`. Nunca salen al vídeo; sirven para comprobar después qué hizo el emisor.
 - Donde el vídeo que sale da un salto (piezas saltadas, una repetición del emisor que acaba antes de tiempo, o las marcas de tiempo del propio stream que saltan), aceclient pone la marca de discontinuidad de MPEG-TS, que dice al reproductor que el salto es a propósito.
 - En `/status` y en el log del canal se marcan ahora también los nodos de soporte (`nt=3`) y de arranque (`nt=4`), igual que el emisor (`nt=2`).
+- `playlists.deduplicate`: elimina de las listas M3U las entradas duplicadas que apuntan al mismo `infohash` (dentro de cada lista y entre listas, por orden alfabético del nombre de lista), aunque `playlists.filter` esté desactivado. Además, al abrir un canal se suman los trackers de todos los `.acelive` guardados con el mismo `infohash`.
 
 ### Cambiado
 

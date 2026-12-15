@@ -77,6 +77,10 @@ peers = true
 # true: only the channels in Ace's index of live channels. Off by default: the
 # index leaves out some live channels, and the filter would drop them
 filter = false
+# true: drop duplicate channels with the same infohash (within each list and
+# across lists, in alphabetical order by list name); works even when filter is
+# false
+deduplicate = false
 # file the resolved ids are kept in across restarts; "" uses $STATE_DIRECTORY
 # (systemd StateDirectory=) if set, else memory only
 cache_file = ""

@@ -158,3 +158,48 @@ def test_the_recording_starts_where_a_viewer_does():
     for p in [P_SLICE * 3, PAT + PMT + P_SLICE, PAT + PMT + IDR + P_SLICE, P_SLICE]:
         out(p)
     assert b"".join(got) == PAT + PMT + IDR + P_SLICE + P_SLICE
+
+
+def test_channel_open_and_also_merge_trackers_from_same_infohash(monkeypatch):
+    import asyncio
+    from types import SimpleNamespace
+
+    from aceclient import channel
+
+    t1 = SimpleNamespace(
+        content_id="a" * 40,
+        infohash=b"\x01" * 20,
+        name="Ch",
+        piece_len=65536,
+        bitrate=100000,
+        trackers=["udp://t1:1"],
+    )
+    t2 = SimpleNamespace(
+        content_id="b" * 40,
+        infohash=b"\x01" * 20,
+        name="Ch",
+        piece_len=65536,
+        bitrate=100000,
+        trackers=["udp://t3:1"],
+    )
+    created = []
+
+    class FakeChannel(channel.Channel):
+        def __init__(self, t, index):
+            self.t = t
+            self.record = SimpleNamespace(ids=[t.content_id])
+            created.append(self)
+
+    monkeypatch.setattr(
+        channel, "load_source", lambda src: t1 if src == t1.content_id else t2
+    )
+    monkeypatch.setattr(channel, "live_index", dict)
+    monkeypatch.setattr(channel, "have_transport", lambda cid: True)
+    monkeypatch.setattr(
+        channel.resolver, "trackers_for", lambda ih: ["udp://t1:1", "udp://t2:1"]
+    )
+    ch = asyncio.run(FakeChannel.open(t1.content_id))
+    assert ch.t.trackers == ["udp://t1:1", "udp://t2:1"]
+    ch2 = asyncio.run(FakeChannel.open(t2.content_id, open_one=lambda ih: ch))
+    assert ch2 is ch
+    assert ch.t.trackers == ["udp://t1:1", "udp://t2:1", "udp://t3:1"]

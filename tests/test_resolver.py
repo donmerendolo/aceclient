@@ -364,3 +364,27 @@ def test_unknown_cache_is_capped(monkeypatch):
     for i in range(10):
         r.mark_unknown(f"{i:040x}")
     assert len(r.unknown) == 5
+
+
+def test_trackers_for_merges_kept_transports_sharing_an_infohash(monkeypatch):
+    from types import SimpleNamespace
+
+    r = res.Resolver()
+    ih = "f" * 40
+    r.infohashes[A] = (ih, 1.0)
+    r.set_list("l", {B: "Ch B", C: "Ch C"})
+    fake_files = {
+        A: SimpleNamespace(
+            infohash=bytes.fromhex(ih), trackers=["udp://t1:1", "udp://t2:1"]
+        ),
+        B: SimpleNamespace(
+            infohash=bytes.fromhex(ih), trackers=["udp://t2:1", "udp://t3:1"]
+        ),
+        C: SimpleNamespace(
+            infohash=bytes.fromhex("e" * 40), trackers=["udp://other:1"]
+        ),
+    }
+    monkeypatch.setattr(res, "have_transport", lambda cid: cid in fake_files)
+    monkeypatch.setattr(res, "transport_for", lambda cid: cid)
+    monkeypatch.setattr(res, "Transport", lambda cid: fake_files[cid])
+    assert r.trackers_for(ih) == ["udp://t1:1", "udp://t2:1", "udp://t3:1"]

@@ -60,6 +60,7 @@ class Resolver:
         # lists, read from the event loop: only under the lock, and each list
         # replaced whole, so ids taken out of a list are gone from here too
         self.lists = {}
+        self.list_infohashes = {}  # list name -> set of infohash hexes in it
         # content ids no server knew, or that aren't a live stream: id -> [times
         # in a row, Unix time to ask again]. Kept in a file next to the cache, so
         # a restart doesn't ask about all of them again
@@ -260,16 +261,77 @@ class Resolver:
             out[cid] = fut.result()
         return out
 
-    def set_list(self, name, ids):
-        """The content ids now in a list ({id: its name there})."""
+    def set_list(self, name, ids, infohashes=None):
+        """The content ids now in a list ({id: its name there}), and any bare
+        infohashes it carries."""
         with self.lock:
             self.lists[name] = ids
+            if infohashes is not None:
+                self.list_infohashes[name] = set(infohashes)
+            else:
+                self.list_infohashes.pop(name, None)
+
+    def set_list_infohashes(self, name, infohashes):
+        """Record the resolved infohashes of a tracked list, for deduplication."""
+        with self.lock:
+            if name in self.lists:
+                self.list_infohashes[name] = set(infohashes)
+
+    def earlier_infohashes(self, name):
+        """Infohashes present in lists alphabetically before `name`."""
+        with self.lock:
+            out = set()
+            for other, ids in self.lists.items():
+                if other >= name:
+                    continue
+                out.update(self.list_infohashes.get(other, ()))
+                for cid in ids:
+                    if (entry := self.infohashes.get(cid)) and entry[0]:
+                        out.add(entry[0])
+            return out
+
+    def trackers_for(self, infohash_hex):
+        """Union of tracker URLs from all kept transport files sharing this
+        infohash (local disk/memory only: never makes network requests)."""
+        with self.lock:
+            cids = {
+                cid for cid, (ih, _) in self.infohashes.items() if ih == infohash_hex
+            }
+            unmapped = [
+                cid
+                for ids in self.lists.values()
+                for cid in ids
+                if cid not in self.infohashes
+            ]
+        for cid in unmapped:
+            if not have_transport(cid):
+                continue
+            try:
+                ih = Transport(transport_for(cid)).infohash.hex()
+            except (ValueError, OSError):
+                continue
+            with self.lock:
+                self.infohashes.setdefault(cid, (ih, time.monotonic()))
+            if ih == infohash_hex:
+                cids.add(cid)
+        urls = {}
+        for cid in sorted(cids):
+            if not have_transport(cid):
+                continue
+            try:
+                t = Transport(transport_for(cid))
+            except (ValueError, OSError):
+                continue
+            for u in t.trackers:
+                urls.setdefault(u, None)
+        return list(urls)
 
     def keep_lists(self, names):
         """Forget the lists no longer configured."""
         with self.lock:
             for name in [n for n in self.lists if n not in names]:
                 del self.lists[name]
+                self.list_infohashes.pop(name, None)
 
     def listed(self):
         """Every content id in the lists (a copy: safe to go through)."""

@@ -187,3 +187,52 @@ def test_patterned_names_and_local_playlist_size_are_bounded(monkeypatch, tmp_pa
     monkeypatch.setattr(cfg.playlists, "sources", {"big": str(big)})
     with pytest.raises(ValueError, match="over 32 bytes"):
         playlist.playlist("big")
+
+
+def test_deduplicate_drops_same_infohash_within_and_across_lists_alphabetically(
+    monkeypatch, tmp_path
+):
+    from aceclient.config import cfg
+
+    a_dup = "d" * 40
+    ih_shared = "1" * 40
+    ih_only_b = "2" * 40
+    list_a = tmp_path / "a.m3u"
+    list_b = tmp_path / "b.m3u"
+    list_a.write_text(
+        "#EXTM3U\n"
+        f"#EXTINF:-1,Ch 1 first\nacestream://{A}\n"
+        f"#EXTINF:-1,Ch 1 dup inside a\nacestream://{a_dup}\n"
+        "#EXTINF:-1,Non-Ace\nhttp://example.com/live.m3u8\n"
+    )
+    list_b.write_text(
+        "#EXTM3U\n"
+        f"#EXTINF:-1,Ch 1 from b (same infohash as a)\nacestream://{a_dup}\n"
+        f"#EXTINF:-1,Ch 1 by bare infohash\nhttp://host:6878/ace/getstream?infohash={ih_shared}\n"
+        f"#EXTINF:-1,Ch 2 unique to b\nacestream://{B}\n"
+        f"#EXTINF:-1,Unresolved stays\nacestream://{C}\n"
+    )
+    monkeypatch.setattr(cfg.playlists, "sources", {"a": str(list_a), "b": str(list_b)})
+    monkeypatch.setattr(cfg.playlists, "filter", False)
+    monkeypatch.setattr(cfg.playlists, "deduplicate", True)
+    monkeypatch.setattr(
+        playlist,
+        "live_index",
+        lambda: pytest.fail("index not needed when filter=false"),
+    )
+    mapping = {A: ih_shared, a_dup: ih_shared, B: ih_only_b, C: None}
+    monkeypatch.setattr(
+        playlist.resolver, "resolve_all", lambda cids: {c: mapping[c] for c in cids}
+    )
+    playlist.resolver.keep_lists({})
+
+    out_a = playlist.playlist("a")
+    assert A in out_a and a_dup not in out_a and "http://example.com/live.m3u8" in out_a
+
+    out_b = playlist.playlist("b")
+    # ih_shared already appeared in list "a" (alphabetically before "b")
+    assert a_dup not in out_b and ih_shared not in out_b
+    assert B in out_b and C in out_b
+    # list "a" still keeps ih_shared even after "b" ran (order is alphabetical, not fetch order)
+    assert A in playlist.playlist("a")
+    playlist.resolver.keep_lists({})
