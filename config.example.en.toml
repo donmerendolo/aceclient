@@ -41,8 +41,9 @@ viewer_backlog = 120.0
 # instead of showing them again); false: pass them on, only log them
 skip_repeats = true
 # pieces the source made longer ago than this (seconds, by its clock and
-# ours) are not live video, and aren't played (0: no limit). It trusts the
-# emitter's clock: the one measured was within 0.1 s of ours
+# ours) are not live video, and aren't played (0: no limit, also plays when
+# only peers in time shift are available). It trusts the emitter's clock:
+# the one measured was within 0.1 s of ours
 max_age = 600.0
 
 [peers]

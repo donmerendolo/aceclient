@@ -437,10 +437,13 @@ class Swarm:
     def not_live(self, peers):
         """Why the piece about to go out is not live video, or None: only peers in
         time shift had it (while starting: once playing, they can't hold us up
-        anyway), or the source made it more than stream.max_age ago."""
+        anyway), or the source made it more than stream.max_age ago.
+        stream.max_age = 0 disables both checks."""
+        if not cfg.stream.max_age:
+            return None
         made = self.pace.made.get(self.pieces.next)
         age = time.time() - made if made is not None else None
-        old = cfg.stream.max_age and age is not None and age > cfg.stream.max_age
+        old = age is not None and age > cfg.stream.max_age
         why = []
         if self.phase is Phase.BUFFERING and not self.live(peers):
             why.append(f"only peers in time shift ({len(peers)})")

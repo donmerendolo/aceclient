@@ -225,6 +225,16 @@ def test_video_made_long_ago_is_not_played(monkeypatch):
     assert 4 < s.status(time.monotonic())["video_age"] < 7
 
 
+def test_max_age_zero_allows_time_shifted_and_old_video(monkeypatch):
+    monkeypatch.setattr(cfg.stream, "max_age", 0.0)
+    s, _ = swarm_with(range(1000, 1100), lag=86400)
+    s.schedule()
+    s.pace.made[s.pieces.next] = time.time() - 3 * 3600
+    s.pieces.done[s.pieces.next] = b"v" * T.content_len
+    s.schedule()
+    assert s.phase is Phase.PLAYING and s.written and s.held is None
+
+
 def test_once_playing_a_numbering_with_only_time_shift_is_never_switched_to():
     s, p, _ = playing_swarm(range(1000, 1100))
     p.have = set(range(10, 110))  # a numbering of old video only

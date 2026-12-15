@@ -49,7 +49,8 @@ class Stream:
     # pieces the source made longer ago than this (by its clock and ours) are
     # not live video: not played (peers keeping an old stretch, a channel that
     # is off). Rests on the emitter's clock being right (the one measured was
-    # within 0.1 s; the stamp isn't signed either). 0: no limit
+    # within 0.1 s; the stamp isn't signed either). 0: no limit (also plays
+    # when only peers in time shift are available)
     max_age: float = 600.0
 
 

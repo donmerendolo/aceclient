@@ -45,8 +45,9 @@ viewer_backlog = 120.0
 # de mostrar lo ya visto); false: pasarlos tal cual, solo anotarlos en el log
 skip_repeats = true
 # las piezas que la fuente generó hace más de estos segundos (según su reloj y
-# el nuestro) no son directo y no se reproducen (0: sin límite). Se fía
-# del reloj del emisor: el que se midió iba a menos de 0,1 s del nuestro
+# el nuestro) no son directo y no se reproducen (0: sin límite, también permite
+# reproducir si solo hay peers en time shift). Se fía del reloj del emisor: el
+# que se midió iba a menos de 0,1 s del nuestro
 max_age = 600.0
 
 [peers]
