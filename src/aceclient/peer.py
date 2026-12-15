@@ -214,6 +214,16 @@ class Peer:
         u: support nodes (nt 3) send that too."""
         return self.node_type == 2
 
+    @property
+    def is_support(self):
+        """An Ace support node, as its extended handshake says (nt 3)."""
+        return self.node_type == 3
+
+    @property
+    def is_bootstrap(self):
+        """A bootstrap node, as its extended handshake says (nt 4)."""
+        return self.node_type == 4
+
     def delivered(self, now, n):
         """Record a requested chunk delivery of n bytes at monotonic time now."""
         self.deliveries.append((now, n))
@@ -424,6 +434,10 @@ class Peer:
                     )
                     if self.is_emitter:
                         log.info("peer %s:%d is the emitter", *self.addr)
+                    elif self.is_support:
+                        log.info("peer %s:%d is a support node", *self.addr)
+                    elif self.is_bootstrap:
+                        log.info("peer %s:%d is a bootstrap node", *self.addr)
             return False
         if k == PEERS:
             now = time.monotonic()

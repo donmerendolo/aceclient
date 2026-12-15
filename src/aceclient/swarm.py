@@ -729,6 +729,8 @@ class Swarm:
                 {
                     "addr": hostport(p.addr),
                     "emitter": p.is_emitter,
+                    "support": p.is_support,
+                    "bootstrap": p.is_bootstrap,
                     "incoming": p.incoming,
                     "choked": p.choked,
                     "lagging": p.lagging,
@@ -755,8 +757,17 @@ class Swarm:
             )
             return f"{ip}:{port} ({how})"
         span = f" {min(p.have)}-{max(p.have)}" if p.have else ""
+        role = (
+            "the emitter, "
+            if p.is_emitter
+            else "support, "
+            if p.is_support
+            else "bootstrap, "
+            if p.is_bootstrap
+            else ""
+        )
         return (
-            f"{ip}:{port} ({'the emitter, ' if p.is_emitter else ''}"
+            f"{ip}:{port} ({role}"
             f"{'incoming, ' if p.incoming else ''}"
             f"{'choked' if p.choked else 'unchoked'} for {now - p.since:.0f}s, "
             f"has {len(p.have)} pieces{span}, asked {p.asked_chunks} chunks, "

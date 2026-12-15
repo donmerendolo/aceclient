@@ -497,3 +497,31 @@ def test_status_orders_peers_by_total_received_then_connection_time():
         s.connected[p.addr] = p
     addrs = [row["addr"] for row in s.status(50.0)["peers"]]
     assert addrs == ["1.2.3.3:1", "1.2.3.2:1", "1.2.3.1:1", "1.2.3.4:1"]
+
+
+def test_status_and_describe_peer_report_node_roles():
+    s = Swarm(T, [], None)
+    roles = [
+        (1, 2, "emitter", "the emitter"),
+        (2, 3, "support", "support"),
+        (3, 4, "bootstrap", "bootstrap"),
+        (4, 1, None, None),
+    ]
+    for i, nt, _, _ in roles:
+        p = Peer(s, (f"1.2.3.{i}", 1))
+        p.since, p.node_type = float(i), nt
+        s.connected[p.addr] = p
+    rows = {r["addr"]: r for r in s.status(50.0)["peers"]}
+    for i, _, flag, desc in roles:
+        addr = f"1.2.3.{i}:1"
+        for k in ("emitter", "support", "bootstrap"):
+            assert rows[addr][k] is (k == flag)
+        text = s.describe_peer((f"1.2.3.{i}", 1), s.connected[(f"1.2.3.{i}", 1)], 50.0)
+        if desc:
+            assert f"({desc}, " in text
+        else:
+            assert (
+                "emitter" not in text
+                and "support" not in text
+                and "bootstrap" not in text
+            )

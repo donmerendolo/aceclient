@@ -92,15 +92,23 @@ def test_emitter_recognized_from_its_handshake_not_myinfo():
 
     p = peer()
     p.on_message(hs({b"nt": 2, b"lsp": 5}))
-    assert p.is_emitter
+    assert p.is_emitter and not p.is_support and not p.is_bootstrap
     support = peer()  # a support node sends MYINFO u too: not the emitter
     support.on_message(hs({b"nt": 3}))
     support.on_message(bytes([MYINFO]) + bencode({b"a": 1, b"u": 1}))
-    assert not support.is_emitter
-    for junk in (hs({b"nt": b"2"}), hs({}), bytes([EXTEND, 0]) + b"garbage"):
+    assert support.is_support and not support.is_emitter and not support.is_bootstrap
+    boot = peer()
+    boot.on_message(hs({b"nt": 4}))
+    assert boot.is_bootstrap and not boot.is_emitter and not boot.is_support
+    for junk in (
+        hs({b"nt": b"2"}),
+        hs({b"nt": True}),
+        hs({}),
+        bytes([EXTEND, 0]) + b"garbage",
+    ):
         q = peer()
         q.on_message(junk)
-        assert not q.is_emitter
+        assert not q.is_emitter and not q.is_support and not q.is_bootstrap
 
 
 def test_requests_are_served_only_when_unchoked_and_valid():

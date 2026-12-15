@@ -165,7 +165,8 @@ const TEXT = {
     connecting: "connecting", known: "known", repeating: "repeating", age: "video age",
     noStall: "no stall", stopped: "stopped", notPlaying: "not playing",
     noPeer: "no peer connected", peer: "peer", left: a => "left " + a + " ago",
-    emitter: "emitter", incoming: "incoming", choked: "choked", lagging: "time shift",
+    emitter: "emitter", support: "support", bootstrap: "bootstrap",
+    incoming: "incoming", choked: "choked", lagging: "time shift",
     downCol: "down KB/s", upCol: "up KB/s", got: "got MB", sent: "sent MB", pieces: "pieces",
     pending: "pending", events: "events", eventsOf: n => "events of " + n,
     noneYet: "none yet", noChannels: "no channels open",
@@ -188,7 +189,8 @@ const TEXT = {
     connecting: "conectando", known: "conocidos", repeating: "repitiendo", age: "antigüedad",
     noStall: "sin parones", stopped: "parado", notPlaying: "no se reproduce",
     noPeer: "ningún peer conectado", peer: "peer", left: a => "se fue hace " + a,
-    emitter: "emisor", incoming: "entrante", choked: "choked", lagging: "atrasado",
+    emitter: "emisor", support: "soporte", bootstrap: "arranque",
+    incoming: "entrante", choked: "choked", lagging: "atrasado",
     downCol: "bajada KB/s", upCol: "subida KB/s", got: "recibido MB", sent: "enviado MB", pieces: "piezas",
     pending: "pendientes", events: "eventos", eventsOf: n => "eventos de " + n,
     noneYet: "ninguno todavía", noChannels: "ningún canal abierto",
@@ -395,11 +397,13 @@ function card(c) {
     const cols = (p, t) => [
       [t("peer"), "addr", p && p.addr, "255.255.255.255:65535"],
       ["", "tags", p && (p.gone != null ? t("left", ago(p.gone))
-                       : [p.emitter && t("emitter"), p.incoming && t("incoming"),
+                       : [p.emitter && t("emitter"), p.support && t("support"),
+                          p.bootstrap && t("bootstrap"), p.incoming && t("incoming"),
                           p.choked && t("choked"), p.lagging && t("lagging")]
                          .filter(Boolean).join(", ")),
        // any one tag, or having left: several wrap, one per line if they must
-       [t("emitter"), t("incoming"), t("choked"), t("lagging"), t("left", ago(59 * 60))]],
+       [t("emitter"), t("support"), t("bootstrap"), t("incoming"), t("choked"),
+        t("lagging"), t("left", ago(59 * 60))]],
       [t("downCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.rate), 0)), fmt(99999, 0)],
       [t("upCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.up), 0)), fmt(99999, 0)],
       [t("got"), "num", p && fmt(p.got / 1e6, 1), fmt(99999.9, 1)],
