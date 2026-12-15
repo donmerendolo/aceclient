@@ -12,7 +12,7 @@ uv run ruff check && uv run ruff format --check
 uv run pytest
 ```
 
-Los tests (`tests/`, uno por módulo: `test_swarm.py` prueba `swarm.py`, y así) cubren lo que parsea datos de fuera (mensajes de peers, respuestas de `gettorrent`, URLs, el `id=` del servidor, las listas, el MPEG-TS), el planificador y el ritmo, la reproducción (arranque, saltos, resincronización, cambio de numeración), el diagnóstico de parones, MYINFO, la subida, el reenvío de puertos, `/status` y los estados de cada máquina (`Swarm.phase`, `Output.state`). Se ejecutan con `uv run pytest`.
+Los tests (`tests/`, uno por módulo: `test_swarm.py` prueba `swarm.py`, y así) cubren lo que parsea datos de fuera (mensajes de peers, respuestas de `gettorrent`, URLs, el `id=` del servidor, las listas, el MPEG-TS), el planificador y el ritmo, la reproducción (arranque, saltos, resincronización, cambio de numeración), el diagnóstico de parones, MYINFO, la subida, el reenvío de puertos, `/status` y los estados de la máquina (`Swarm.phase`). Se ejecutan con `uv run pytest`.
 
 Los tests `test_fuzz_*` (con [Hypothesis](https://hypothesis.readthedocs.io/)) dan a cada parser de datos de fuera entradas inventadas: ruido, bencode válido de cualquier forma, casi válido o MPEG-TS desordenado. Comprueban que nada cuelga ni tarda, y que lo malformado acaba en el error que su llamador espera (casi siempre `ValueError`). En cada ejecución prueban 200 entradas por test. Para una pasada larga, de unas 200 000 por test (alrededor de una hora):
 
@@ -46,8 +46,8 @@ Código en `src/aceclient/`:
 | `playlist.py` | listas M3U filtradas a los canales vivos |
 | `resolver.py` | resolución de los content ids de las listas, compartida entre todas: caché, pausas y transportes en segundo plano |
 | `status.py` | la página `/status`: los eventos y datos en vivo de cada canal |
-| `collect.py` | recoger datos de los canales de las listas (`[collect]`): índice, listas, trackers, PEX, canales abiertos, y cuándo lanzar las sondas |
-| `probe.py` | una sonda de `[collect]`: el canal abierto como para un espectador (un `Swarm` que solo pide una pieza), lo que dice cada peer y el veredicto |
+| `collect.py` | almacén SQLite y hooks pasivos de `[collect]`: índice, listas, trackers, PEX, canales abiertos, parones, ritmo y resoluciones |
+| `probe.py` | tareas de fondo de `[collect]` (sondas periódicas y *scrapes*) y `ProbeSwarm`: abre cada canal como un espectador pidiendo una sola pieza y guarda el veredicto |
 | `record.py` | grabar un canal para depurar (`log.record`): mensajes, piezas, salida y log |
 | `about.py` | la versión y el commit del que sale el código: un fichero `COMMIT` que escribe el workflow de release, o el `.git` de la copia desde la que corre |
 | `writer.py` | el hilo que escribe en disco por el bucle principal, en orden y con límite (lo usan `collect.py` y `record.py`) |
