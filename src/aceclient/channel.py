@@ -44,7 +44,7 @@ class Output:
         self.secs = secs or (lambda: 1.0)  # seconds per piece
         self.queues = {}  # viewer's queue -> when it last took something from it
         self.closed = False  # once True, viewers arriving are turned away at once
-        self.recent = collections.deque()  # (when, data) sent in the last seconds
+        self.recent = collections.deque()  # last start_behind seconds of pieces sent
         self.recorder = None  # the channel's recording, if any
         self.infohash = infohash  # the channel's, for [collect]
         s = cfg.stream
@@ -122,10 +122,9 @@ class Output:
             return
         now = time.monotonic()
         cap = self.backlog()
-        self.recent.append((now, data))
-        while self.recent and (
-            now - self.recent[0][0] > cfg.stream.start_behind or len(self.recent) > cap
-        ):
+        keep = min(cap, max(1, math.ceil(cfg.stream.start_behind / self.secs())))
+        self.recent.append(data)
+        while len(self.recent) > keep:
             self.recent.popleft()
         for q, read_at in list(self.queues.items()):
             # a viewer may fall behind for a while (players pause reading when they
@@ -209,7 +208,7 @@ class Output:
     async def consume(self, send):
         q = asyncio.Queue()
         self.join(q)
-        for _, data in list(self.recent)[-(self.backlog() - 1) :]:
+        for data in list(self.recent)[-(self.backlog() - 1) :]:
             q.put_nowait(data)
 
         async def get():
@@ -319,5 +318,10 @@ class Channel:
             chan.also(t)
             return chan
         if extra := await asyncio.to_thread(resolver.trackers_for, t.infohash.hex()):
-            t.trackers = list(dict.fromkeys([*t.trackers, *extra]))
+            t.trackers = list(dict.fromkeys([*getattr(t, "trackers", ()), *extra]))
+        # Re-check after the final await: a concurrent open for another content id
+        # of the same infohash may have created the channel while we fetched trackers
+        if open_one and (chan := open_one(t.infohash)):
+            chan.also(t)
+            return chan
         return cls(t, index)

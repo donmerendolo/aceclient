@@ -203,3 +203,71 @@ def test_channel_open_and_also_merge_trackers_from_same_infohash(monkeypatch):
     ch2 = asyncio.run(FakeChannel.open(t2.content_id, open_one=lambda ih: ch))
     assert ch2 is ch
     assert ch.t.trackers == ["udp://t1:1", "udp://t2:1", "udp://t3:1"]
+
+
+def test_recent_keeps_start_behind_pieces_even_across_wall_clock_pause(monkeypatch):
+    monkeypatch.setattr(channel.cfg.stream, "start_behind", 10.0)
+    monkeypatch.setattr(channel.cfg.stream, "viewer_backlog", 20.0)
+    clock = [0.0]
+    monkeypatch.setattr(channel.time, "monotonic", lambda: clock[0])
+    out = Output(secs=lambda: 2.0)  # 10 s / 2 s = 5 pieces kept
+    for _ in range(5):
+        out(PAT + PMT + P_SLICE)
+    # 40 s emitter pause (wall clock jumps way past start_behind): recent must
+    # still keep its 5 pieces of video instead of wiping the cushion for new viewers
+    clock[0] = 40.0
+    out(P_SLICE)
+    assert len(out.recent) == 5
+
+
+def test_concurrent_open_for_same_infohash_reuses_channel_after_trackers_await(
+    monkeypatch,
+):
+    import threading
+
+    t1 = SimpleNamespace(
+        content_id="a" * 40,
+        infohash=b"\x02" * 20,
+        name="Ch",
+        piece_len=65536,
+        bitrate=100000,
+        trackers=["udp://t1:1"],
+    )
+    t2 = SimpleNamespace(
+        content_id="b" * 40,
+        infohash=b"\x02" * 20,
+        name="Ch",
+        piece_len=65536,
+        bitrate=100000,
+        trackers=["udp://t2:1"],
+    )
+    opened = {}
+    barrier = threading.Barrier(2)
+
+    class FakeChannel(channel.Channel):
+        def __init__(self, t, index):
+            self.t = t
+            self.record = SimpleNamespace(ids=[t.content_id])
+            opened[t.infohash] = self
+
+    monkeypatch.setattr(
+        channel, "load_source", lambda src: t1 if src == t1.content_id else t2
+    )
+    monkeypatch.setattr(channel, "live_index", dict)
+    monkeypatch.setattr(channel, "have_transport", lambda cid: True)
+
+    def sync_trackers(ih):
+        barrier.wait(timeout=2.0)  # force both coroutines to overlap across await
+        return ["udp://extra:1"]
+
+    monkeypatch.setattr(channel.resolver, "trackers_for", sync_trackers)
+
+    async def run():
+        return await asyncio.gather(
+            FakeChannel.open(t1.content_id, open_one=opened.get),
+            FakeChannel.open(t2.content_id, open_one=opened.get),
+        )
+
+    c1, c2 = asyncio.run(run())
+    assert c1 is c2
+    assert set(c1.record.ids) == {t1.content_id, t2.content_id}
