@@ -4,11 +4,16 @@ peer announced, to see that it is the channel's video. Kept: what each peer
 said, that piece's checks, and the verdict a viewer would have got."""
 
 import asyncio
+import contextvars
 import json
+import logging
+import random
 import time
 
-from . import collect
+from . import collect, playlist
 from .collect import MAX_TEXT, row
+from .config import cfg
+from .index import live_index
 from .listen import swarms
 from .net import hostport
 from .peer import (
@@ -25,8 +30,12 @@ from .peer import (
     decode_myinfo,
     valid_chunk,
 )
+from .resolver import resolver
 from .swarm import ChannelDead, Swarm
-from .transport import load_source
+from .trackers import SCRAPE_BATCH, scrape
+from .transport import have_transport, load_source
+
+log = logging.getLogger("ace")
 
 
 class Heard:
@@ -261,3 +270,109 @@ async def probe(cid):
         round(time.monotonic() - start, 3),
         verdict,
     )
+
+
+def listed():
+    """The listed channels whose transport file is kept: nothing to resolve."""
+    return [c for c in resolver.listed() if have_transport(c)]
+
+
+async def run():
+    """Background [collect] runner: periodic probes and tracker scrapes."""
+    log.addFilter(collect.quiet)
+    try:
+        await asyncio.gather(probes(), scrapes())
+    finally:
+        log.removeFilter(collect.quiet)
+
+
+async def scrapes():
+    """Every scrape_every: each tracker of the listed channels, its channels in
+    batches, one batch at a time; the trackers side by side."""
+
+    def group():
+        by = {}
+        for cid in listed():
+            try:
+                t = load_source(cid)
+            except Exception:  # noqa: BLE001, S112 - a damaged copy: left out this time
+                continue
+            for url in t.all_trackers(cfg.trackers.extra):
+                by.setdefault(url, {})[t.infohash] = None
+        return by
+
+    async def one(url, infohashes):
+        for i in range(0, len(infohashes), SCRAPE_BATCH):
+            batch, start, counts, error = (
+                infohashes[i : i + SCRAPE_BATCH],
+                time.time(),
+                None,
+                None,
+            )
+            try:
+                got = await asyncio.to_thread(scrape, url, batch)
+                counts = json.dumps({ih.hex(): list(n) for ih, n in got.items()})
+            except Exception as e:  # noqa: BLE001 - no answer is data too
+                error = repr(e)[:MAX_TEXT]
+            row(
+                "scrapes",
+                start,
+                url,
+                round(time.time() - start, 3),
+                error,
+                json.dumps([ih.hex() for ih in batch]),
+                counts,
+            )
+            await asyncio.sleep(1)  # one packet a second to each tracker at most
+
+    while True:
+        start = time.monotonic()
+        if collect.active():
+            by = await asyncio.to_thread(group)
+            await asyncio.gather(*(one(u, list(ihs)) for u, ihs in by.items()))
+        await asyncio.sleep(
+            max(1.0, start + cfg.collect.scrape_every - time.monotonic())
+        )
+
+
+async def probes():
+    """Rounds over the listed channels, one channel every `every / count`
+    seconds: a steady trickle, not a burst."""
+    loop = asyncio.get_running_loop()
+    tasks = set()
+    try:
+        while True:
+            if not collect.active():
+                await asyncio.sleep(60)
+                continue
+            # not before the lists are loaded: a round has the channels it starts with
+            cids = await asyncio.to_thread(listed) if playlist.loaded else []
+            if not cids:
+                await asyncio.sleep(60)
+                continue
+            random.shuffle(cids)
+            start, every = loop.time(), cfg.collect.every
+            for i, cid in enumerate(cids):
+                await asyncio.sleep(
+                    max(0.0, start + i * every / len(cids) - loop.time())
+                )
+                if not collect.active():
+                    break
+                # Ace's index as it was then (downloaded at most once per 5 min):
+                # otherwise it is only fetched when a channel is opened
+                await asyncio.to_thread(live_index)
+                task = asyncio.create_task(probe(cid), context=contextvars.Context())
+                tasks.add(task)
+                task.add_done_callback(tasks.discard)
+                task.add_done_callback(report)
+            await asyncio.sleep(max(1.0, start + every - loop.time()))
+    finally:
+        for task in tasks:
+            task.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+
+def report(task):
+    if not task.cancelled() and (e := task.exception()) is not None:
+        log.debug("collect: a probe failed: %r", e)

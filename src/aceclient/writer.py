@@ -7,6 +7,7 @@ import logging
 import queue
 import threading
 import time
+import weakref
 
 from .config import write_atomic
 
@@ -29,7 +30,8 @@ class Writer:
         self.lock = threading.Lock()
         self.queue = queue.Queue()
         self.thread = None  # started with the first write
-        atexit.register(self.flush, FLUSH_AT_EXIT)  # its thread dies with the process
+        ref = weakref.ref(self)
+        atexit.register(lambda: (w := ref()) and w.flush(FLUSH_AT_EXIT))
 
     def put(self, job, size=1):
         """job() run in the thread, after what was put before it; False, and not

@@ -21,7 +21,7 @@ import subprocess
 import sys
 import tomllib
 
-from . import about, collect, status
+from . import about, probe, status
 from .channel import Channel
 from .config import ConfigFile, Settings, apply, cfg, validate
 from .index import describe, live_index
@@ -50,7 +50,7 @@ async def main_async(args, config):
     if cfg.server.port:
         background.append(asyncio.create_task(keep_warm()))
         background.append(asyncio.create_task(resolver.keep_transports()))
-        background.append(asyncio.create_task(collect.run()))
+        background.append(asyncio.create_task(probe.run()))
     if config:
         background.append(asyncio.create_task(config.watch()))
     try:

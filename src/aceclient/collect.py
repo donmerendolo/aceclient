@@ -25,13 +25,11 @@ A disk error stops the collecting, with a warning; aceclient goes on. The
 writes are made by a thread of their own, in order: a slow disk never holds up
 the event loop, and so the video."""
 
-import asyncio
 import contextlib
 import contextvars
 import hashlib
 import json
 import logging
-import random
 import sqlite3
 import threading
 import time
@@ -183,15 +181,21 @@ def stop(e):
     log.warning("collecting data stopped: %r", e)
 
 
+def active():
+    """Whether collecting is enabled and has not been stopped by a disk error."""
+    return bool(cfg.collect.enabled) and not _broken
+
+
 def write(method):
-    """Never lets collecting break what it watches: method(store) is run by the
-    writer thread, in order; a disk error there stops collecting."""
-    if (s := store()) is None:
+    """Never lets collecting break what it watches: opening SQLite and running
+    method(store) both happen on the writer thread, in order, so a slow disk
+    never blocks the event loop; a disk error there stops collecting."""
+    if not active():
         return
 
     def job():
         try:
-            if not _broken:
+            if (s := store()) is not None:
                 method(s)
         except (sqlite3.Error, OSError) as e:
             stop(e)
@@ -214,8 +218,10 @@ def settings():
 
 
 def settings_changed(changes):
+    if not active():
+        return
     if _store is None:
-        store()  # collecting just turned on: it opens with them
+        write(lambda s: None)  # collecting just turned on: open on writer thread
     else:
         row("settings", *settings())
 
@@ -328,7 +334,7 @@ def output_event(infohash, event, secs):
 def pace(t, measured, why):
     """Seconds per piece: as declared (content over bitrate) and as measured from
     the emitter's stamps; why: "first" measured, or "closed" with the channel."""
-    declared = t.content_len / t.bitrate
+    declared = getattr(t, "declared_pace", t.content_len / t.bitrate)
     row("paces", time.time(), t.infohash.hex(), source(), declared, measured, why)
 
 
@@ -383,106 +389,3 @@ def channel(t, opened, video_after, end):
 def quiet(record):
     """What a probe logs is not for the user: only errors (bugs) go through."""
     return record.levelno >= logging.ERROR or not probing.get()
-
-
-def listed():
-    """The listed channels whose transport file is kept: nothing to resolve."""
-    from .resolver import resolver
-    from .transport import have_transport
-
-    return [c for c in resolver.listed() if have_transport(c)]
-
-
-async def run():
-    log.addFilter(quiet)
-    await asyncio.gather(probes(), scrapes())
-
-
-async def scrapes():
-    """Every scrape_every: each tracker of the listed channels, its channels in
-    batches, one batch at a time; the trackers side by side."""
-    from .trackers import SCRAPE_BATCH, scrape
-    from .transport import load_source
-
-    def group():
-        by = {}
-        for cid in listed():
-            try:
-                t = load_source(cid)
-            except Exception:  # noqa: BLE001, S112 - a damaged copy: left out this time
-                continue
-            for url in dict.fromkeys(t.trackers + cfg.trackers.extra):
-                by.setdefault(url, {})[t.infohash] = None
-        return by
-
-    async def one(url, infohashes):
-        for i in range(0, len(infohashes), SCRAPE_BATCH):
-            batch, start, counts, error = (
-                infohashes[i : i + SCRAPE_BATCH],
-                time.time(),
-                None,
-                None,
-            )
-            try:
-                got = await asyncio.to_thread(scrape, url, batch)
-                counts = json.dumps({ih.hex(): list(n) for ih, n in got.items()})
-            except Exception as e:  # noqa: BLE001 - no answer is data too
-                error = repr(e)[:MAX_TEXT]
-            row(
-                "scrapes",
-                start,
-                url,
-                round(time.time() - start, 3),
-                error,
-                json.dumps([ih.hex() for ih in batch]),
-                counts,
-            )
-            await asyncio.sleep(1)  # one packet a second to each tracker at most
-
-    while True:
-        start = time.monotonic()
-        if store() is not None:
-            by = await asyncio.to_thread(group)
-            await asyncio.gather(*(one(u, list(ihs)) for u, ihs in by.items()))
-        await asyncio.sleep(
-            max(1.0, start + cfg.collect.scrape_every - time.monotonic())
-        )
-
-
-async def probes():
-    """Rounds over the listed channels, one channel every `every / count`
-    seconds: a steady trickle, not a burst."""
-    from . import playlist
-    from .index import live_index  # they import this module
-    from .probe import probe
-
-    loop = asyncio.get_running_loop()
-    tasks = set()
-    while True:
-        if store() is None:
-            await asyncio.sleep(60)
-            continue
-        # not before the lists are loaded: a round has the channels it starts with
-        cids = await asyncio.to_thread(listed) if playlist.loaded else []
-        if not cids:
-            await asyncio.sleep(60)
-            continue
-        random.shuffle(cids)
-        start, every = loop.time(), cfg.collect.every
-        for i, cid in enumerate(cids):
-            await asyncio.sleep(max(0.0, start + i * every / len(cids) - loop.time()))
-            if store() is None:
-                break
-            # Ace's index as it was then (downloaded at most once per 5 min):
-            # otherwise it is only fetched when a channel is opened
-            await asyncio.to_thread(live_index)
-            task = asyncio.create_task(probe(cid), context=contextvars.Context())
-            tasks.add(task)
-            task.add_done_callback(tasks.discard)
-            task.add_done_callback(report)
-        await asyncio.sleep(max(1.0, start + every - loop.time()))
-
-
-def report(task):
-    if not task.cancelled() and (e := task.exception()) is not None:
-        log.debug("collect: a probe failed: %r", e)

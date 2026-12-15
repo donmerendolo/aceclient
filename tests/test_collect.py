@@ -184,7 +184,7 @@ def test_writes_wait_for_the_disk_in_their_own_thread(db, monkeypatch):
 def test_probes_wait_for_the_lists_and_keep_the_index_as_it_was(db, monkeypatch):
     import asyncio
 
-    from aceclient import index, playlist
+    from aceclient import playlist
     from aceclient import probe as probe_module
 
     class Done(Exception):
@@ -193,10 +193,10 @@ def test_probes_wait_for_the_lists_and_keep_the_index_as_it_was(db, monkeypatch)
     seen, sleeps, real_sleep = [], [], asyncio.sleep
     rounds = iter([[], ["a"]])  # the lists loaded, but no channel in them yet
     monkeypatch.setattr(playlist, "loaded", False)
-    monkeypatch.setattr(collect, "listed", lambda: next(rounds))
-    monkeypatch.setattr(index, "live_index", lambda: seen.append("index"))
+    monkeypatch.setattr(probe_module, "listed", lambda: next(rounds))
+    monkeypatch.setattr(probe_module, "live_index", lambda: seen.append("index"))
 
-    async def probe(cid):
+    async def fake_probe(cid):
         seen.append(cid)
 
     async def sleep(secs):
@@ -206,10 +206,10 @@ def test_probes_wait_for_the_lists_and_keep_the_index_as_it_was(db, monkeypatch)
         if len(sleeps) == 4:  # the wait after the first round with channels
             raise Done
 
-    monkeypatch.setattr(probe_module, "probe", probe)
+    monkeypatch.setattr(probe_module, "probe", fake_probe)
     monkeypatch.setattr(asyncio, "sleep", sleep)
     with pytest.raises(Done):
-        asyncio.run(collect.probes())
+        asyncio.run(probe_module.probes())
     # not loaded, then empty: a minute each, not a whole round (cfg.collect.every)
     assert sleeps[:2] == [60, 60]
     assert seen == ["index", "a"]
