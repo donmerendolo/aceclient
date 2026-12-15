@@ -72,10 +72,7 @@ def good_peers():
 
 
 def behind_warp(addr):
-    try:
-        return ipaddress.ip_address(addr[0]) in WARP
-    except ValueError:
-        return False
+    return addr[0].startswith("104.28.")
 
 
 class Connections:
@@ -181,7 +178,10 @@ class Connections:
 
     def accept(self, reader, writer, hs):
         """Take an incoming connection; False if we don't want it."""
-        addr = writer.get_extra_info("peername")[:2]
+        peername = writer.get_extra_info("peername")
+        if not peername:
+            return False
+        addr = peername[:2]
         if (
             addr in self.connected
             or self.established() >= cfg.peers.max_peers
@@ -192,6 +192,10 @@ class Connections:
         return True
 
     async def connect(self, addr, incoming=None):
+        if addr in self.connected:
+            if incoming:
+                incoming[1].close()
+            return
         peer = self.connected[addr] = self.new_peer(addr, incoming is not None)
         closed = False
         try:
@@ -232,7 +236,8 @@ class Connections:
                 )
             self.failed[addr] = time.monotonic()
         finally:
-            del self.connected[addr]
+            if self.connected.get(addr) is peer:
+                del self.connected[addr]
             self.gone()  # its slot, if it had one, goes to someone else
             if peer.since is not None:
                 self.answered.add(addr)
@@ -249,7 +254,7 @@ class Connections:
         if time.monotonic() < self.rejoin.get(addr, 0):
             return REJOIN_EVERY
         n = self.fails.get(addr, 1)
-        return min(RETRY_AFTER * 2 ** (n - 1), MAX_RETRY_WAIT)
+        return min(RETRY_AFTER * 2 ** min(n - 1, 20), MAX_RETRY_WAIT)
 
     def from_pex(self, sender, peers):
         """The peers another peer is connected to (PEERS). Filtered as a tracker's

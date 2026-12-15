@@ -139,7 +139,11 @@ class Listener:
         self.public_ip, self.port = None, None
 
     async def handle(self, reader, writer):
-        addr = "%s:%d" % writer.get_extra_info("peername")[:2]  # noqa: UP031
+        peername = writer.get_extra_info("peername")
+        if not peername:
+            writer.close()
+            return
+        addr = "%s:%d" % peername[:2]  # noqa: UP031
         if self.handshaking >= MAX_INCOMING_HANDSHAKES:
             writer.close()
             return

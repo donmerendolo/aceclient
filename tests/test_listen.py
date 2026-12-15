@@ -50,3 +50,14 @@ def test_the_mapping_is_renewed_at_half_the_lifetime_granted(monkeypatch):
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(listen.Listener().run())
     assert asked == [0.0, 15.0, 30.0, 45.0]
+
+
+def test_incoming_without_peername_closes_cleanly():
+    from types import SimpleNamespace
+
+    closed = []
+    writer = SimpleNamespace(
+        get_extra_info=lambda k: None, close=lambda: closed.append(1)
+    )
+    asyncio.run(listen.Listener().handle(None, writer))
+    assert closed == [1]

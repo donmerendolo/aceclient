@@ -117,3 +117,15 @@ def test_a_peer_that_keeps_closing_on_us_is_retried_less_and_less():
         waits.append(s.retry_wait(addr))
     assert waits == [connections.RETRY_AFTER * k for k in (1, 2, 4)]
     assert addr in s.answered and addr not in s.connected
+
+
+def test_retry_wait_never_overflows_after_many_failures():
+    s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
+    s.fails[("8.8.8.8", 8621)] = 5000
+    assert s.retry_wait(("8.8.8.8", 8621)) == connections.MAX_RETRY_WAIT
+
+
+def test_accept_without_peername_is_refused():
+    s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
+    writer = SimpleNamespace(get_extra_info=lambda k: None)
+    assert s.accept(None, writer, b"") is False
