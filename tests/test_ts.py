@@ -1,5 +1,6 @@
 import time
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from tsdata import (
@@ -480,3 +481,90 @@ def test_keyframe_finder_waits_for_all_pmts_in_multiprogram_ts():
     assert f.feed(pat2 + audio_pmt + P_SLICE) is None
     assert f.feed(video_pmt + P_SLICE) is None
     assert f.feed(pat2 + IDR) == 5 * PACKET
+
+
+def test_remuxed_repeat_with_shifted_timestamps_is_left_out():
+    def frame(pts, picture, cc=0):
+        pkt = bytearray(pes_with_pts(pts))
+        pkt[3] = (pkt[3] & 0xF0) | (cc & 0xF)
+        rest = bytearray(packet(VIDEO_PID, picture, False))
+        rest[3] = (rest[3] & 0xF0) | ((cc + 1) & 0xF)
+        return bytes(pkt) + bytes(rest)
+
+    # First stretch: frames 0..100 at 100.00..104.00 s (0..99 hashed whole)
+    t = Timeline()
+    first = b"".join(frame(100 + i / 25, b"pic %d" % i, i) for i in range(101))
+    assert t.feed(PAT + PMT + first)[1] == []
+
+    # Remuxed repeat: frames 20..99 re-sent with DTS shifted +1.0 s (starts at
+    # 101.80 < 104.00, so behind) and different continuity counters, then new frames
+    repeat = b"".join(frame(101 + i / 25, b"pic %d" % i, i + 7) for i in range(20, 100))
+    new = b"".join(frame(101 + i / 25, b"pic %d" % i, i + 7) for i in range(100, 106))
+    out, events = t.feed(repeat + new)
+    assert out == new and events == [("repeat", 3.2)]
+
+    # Remuxed repeat after an unseen prelude that passes the old peak:
+    # go back to unseen frames at 95.00..105.36 (passing peak 105.20), then
+    # re-send frames 100..105 shifted +5.0 s (110.00..110.20)
+    prelude = b"".join(
+        frame(95.02 + i / 25, b"pre %d" % i, i) for i in range(260)
+    )  # 95.02..105.38
+    repeat2 = b"".join(
+        frame(106 + i / 25, b"pic %d" % i, i + 3) for i in range(100, 106)
+    )
+    after = b"".join(
+        frame(106 + i / 25, b"after %d" % i, i + 3) for i in range(106, 110)
+    )
+    out_pre, ev_pre = t.feed(prelude)
+    out2, ev2 = t.feed(repeat2 + after)
+    assert out_pre == prelude and [e for e, _ in ev_pre] == ["back"]
+    assert out2 == after and [e for e, _ in ev2] == ["repeat"]
+
+    # After a negatively shifted remuxed repeat (like a clock reset to 0),
+    # landing() accounts for repeat_shift and peak follows the new clock.
+    t2 = Timeline()
+    t2.feed(
+        PAT + PMT + b"".join(frame(600 + i / 25, b"m %d" % i, i) for i in range(150))
+    )
+    # Re-send frames 50..149 on a clock reset to 0.00..3.96 (shift = -602 s)
+    head = b"".join(frame(i / 25, b"m %d" % (50 + i), i + 5) for i in range(20))
+    out3, events3 = t2.feed(head)
+    assert out3 == b"" and events3 == [("repeat", 3.96)]
+    # Still inside the shifted repeat at 2.00..2.76 (expected end is 3.96)
+    mid = b"".join(frame(2 + i / 25, b"m %d" % (100 + i), i) for i in range(20))
+    assert t2.landing(mid) == pytest.approx((-1.96, 0.76), abs=1e-4)
+    # Exit onto new frames at 4.00..4.16: peak must follow the new clock (~4 s),
+    # not remain stuck at 605.96 s
+    resumed = b"".join(frame(4 + i / 25, b"fresh %d" % i, i) for i in range(5))
+    assert t2.feed(resumed)[0] == resumed
+    assert t2.peak == round((4 + 4 / 25) * 90000)
+
+
+def test_identical_consecutive_frames_are_not_a_remuxed_repeat():
+    def blank(pts):
+        return pes_with_pts(pts) + packet(VIDEO_PID, b"black", False)
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(blank(100 + i / 25) for i in range(50)))
+    # Clock goes back to new stream starting with identical black frames
+    new_black = b"".join(blank(50 + i / 25) for i in range(20))
+    out, events = t.feed(new_black)
+    assert out == new_black and [e for e, _ in events] == ["back"]
+
+
+def test_ahead_jump_marks_discontinuity_at_video_resume_not_earlier_audio():
+    audio = lambda seconds: pes(0x101, 0xC0, seconds)
+
+    t, m = Timeline(), Marker()
+    start = PAT + PMT + pes_with_pts(100) + audio(100.0)
+    assert m.feed(t.feed(start)[0], t.breaks, t.pids) == start
+
+    # 6 s of continuous audio while video drops out, then video resumes at 106.04 s
+    audio_only = b"".join(audio(100.2 + i * 0.2) for i in range(29))
+    video_back = pes_with_pts(106.04) + P_SLICE
+    out, events = t.feed(audio_only + video_back)
+    assert [e for e, _ in events] == ["apart", "ahead"]
+    marked = m.feed(out, t.breaks, t.pids)
+    # Continuous audio before video resumes must pass untouched (no marker on it)
+    assert marked.startswith(audio_only)
+    assert marked[len(audio_only) :] == marker(VIDEO_PID, 15) + video_back

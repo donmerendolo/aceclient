@@ -191,6 +191,29 @@ def pes_start(pl):
     return pl[3], pts, dts, bytes(pl[9 + pl[8] :][:SAME])
 
 
+def frame_es_hash(buf, start, end, vpid):
+    """SHA-1 of the video elementary stream bytes in a frame spanning buf[start:end].
+    Independent of TS/PES headers (PTS, DTS, continuity counters), so it matches
+    a repeat even when the emitter re-muxed it with a shifted clock."""
+    h = hashlib.sha1()
+    pl = payload(buf[start : start + PACKET])[0]
+    if len(pl) >= 9:
+        h.update(pl[9 + pl[8] :])
+    vhi, vlo = vpid >> 8, vpid & 0xFF
+    i = start + PACKET
+    while i + PACKET <= end:
+        if (buf[i + 1] & 0x1F) == vhi and buf[i + 2] == vlo:
+            afc = (buf[i + 3] >> 4) & 3
+            if afc == 1:
+                h.update(buf[i + 4 : i + PACKET])
+            elif afc == 3:
+                off = 5 + buf[i + 4]
+                if off < PACKET:
+                    h.update(buf[i + off : i + PACKET])
+        i += PACKET
+    return h.digest()
+
+
 class Timeline:
     """Follows the video timestamps of the stream as it goes out.
 
@@ -212,9 +235,13 @@ class Timeline:
     The first frame of a repeat must be the same as the one sent, byte for byte,
     from its first packet to the next frame's: its timestamps and first bytes
     alone can be those of new video (an encoder that starts over twice, its
-    keyframe's headers the same each time). Every repeat recorded is a byte
-    copy, so this holds for them; for new video it would take the same coded
-    picture. So that frame is held back until it has all come.
+    keyframe's headers the same each time). For a byte-copy repeat this holds
+    on the TS packets as sent, so that frame is held back until it has all come.
+    Some emitters instead remux the repeat with a shifted PTS/DTS clock (or
+    after resetting their clock to 0), keeping the coded video elementary stream
+    identical byte for byte: those are detected by hashing the video elementary
+    stream of each frame and requiring two distinct consecutive frames to match
+    in order.
 
     A repeat can also start before the first frame we sent (a viewer who joined
     during the stretch the emitter re-sends): the timestamps go back to frames
@@ -271,12 +298,22 @@ class Timeline:
         # what went out ended then and its last bytes (see frame); None otherwise
         self.cut = None
         self.cut_tail = None  # the tail to end a repeat found behind the cut at
+        # kept across peak advances after a backward jump, for remuxed repeats
+        # whose unseen prelude passes the old peak before reaching sent frames
+        self.last_back = None
         self.sent = 0  # ticks of stream sent so far, to know what is old
         # PTS -> (self.sent then, start of that frame, where it went out)
         self.seen = {}
         self.order = collections.deque()  # (self.sent, PTS) as they went out
+        # video ES sha1 -> (self.sent, pts, dts, here, seq), for remuxed repeats
+        self.es_seen = {}
+        self.es_order = collections.deque()  # (self.sent, es_sha1, start)
+        self.es_starts = collections.Counter()  # start bytes -> active count in es_seen
+        self.seq = 0
         self.dropping = None  # PTS where the repeat being left out started
         self.dropped = None  # DTS of the last frame of it left out
+        self.remux_dropping = False  # dropping a remuxed repeat (shifted clock)
+        self.repeat_shift = 0  # DTS offset (ticks) of a remuxed repeat
         self.fresh = 0  # frames that went out never sent before (not repeats)
         self.offset = 0  # bytes passed on so far
         self.tail = b""  # the last bytes passed on
@@ -284,7 +321,7 @@ class Timeline:
         self.carry = b""  # and the end of what was left out, in case it is split
         self.finder = None  # after a jump: looking for a keyframe to go on from
         self.whole = {}  # PTS -> sha1 of that frame as it went out, start to end
-        self.unhashed = collections.deque()  # (where, PTS) of frames not hashed yet
+        self.unhashed = collections.deque()  # (where, PTS, DTS, start, seq)
         self.out_tail = bytearray()  # what went out since the first of them
         self.out_tail_at = 0  # where that starts
         self.pids = set()  # every PID seen: the ones a break is marked on
@@ -344,12 +381,13 @@ class Timeline:
                     hold = frame_from
                     return
                 # where buf's bytes go out, if they do: buf[x] at at + x
-                at = self.offset + out_len - kept_from
+                base = cut if was is not None else kept_from
+                at = self.offset + out_len - base
                 events.extend(
                     self.frame(
                         *found[1:],
                         at + pos,
-                        at + max(kept_from, cut),
+                        at + max(base, cut),
                         pos - piece,
                         whole,
                     )
@@ -361,10 +399,13 @@ class Timeline:
                     chunk = buf[kept_from : max(kept_from, cut)]
                     out.append(chunk)
                     out_len += len(chunk)
-                    tail = self.cut_tail or (self.tail + b"".join(out))[-TAIL:]
+                    if self.remux_dropping:
+                        self.splice, resume = None, None
+                    else:
+                        tail = self.cut_tail or (self.tail + b"".join(out))[-TAIL:]
+                        self.splice = tail if len(tail) == TAIL else None
+                        resume = self.find_end(buf, max(kept_from, cut))
                     self.cut_tail = None
-                    self.splice = tail if len(tail) == TAIL else None
-                    resume = self.find_end(buf, max(kept_from, cut))
                     events[mark:-1] = [
                         e for e in events[mark:-1] if e[0] not in AV_EVENTS
                     ]
@@ -487,7 +528,8 @@ class Timeline:
         self.breaks.append(self.offset)
         self.rest, self.synced = b"", False
         self.dropping, self.splice, self.carry = None, None, b""
-        self.cut = None
+        self.remux_dropping, self.repeat_shift = False, 0
+        self.cut = self.last_back = None
         self.unhashed.clear()  # what went out before doesn't go on into what comes
         self.out_tail.clear()
 
@@ -499,11 +541,15 @@ class Timeline:
         before; behind it (< 0), the copy is still going on (see Swarm.landed).
         Only an estimate: a repeat that started before the first frame sent went
         out in two stretches, so where its end is can't be told in bytes."""
-        tail = self.splice
-        if self.dropping is None or not tail or tail in data:
+        if self.dropping is None:
             return None
-        # the tail can start in the piece before and end in this one
-        if any(data.startswith(tail[-k:]) for k in range(PACKET, TAIL)):
+        tail = self.splice
+        if tail:
+            if tail in data or any(
+                data.startswith(tail[-k:]) for k in range(PACKET, TAIL)
+            ):
+                return None
+        elif not self.remux_dropping:
             return None
         dts, i = [], sync_offset(data)
         while i is not None and i + PACKET <= len(data):
@@ -518,7 +564,8 @@ class Timeline:
             i += PACKET
         if not dts:
             return None
-        return ahead(dts[0], self.top) / TICKS, ahead(dts[-1], dts[0]) / TICKS
+        expected = (self.top + self.repeat_shift) % WRAP
+        return ahead(dts[0], expected) / TICKS, ahead(dts[-1], dts[0]) / TICKS
 
     def find_end(self, buf, start, before=0):
         """Where the repeat being left out reaches the tail passed on before it,
@@ -544,11 +591,37 @@ class Timeline:
     def frame(self, pts, dts, start, here, end, into, whole=False):
         """A video frame starting; `here`: where it goes out if it does, `end`:
         where what goes out ends if it is a repeat, `into`: bytes into the piece
-        going out its start is, `whole`: all of it is the frame sent with its
-        PTS (see whole_frame)."""
+        going out its start is, `whole`: True for an exact byte-copy repeat,
+        ("remux", orig_pts, orig_dts, orig_here) for a remuxed repeat with a
+        shifted clock, ("remux_cont", ...) while still inside one (see whole_frame)."""
         events = []
         if self.dropping is not None:
-            if self.was_sent(pts, start):  # still the repeat
+            if self.remux_dropping:
+                if isinstance(whole, tuple) and whole[0] == "remux_cont":
+                    _, _orig_pts, orig_dts, orig_here = whole
+                    again = ahead(dts, self.dropped) < -self.gap
+                    self.dropped = dts
+                    if again:
+                        self.repeat_shift = ahead(dts, orig_dts)
+                        back = ahead(self.top, orig_dts)
+                        if back > 0 and self.skip_ahead(
+                            back / TICKS, into + max(0, end - orig_here)
+                        ):
+                            return [("repeat", back / TICKS)]
+                    return []
+                expected = (self.top + self.repeat_shift) % WRAP
+                d = ahead(dts, expected)
+                shifted = bool(self.repeat_shift)
+                self.dropping = None
+                self.remux_dropping, self.repeat_shift = False, 0
+                self.top = dts
+                if shifted:
+                    self.peak, self.cut, self.last_back = dts, None, None
+                if d < -self.gap:
+                    events.append(("back", d / TICKS))
+                elif d > self.gap:
+                    events.append(("overshot", d / TICKS))
+            elif self.was_sent(pts, start):  # still the repeat
                 again = ahead(dts, self.dropped) < -self.gap
                 self.dropped = dts
                 if again and self.skip_ahead(  # back again: another copy, skipped too
@@ -556,39 +629,76 @@ class Timeline:
                 ):
                     return [("repeat", ahead(self.top, dts) / TICKS)]
                 return []
-            d = ahead(dts, self.top)
-            self.dropping = None  # it never reached its cut: see feed
-            if d < 0:  # frames never sent, back: a new stretch
-                events.append(("back", d / TICKS))
-                self.top = dts
-            elif d > self.gap:  # past where it was, by more: frames went missing
-                # after skipping the repeat's pieces: maybe more than its rest
-                events.append(("overshot", d / TICKS))
-                self.top = dts
-            # else past where the stream was: go on
+            else:
+                d = ahead(dts, self.top)
+                self.dropping = None  # it never reached its cut: see feed
+                if d < 0:  # frames never sent, back: a new stretch
+                    events.append(("back", d / TICKS))
+                    self.top = dts
+                elif d > self.gap:  # past where it was, by more: frames went missing
+                    # after skipping the repeat's pieces: maybe more than its rest
+                    events.append(("overshot", d / TICKS))
+                    self.top = dts
+                # else past where the stream was: go on
         elif self.top is not None:
             d = ahead(dts, self.top)
-            if d >= 0 and self.cut and whole and self.was_sent(pts, start):
+            if isinstance(whole, tuple) and whole[0] == "remux":
+                _, orig_pts, orig_dts, orig_here = whole
+                if self.cut is not None and ahead(self.peak, orig_dts) > 0:
+                    cut_dts, cut_end = self.peak, self.cut[0]
+                    self.cut = self.last_back = None
+                elif (
+                    self.last_back is not None
+                    and ahead(self.last_back[0], orig_dts) > 0
+                    and orig_here < self.last_back[1]
+                ):
+                    cut_dts, cut_end, _ = self.last_back
+                    self.last_back = None
+                else:
+                    cut_dts, cut_end = self.top, end
+                back = ahead(cut_dts, orig_dts)
+                shift = ahead(dts, orig_dts)
+                if (
+                    back > 0
+                    and self.skip_repeats
+                    and self.skip_ahead(
+                        back / TICKS, into + max(0, cut_end - orig_here)
+                    )
+                ):
+                    self.dropping, self.dropped = orig_pts, dts
+                    self.top, self.repeat_shift = cut_dts, shift
+                    self.remux_dropping = True
+                    self.cut_tail = None
+                    return [("repeat", back / TICKS)]
+                if back > 0:
+                    events.append(("repeat shown", back / TICKS))
+                    self.breaks.append(end)
+                self.top = dts
+            elif d >= 0 and self.cut and whole is True and self.was_sent(pts, start):
                 # behind the cut still, a frame sent: the repeat started before it
                 back = ahead(self.peak, dts)
                 (cut_end, self.cut_tail), self.cut = self.cut, None
+                self.last_back = None
                 if self.skip_repeats and self.skip_ahead(
                     back / TICKS, self.ends(pts, cut_end, into)
                 ):
                     self.dropping, self.dropped, self.top = pts, dts, self.peak
+                    self.remux_dropping, self.repeat_shift = False, 0
                     return [("repeat", back / TICKS)]
                 self.cut_tail = None
                 events.append(("repeat shown", back / TICKS))
             elif d < 0:
-                if not (self.was_sent(pts, start) and whole):
+                if not (self.was_sent(pts, start) and whole is True):
                     events.append(("back", d / TICKS))
                     self.breaks.append(end)
                     if self.cut is None:  # where the stream was cut: see feed
                         self.cut = (end, None)
+                        self.last_back = (self.peak, end, self.sent)
                 elif self.skip_repeats and self.skip_ahead(
                     -d / TICKS, self.ends(pts, end, into)
                 ):
                     self.dropping, self.dropped = pts, dts
+                    self.remux_dropping, self.repeat_shift = False, 0
                     return [("repeat", -d / TICKS)]
                 else:
                     events.append(("repeat shown", -d / TICKS))
@@ -596,7 +706,9 @@ class Timeline:
                 self.top = dts
             elif d > self.gap:
                 events.append(("ahead", d / TICKS))
-                self.breaks.append(end)
+                # mark where video resumes, not at `end`: audio between frames
+                # may have been continuous across a video-only dropout
+                self.breaks.append(here)
                 self.top = dts
         if not self.was_sent(pts, start):
             self.fresh += 1
@@ -623,43 +735,91 @@ class Timeline:
             self.top = dts
         if self.peak is None or ahead(dts, self.peak) > 0:
             self.peak, self.cut = dts, None  # past where it was: nothing behind
+        self.seq += 1
         self.seen[pts] = (self.sent, start, here)
         self.whole.pop(pts, None)  # this one is hashed once it has all gone out
-        self.unhashed.append((here, pts))
+        self.unhashed.append((here, pts, dts, start, self.seq))
         self.order.append((self.sent, pts))
         while self.order and self.sent - self.order[0][0] > self.keep:
             when, old = self.order.popleft()
             if self.seen.get(old, (None,))[0] == when:
                 del self.seen[old]
                 self.whole.pop(old, None)
+        while self.es_order and self.sent - self.es_order[0][0] > self.keep:
+            when, old_h, old_start = self.es_order.popleft()
+            if self.es_seen.get(old_h, (None,))[0] == when:
+                del self.es_seen[old_h]
+            self.es_starts[old_start] -= 1
+            if self.es_starts[old_start] <= 0:
+                del self.es_starts[old_start]
+        if self.last_back is not None and self.sent - self.last_back[2] > self.keep:
+            self.last_back = None
+
+    def next_frame(self, buf, i):
+        """Offset of the next video PES after buf[i], None if not in buf yet,
+        or -1 if sync was lost or the frame exceeds MAX_FRAME."""
+        n = len(buf)
+        vhi, vlo = self.pid >> 8, self.pid & 0xFF
+        j = i + PACKET
+        while j + PACKET <= n and j - i <= MAX_FRAME:
+            if buf[j] != 0x47:
+                return -1  # sync lost inside it: not what went out
+            b1 = buf[j + 1]
+            if (b1 & 0x40) and (b1 & 0x1F) == vhi and buf[j + 2] == vlo:
+                nxt = pes_start(payload(buf[j : j + PACKET])[0])
+                if nxt and is_video(nxt[0]):
+                    return j
+            j += PACKET
+        return None if j - i <= MAX_FRAME else -1
 
     def whole_frame(self, found, buf, i):
-        """For a video frame starting at buf[i]: True if it may be a repeat (its
-        DTS back, its PTS and first bytes those of a frame sent) and all of it,
-        up to the next frame, is that frame's bytes; None if that can't be told
-        yet (its end isn't in buf); False otherwise."""
+        """For a video frame starting at buf[i]: True if it is an exact byte-copy
+        repeat, ("remux", orig_pts, orig_dts, orig_here) if two consecutive
+        frames match sent video elementary streams (a remuxed repeat with a
+        shifted clock), ("remux_cont", ...) while still inside a remuxed repeat,
+        None if more data is needed, or False otherwise."""
         _, pts, dts, start = found
+        if self.dropping is not None:
+            if not self.remux_dropping or not self.es_starts.get(start):
+                return False
+            j = self.next_frame(buf, i)
+            if j is None:
+                return None
+            if j < 0:
+                return False
+            hit = self.es_seen.get(frame_es_hash(buf, i, j, self.pid))
+            return ("remux_cont", hit[1], hit[2], hit[3]) if hit else False
         behind = ahead(dts, self.top) < 0 if self.top is not None else False
         if self.cut is not None and ahead(dts, self.peak) <= 0:
             behind = True  # still behind the cut, after going back: see frame
-        if (
-            self.dropping is not None
-            or not behind
-            or not self.was_sent(pts, start)
-            or pts not in self.whole
-        ):
+        byte_copy = behind and self.was_sent(pts, start) and pts in self.whole
+        # remuxed repeat (shifted PTS, identical video ES): also handle clock
+        # shifts that happen to land on an already-seen PTS of a different frame
+        remux_cand = (behind or self.last_back is not None) and bool(
+            self.es_starts.get(start)
+        )
+        if not byte_copy and not remux_cand:
             return False
-        j = i + PACKET
-        while j + PACKET <= len(buf) and j - i <= MAX_FRAME:
-            pid = (buf[j + 1] & 0x1F) << 8 | buf[j + 2]
-            if buf[j] != 0x47:
-                return False  # sync lost inside it: not what went out
-            if pid == self.pid and buf[j + 1] & 0x40:
-                nxt = pes_start(payload(buf[j : j + PACKET])[0])
-                if nxt and is_video(nxt[0]):
-                    return hashlib.sha1(buf[i:j]).digest() == self.whole[pts]
-            j += PACKET
-        return None if j - i <= MAX_FRAME else False
+        j = self.next_frame(buf, i)
+        if j is None:
+            return None if byte_copy else False
+        if j < 0:
+            return False
+        if byte_copy and hashlib.sha1(buf[i:j]).digest() == self.whole[pts]:
+            return True
+        if remux_cand:
+            eh1 = frame_es_hash(buf, i, j, self.pid)
+            hit1 = self.es_seen.get(eh1)
+            if hit1 is not None:
+                # require two distinct consecutive frames to match in order, so
+                # identical blank/static frames are never mistaken for a repeat
+                k = self.next_frame(buf, j)
+                if k and k > 0:
+                    eh2 = frame_es_hash(buf, j, k, self.pid)
+                    hit2 = self.es_seen.get(eh2)
+                    if eh2 != eh1 and hit2 is not None and hit2[4] == hit1[4] + 1:
+                        return ("remux", hit1[1], hit1[2], hit1[3])
+        return False
 
     def hash_frames(self, sent):
         """Hash the frames that went out whole by now, each from its start to the
@@ -670,12 +830,20 @@ class Timeline:
             return
         self.out_tail.extend(sent)
         with memoryview(self.out_tail) as mv:
+            n_mv = len(mv)
             while len(self.unhashed) >= 2:
-                (a, pts), (b, _) = self.unhashed[0], self.unhashed[1]
+                (a, pts, dts, start, seq), (b, *_) = self.unhashed[0], self.unhashed[1]
                 entry = self.seen.get(pts)
                 if entry and entry[2] == a and a >= self.out_tail_at:
-                    with mv[a - self.out_tail_at : b - self.out_tail_at] as frame:
-                        self.whole[pts] = hashlib.sha1(frame).digest()
+                    s0, s1 = a - self.out_tail_at, min(b - self.out_tail_at, n_mv)
+                    if s0 < s1:
+                        with mv[s0:s1] as frame:
+                            self.whole[pts] = hashlib.sha1(frame).digest()
+                        if self.pid is not None:
+                            eh = frame_es_hash(mv, s0, s1, self.pid)
+                            self.es_seen[eh] = (entry[0], pts, dts, a, seq)
+                            self.es_order.append((entry[0], eh, start))
+                            self.es_starts[start] += 1
                 self.unhashed.popleft()
         a = self.unhashed[0][0]
         if a - self.out_tail_at > 0:
