@@ -261,7 +261,9 @@ class Server:
                 return s
         if len(self.sessions) >= MAX_SESSIONS:
             idle = next((k for k, s in self.sessions.items() if not s.readers), None)
-            self.sessions.pop(idle or next(iter(self.sessions)))
+            evicted = self.sessions.pop(idle or next(iter(self.sessions)))
+            for reader in evicted.readers:
+                reader.stopped.set()
         s = self.sessions[s.id] = Session(cid, infohash, pid)
         return s
 

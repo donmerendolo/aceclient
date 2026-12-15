@@ -401,3 +401,14 @@ def test_request_without_peername_and_early_hangup():
 
     outcome, sent = asyncio.run(run())
     assert outcome == "client hung up" and sent == []
+
+
+def test_evicting_an_active_session_stops_its_readers(monkeypatch):
+    monkeypatch.setattr(server, "MAX_SESSIONS", 1)
+    srv = server.Server()
+    first = srv.session_for(CID, IH.hex(), "a")
+    reader = server.Request(None, SimpleNamespace(get_extra_info=lambda k: None))
+    first.readers.add(reader)
+    second = srv.session_for(CID, IH.hex(), "b")
+    assert second.id in srv.sessions and first.id not in srv.sessions
+    assert reader.stopped.is_set()
