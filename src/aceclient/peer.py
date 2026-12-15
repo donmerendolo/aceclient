@@ -3,6 +3,7 @@
 import asyncio
 import binascii
 import collections
+import contextlib
 import logging
 import math
 import socket
@@ -248,9 +249,11 @@ class Peer:
                     )
                     if n > MAX_MESSAGE:
                         raise ConnectionError(f"oversized message ({n} bytes)")
-                    if n and self.on_message(await reader.readexactly(n)):
+                    if n and self.on_message(
+                        await asyncio.wait_for(reader.readexactly(n), READ_TIMEOUT)
+                    ):
                         sw.schedule()
-                    await self.writer.drain()
+                    await asyncio.wait_for(self.writer.drain(), READ_TIMEOUT)
             finally:
                 keepalive.cancel()
                 myinfo.cancel()
@@ -265,19 +268,24 @@ class Peer:
 
     async def uploader(self):
         """Send the chunks it asked for, in order, within the upload rate limit."""
-        while True:
-            await self.upload_ready.wait()
-            while self.uploads and not self.am_choking:
-                idx, chunk = self.uploads.popleft()
-                if (found := self.swarm.upload.chunk(idx, chunk)) is None:
-                    continue  # no longer kept
-                ts, data = found
-                await self.swarm.upload.throttle(len(data))
-                self.send(PIECE, struct.pack(">QdH", idx, ts, chunk) + data)
-                self.uploaded += len(data)
-                self.swarm.upload.uploaded += len(data)
-                await self.writer.drain()
-            self.upload_ready.clear()
+        try:
+            while True:
+                await self.upload_ready.wait()
+                while self.uploads and not self.am_choking:
+                    idx, chunk = self.uploads.popleft()
+                    if (found := self.swarm.upload.chunk(idx, chunk)) is None:
+                        continue  # no longer kept
+                    ts, data = found
+                    await self.swarm.upload.throttle(len(data))
+                    if self.am_choking or self.writer.transport.is_closing():
+                        break
+                    self.send(PIECE, struct.pack(">QdH", idx, ts, chunk) + data)
+                    self.uploaded += len(data)
+                    self.swarm.upload.uploaded += len(data)
+                    await asyncio.wait_for(self.writer.drain(), READ_TIMEOUT)
+                self.upload_ready.clear()
+        except (ConnectionError, OSError):
+            self.writer.close()
 
     def choke(self, choking):
         if choking != self.am_choking:
@@ -355,6 +363,8 @@ class Peer:
             )
             raise Closed("it hung up")
         if k == PIECE:
+            if len(m) < 19:
+                return False
             idx, ts, chunk = struct.unpack(">QdH", m[1:19])
             if math.isfinite(ts):  # shown in /status: how old what it gives is
                 self.made_at = ts
@@ -363,12 +373,19 @@ class Peer:
             self.pump()
             return done
         if k == HAVE:
+            if len(m) < 9:
+                return False
             if len(self.have) < MAX_BITFIELD:  # else a flood fills memory
                 self.have.add(struct.unpack(">Q", m[1:9])[0])
-        elif k == LOST:  # never ask for these again
+        elif k == LOST:  # never ask for these again; drop any request already out
             for i in range(1, len(m) - 7, 8):
-                self.have.discard(struct.unpack(">Q", m[i : i + 8])[0])
+                (idx,) = struct.unpack(">Q", m[i : i + 8])
+                self.have.discard(idx)
+                if idx in self.pending:
+                    self.forget(idx)
         elif k == BITFIELD:
+            if len(m) < 13:
+                return False
             first, count = struct.unpack(">QI", m[1:13])
             bits = m[13:]
             if count > len(bits) * 8 or count > MAX_BITFIELD - len(self.have):
@@ -403,9 +420,11 @@ class Peer:
                 self.upload_ready.set()
         elif k == CANCEL and len(m) >= 11:
             req = struct.unpack(">QH", m[1:11])
-            if req in self.uploads:
+            with contextlib.suppress(ValueError):
                 self.uploads.remove(req)
         elif k == PING:  # bandwidth probe, sent every ~10 s
+            if len(m) < 9:
+                return False
             # the PONG must carry exactly the requested padding (~1-2 s of the stream's
             # bitrate): a short one gets us disconnected. Bigger or more frequent
             # requests than real peers make would just have us upload for nothing.

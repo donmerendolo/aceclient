@@ -262,3 +262,27 @@ def test_the_engine_version_and_platform_are_kept_for_collect(monkeypatch):
     )
     peer().on_message(bytes([EXTEND, 0]) + bencode({b"nt": 1, b"v": b"3.2"}))
     assert kept == [(1, 3021100, 2), (1, None, None)]
+
+
+def test_lost_forgets_a_pending_piece_at_once():
+    from aceclient.peer import LOST
+
+    p = peer()
+    p.have = {10, 11}
+    p.request(10)
+    assert 10 in p.pending and p.inflight
+    assert p.on_message(bytes([LOST]) + struct.pack(">Q", 10)) is True
+    assert 10 not in p.have and 10 not in p.pending and not p.queue and not p.inflight
+
+
+def test_truncated_peer_messages_are_ignored():
+    from aceclient.peer import PIECE
+
+    p = peer()
+    for msg in (
+        bytes([PIECE]) + b"\x00" * 5,
+        bytes([HAVE]) + b"\x00" * 3,
+        bytes([BITFIELD]) + b"\x00" * 5,
+        bytes([PING]) + b"\x00" * 4,
+    ):
+        assert p.on_message(msg) is False

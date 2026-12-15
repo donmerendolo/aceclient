@@ -220,7 +220,7 @@ class Pieces:
                 there = left / rates[holder] if rates[holder] else math.inf
                 elsewhere = left / speed(best)
                 waited = now - holder.pending[i]
-                usual = self.urgent_after(holder, i)
+                usual = self.urgent_after(holder, i, now, rates[holder])
                 if waited > URGENT_MIN and (
                     there > URGENT_FACTOR * elsewhere or waited > usual
                 ):
@@ -254,11 +254,12 @@ class Pieces:
                 self.chunks.pop(i, None)  # not chased: asked again whole if late
                 min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
 
-    def urgent_after(self, p, i):
+    def urgent_after(self, p, i, now=None, r=None):
         """How long piece i may take on peer p, by p's own standard, before it is
         asked of another too: urgent_factor times what p takes for it (its speed,
         and the pieces asked of it before). Unmeasured: a piece's duration."""
-        r = p.rate(time.monotonic())
+        if r is None:
+            r = p.rate(time.monotonic() if now is None else now)
         if r:
             ahead = sum(1 for j, t in p.pending.items() if t < p.pending[i]) + 1
             usual = ahead * self.t.piece_len / r
