@@ -226,7 +226,7 @@ class Sim:
         p.writer = Writer(remote)
         p.since, p.choked = clock.now, False
         if kind.emitter:
-            p.info[b"u"] = 1
+            p.node_type = 2
         self.links[addr] = (p, remote)
         self.s.connected[addr] = p
 

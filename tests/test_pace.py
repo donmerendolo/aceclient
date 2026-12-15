@@ -61,3 +61,10 @@ def test_gap_over_huge_range_is_fast():
     t0 = time.monotonic()
     assert p.gap(1000, 10**12) == pytest.approx(1.0)
     assert time.monotonic() - t0 < 0.5
+
+
+def test_secs_has_a_safe_floor():
+    from aceclient.pace import MIN_PIECE_SECS
+
+    p = Pace(SimpleNamespace(content_len=100, bitrate=10**12))
+    assert p.secs() == MIN_PIECE_SECS

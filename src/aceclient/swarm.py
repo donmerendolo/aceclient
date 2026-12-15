@@ -19,12 +19,12 @@ from .config import ago, cfg
 from .connections import Connections
 from .listen import listener, swarms
 from .net import hostport
-from .pace import Pace
+from .pace import Pace, rate
 from .peer import Peer
 from .schedule import Pieces
 from .stall import RESYNC, Stalls
 from .transport import ENGINE_CODE
-from .upload import Uploads, rate
+from .upload import Uploads
 
 log = logging.getLogger("ace")
 
@@ -322,7 +322,7 @@ class Swarm:
                 "real pace %.2f s/piece (declared %.2f): starting at piece %d, "
                 "%.0fs behind, instead of %d",
                 self.pace.piece_secs,
-                self.t.content_len / self.t.bitrate,
+                self.pace.declared,
                 start,
                 (self.newest - start) * self.pace.piece_secs,
                 self.pieces.next,
@@ -713,7 +713,7 @@ class Swarm:
             "state": self.phase.value,
             "behind_live": behind,
             "pace": self.pace.piece_secs,
-            "declared_pace": self.t.content_len / self.t.bitrate,
+            "declared_pace": self.pace.declared,
             "down": rate(self.rates),
             "up": self.upload.rate(),
             "got": self.pieces.received,  # bytes, since the channel opened

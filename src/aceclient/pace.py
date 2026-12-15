@@ -14,6 +14,17 @@ PACE_SPAN = 2.0  # seconds of the source's piece times needed to measure its pac
 # seconds of the source's own clock the pace is measured over (time between the
 # pieces it makes: a burst and the pause before it even out)
 PACE_WINDOW = 60.0
+# floor on seconds/piece: prevents a crafted bitrate or timestamps from blowing
+# up piece windows, upload stores, and viewer backlogs into millions of pieces
+MIN_PIECE_SECS = 0.05
+
+
+def rate(samples):
+    """Bytes/s over (time, bytes so far) samples taken once a second."""
+    if len(samples) < 2:
+        return 0
+    (t0, b0), (t1, b1) = samples[0], samples[-1]
+    return int((b1 - b0) / (t1 - t0)) if t1 > t0 else 0
 
 
 class Pace:
@@ -22,9 +33,13 @@ class Pace:
         self.made = {}  # recent pieces -> when the source made them (PIECE stamps)
         self.piece_secs = None  # real seconds per piece, once measured
 
+    @property
+    def declared(self):
+        return getattr(self.t, "declared_pace", self.t.content_len / self.t.bitrate)
+
     def secs(self):
-        """Seconds per piece: measured, else the declared one."""
-        return self.piece_secs or self.t.content_len / self.t.bitrate
+        """Seconds per piece: measured, else the declared one (never below MIN_PIECE_SECS)."""
+        return max(MIN_PIECE_SECS, self.piece_secs or self.declared)
 
     def reset(self):
         """Starting over elsewhere (Swarm.start_over): the stamps of the pieces

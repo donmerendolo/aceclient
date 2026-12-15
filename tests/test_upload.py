@@ -141,3 +141,11 @@ def test_cancelled_throttle_refunds_upload_clock(monkeypatch):
         assert up.UPLOAD_CLOCK[0] <= before + 0.1
 
     asyncio.run(run())
+
+
+def test_room_is_capped_even_with_huge_keep(monkeypatch):
+    from aceclient import upload as up
+
+    monkeypatch.setattr(cfg.upload, "keep", 1e6)
+    s = uploads()
+    assert s.room() == up.MAX_UPLOAD_PIECES

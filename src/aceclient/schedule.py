@@ -32,6 +32,8 @@ URGENT_MIN = 0.5
 KICK_SLOW = 10
 
 BAD_PIECES = 2  # pieces a peer is shown to have sent bad data in: hung up on
+MAX_WINDOW = 512  # cap on pieces requested ahead of the playhead
+MAX_STRIKES = 1024  # distinct IPs tracked in strikes at most
 
 
 class Pieces:
@@ -131,6 +133,8 @@ class Pieces:
         the official engine, hangs up on a peer once it had a hand in a second
         bad piece)."""
         pieces = self.strikes.setdefault(p.addr[0], set())
+        while len(self.strikes) > MAX_STRIKES:
+            del self.strikes[next(iter(self.strikes))]
         if idx in pieces:
             return
         pieces.add(idx)
@@ -152,7 +156,7 @@ class Pieces:
         (all asked for at once when a channel opens), plus what peers are asked
         to have in hand; as many pieces as that takes at the measured pace."""
         secs = cfg.stream.start_behind + BACKLOG
-        return max(1, math.ceil(secs / self.secs()))
+        return min(MAX_WINDOW, max(1, math.ceil(secs / self.secs())))
 
     def request_missing(self, peers, newest, now):
         window = self.window()

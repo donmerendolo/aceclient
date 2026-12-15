@@ -9,26 +9,20 @@ import struct
 import time
 
 from .config import cfg
+from .pace import rate
 from .peer import HAVE, LOST, MAX_BITFIELD
 
 # who gets the slots, as BitTornado's choker (method 1): those sending us the
-# most right now, all slots but one; that one, and any left free, in turn among
+# most right now, all slots but one; that one, and any left over, in turn among
 # the rest, moving on every OPTIMISTIC_EVERY seconds, so newcomers get to show
 # whether they give back. Slots are reconsidered every RECHOKE_EVERY seconds (a
 # free one is filled at once), not every second
 RECHOKE_EVERY = 10.0
 OPTIMISTIC_EVERY = 30.0
 MIN_RATE = 1.0  # KB/s a peer must send us to be preferred
+MAX_UPLOAD_PIECES = 256  # upper bound on pieces kept in RAM to upload
 
 UPLOAD_CLOCK = [0.0]  # when the upload rate limit lets the next chunk go, all channels
-
-
-def rate(samples):
-    """Bytes/s over (time, bytes so far) samples taken once a second."""
-    if len(samples) < 2:
-        return 0
-    (t0, b0), (t1, b1) = samples[0], samples[-1]
-    return int((b1 - b0) / (t1 - t0)) if t1 > t0 else 0
 
 
 class Uploads:
@@ -57,8 +51,8 @@ class Uploads:
         return rate(self.rates)
 
     def room(self):
-        """Pieces kept to serve: upload.keep seconds of them."""
-        return max(0, math.ceil(cfg.upload.keep / self.secs()))
+        """Pieces kept to serve: upload.keep seconds of them (capped)."""
+        return min(MAX_UPLOAD_PIECES, max(0, math.ceil(cfg.upload.keep / self.secs())))
 
     def keep(self, idx, piece, ts):
         room = self.room()
@@ -143,8 +137,9 @@ class Uploads:
                     self.turns = self.turns[k:] + self.turns[:k]
                     break
         wanting = [p for p in peers if p.wants]
-        feeding = [p for p in wanting if (p.rate(now) or 0) >= MIN_RATE * 1000]
-        feeding.sort(key=lambda p: -(p.rate(now) or 0))
+        rates = {p.addr: p.rate(now) or 0 for p in wanting}
+        feeding = [p for p in wanting if rates[p.addr] >= MIN_RATE * 1000]
+        feeding.sort(key=lambda p: -rates[p.addr])
         chosen = feeding[: max(0, slots - 1)]
         for a in self.turns:
             if len(chosen) >= slots:

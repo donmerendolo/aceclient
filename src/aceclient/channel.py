@@ -2,7 +2,6 @@
 
 import asyncio
 import collections
-import enum
 import logging
 import math
 import time
@@ -29,16 +28,7 @@ KEYFRAME_WAIT = 2.0  # seconds a viewer's start waits for a video keyframe
 # bytes looked through for where to start before a viewer gets anything (no
 # MPEG-TS in them: give up), and for a keyframe after a jump (none: go on)
 MAX_START_BYTES = 1 << 24
-
-
-class Watched(enum.Enum):
-    """Whether an Output has viewers. ALONE <-> WATCHED as they come and go;
-    CLOSED once the stream is over, for good: a viewer arriving then is turned
-    away at once (it would otherwise wait forever for data that never comes)."""
-
-    ALONE = "alone"
-    WATCHED = "watched"
-    CLOSED = "closed"
+MAX_BACKLOG = 1024  # cap on pieces queued per viewer or held in recent
 
 
 class Output:
@@ -48,19 +38,18 @@ class Output:
     already open (or Dispatcharr reconnecting) starts with the same cushion as the
     first one, instead of right at the live edge where any delay is a stall."""
 
-    def __init__(self, name=""):
+    def __init__(self, name="", infohash=None, secs=None, on_repeat=None):
         self.name = name  # for the log
-        self.secs = lambda: 1.0  # seconds per piece: the channel sets the measured one
+        self.secs = secs or (lambda: 1.0)  # seconds per piece
         self.queues = {}  # viewer's queue -> when it last took something from it
-        # ALONE: no queues; WATCHED: some; CLOSED: none, and none ever again
-        self.state = Watched.ALONE
+        self.closed = False  # once True, viewers arriving are turned away at once
         self.recent = collections.deque()  # (when, data) sent in the last seconds
         self.recorder = None  # the channel's recording, if any
-        self.infohash = None  # the channel's, for [collect]
+        self.infohash = infohash  # the channel's, for [collect]
         s = cfg.stream
         self.fresh, self.fresh_at = 0, None  # timeline.fresh, when it last grew
         # told of each repeat as it starts: whether the swarm skips the rest of it
-        self.on_repeat = None
+        self.on_repeat = on_repeat
         self.timeline = Timeline(
             skip_repeats=s.skip_repeats,
             skip_ahead=lambda secs, ends: bool(
@@ -93,7 +82,7 @@ class Output:
                     "%s: the emitter re-sent %.1fs it had already sent%s",
                     self.name,
                     secs,
-                    ": left out" if cfg.stream.skip_repeats else "",
+                    ": left out" if self.timeline.skip_repeats else "",
                 )
             elif event == "repeat shown":
                 log.warning(
@@ -131,14 +120,17 @@ class Output:
         if not data:
             return
         now = time.monotonic()
+        cap = self.backlog()
         self.recent.append((now, data))
-        while self.recent and now - self.recent[0][0] > cfg.stream.start_behind:
+        while self.recent and (
+            now - self.recent[0][0] > cfg.stream.start_behind or len(self.recent) > cap
+        ):
             self.recent.popleft()
         for q, read_at in list(self.queues.items()):
             # a viewer may fall behind for a while (players pause reading when they
             # reset on a timestamp jump, as emitters bursts arrive): only one that
             # stopped reading, or would need too much memory, is cut loose
-            if q.qsize() >= self.backlog():
+            if q.qsize() >= cap:
                 self.drop(q, f"too slow: {q.qsize()} pieces waiting")
             elif q.qsize() and now - read_at > cfg.stream.dead_after:
                 self.drop(q, f"stopped reading {now - read_at:.0f}s ago")
@@ -157,19 +149,18 @@ class Output:
             self.recorder.out(data)
 
     def backlog(self):
-        """Pieces a viewer may have waiting: stream.viewer_backlog seconds of them."""
-        return max(2, math.ceil(cfg.stream.viewer_backlog / self.secs()))
+        """Pieces a viewer may have waiting: stream.viewer_backlog seconds of them (capped)."""
+        return min(
+            MAX_BACKLOG, max(2, math.ceil(cfg.stream.viewer_backlog / self.secs()))
+        )
 
     def join(self, q):
-        if self.state is Watched.CLOSED:
+        if self.closed:
             raise ConnectionError("stream ended")
         self.queues[q] = time.monotonic()
-        self.state = Watched.WATCHED
 
     def leave(self, q):
         self.queues.pop(q, None)
-        if not self.queues and self.state is Watched.WATCHED:
-            self.state = Watched.ALONE
 
     def repeating_for(self, now):
         """Seconds the stream has gone out with only frames already sent."""
@@ -184,7 +175,7 @@ class Output:
     def close(self):  # stream is over: disconnect every consumer, and any later one
         for q in list(self.queues):
             self.drop(q, "stream ended")
-        self.state = Watched.CLOSED
+        self.closed = True
 
     @staticmethod
     async def start(get):
@@ -249,7 +240,7 @@ class Channel:
         context.run(self.start, t, index)
 
     def start(self, t, index):
-        self.t, self.out = t, Output(t.content_id[:8])
+        self.t, self.out = t, Output(t.content_id[:8], infohash=t.infohash)
         log.warning(
             "%s  content_id=%s infohash=%s piece=%d bitrate=%d trackers=%s",
             t.name,
@@ -260,11 +251,10 @@ class Channel:
             t.trackers,
         )
         log.warning("%s: %s", t.content_id[:8], describe(index, t.infohash))
-        swarm = Swarm(t, parse_peers(cfg.peers.extra), self.out)
+        self.swarm = swarm = Swarm(t, parse_peers(cfg.peers.extra), self.out)
         if wanted(t.content_id):
             self.record.recorder = swarm.recorder = self.out.recorder = Recorder(t)
         self.out.secs = swarm.pace.secs
-        self.out.infohash = t.infohash
         self.out.on_repeat = swarm.skip_repeat
         self.record.swarm, self.record.out = swarm, self.out
         self.task = asyncio.create_task(swarm.run())

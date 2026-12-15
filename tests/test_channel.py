@@ -6,7 +6,7 @@ import pytest
 from tsdata import IDR, P_SLICE, PAT, PMT, pes_with_pts
 
 from aceclient import channel
-from aceclient.channel import Channel, Output, Watched
+from aceclient.channel import Channel, Output
 from aceclient.swarm import ChannelDead
 
 
@@ -70,19 +70,26 @@ def test_a_stream_looping_over_itself_is_noticed(monkeypatch):
     assert out.repeating_for(40.0) == 30.0  # nothing new since 10
 
 
-def test_output_states():
+def test_output_closed_state_and_recent_cap(monkeypatch):
     out = Output()
-    assert out.state is Watched.ALONE
+    assert not out.closed
     q = asyncio.Queue()
     out.join(q)
-    assert out.state is Watched.WATCHED
+    assert q in out.queues
     out.leave(q)
-    assert out.state is Watched.ALONE
+    assert not out.queues and not out.closed
     out.join(q)
     out.close()
-    assert out.state is Watched.CLOSED and not out.queues
-    out.leave(q)  # nothing moves it out of CLOSED
-    assert out.state is Watched.CLOSED
+    assert out.closed and not out.queues
+    out.leave(q)  # stays closed
+    assert out.closed
+
+    # burst at the same timestamp still bounds recent to backlog()
+    out2 = Output()
+    monkeypatch.setattr(channel.cfg.stream, "viewer_backlog", 3.0)
+    for _ in range(10):
+        out2(PAT + PMT + P_SLICE)
+    assert len(out2.recent) <= out2.backlog()
 
 
 def test_a_viewer_after_the_end_is_turned_away_at_once():
