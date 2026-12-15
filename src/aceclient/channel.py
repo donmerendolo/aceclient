@@ -13,6 +13,7 @@ from .net import addr_of
 from .record import Recorder, wanted
 from .resolver import resolver
 from .swarm import ChannelDead, Swarm
+from .timeline import Timeline
 from .transport import (
     ResolveFailed,
     UnknownContentId,
@@ -20,7 +21,7 @@ from .transport import (
     have_transport,
     load_source,
 )
-from .ts import KeyframeFinder, Marker, Timeline
+from .ts import KeyframeFinder, Marker
 
 log = logging.getLogger("ace")
 

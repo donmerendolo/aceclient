@@ -40,6 +40,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from . import about, config
 from .config import cfg, flat, state_path
 from .net import hostport
+from .wire import decode_broadcast
 from .writer import Writer
 
 log = logging.getLogger("ace")
@@ -330,7 +331,7 @@ def stall(t, secs, piece, went_on_at, cause):
 
 def output_event(infohash, event, secs):
     """What the output's timeline saw: a repeat, timestamps jumping, audio apart
-    from the video (ts.Timeline)."""
+    from the video (timeline.Timeline)."""
     row("output_events", time.time(), infohash.hex(), source(), event, secs)
 
 
@@ -359,8 +360,6 @@ def resolve(cid, host, secs, status, retry_after, outcome):
 def broadcast(swarm, sender, m):
     """A BROADCAST_V2 (docs/protocolo.md) a peer passed on: who originated it (the
     emitter, for LAST_PIECE_V2, kind 4), of what kind, and how many hops it has left."""
-    from .peer import decode_broadcast
-
     if (decoded := decode_broadcast(m)) is None:
         return
     origin, origin_id, kind, ttl = decoded

@@ -1,0 +1,542 @@
+import time
+
+import pytest
+from hypothesis import given
+from hypothesis import strategies as st
+from tsdata import (
+    IDR,
+    P_SLICE,
+    PAT,
+    PMT,
+    PMT_PID,
+    VIDEO_PID,
+    packet,
+    pes,
+    pes_with_pts,
+)
+
+from aceclient.timeline import Timeline
+from aceclient.ts import PACKET, Marker, marker
+
+
+def test_timeline_tells_repeats_and_gaps_apart_from_reordering():
+    t = Timeline()
+    # B-frames: shown before the frame sent ahead of them, decoded after it
+    frames = [
+        pes_with_pts(pts, dts)
+        for pts, dts in (
+            (100, 100),
+            (100.2, 100.04),
+            (100.12, 100.08),
+            (100.24, 100.12),
+        )
+    ]
+    stream = PAT + PMT + b"".join(frames)
+    a, events = t.feed(stream[:500])
+    b, more = t.feed(stream[500:])
+    assert a + b == stream and events == more == []  # split packets: all of it
+    assert t.feed(pes_with_pts(110))[1] == [("ahead", 9.88)]
+
+
+def test_a_second_video_pid_alongside_ours_is_not_followed():
+    t = Timeline()
+    for k in range(250):
+        t.feed(pes(0x100, 0xE0, k * 0.04) + pes(0x300, 0xE0, k * 0.04))
+    assert t.pid == 0x100
+
+
+def test_a_repeated_stretch_is_left_out():
+    t = Timeline()
+    first = b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    assert t.feed(PAT + PMT + first)[1] == []
+    repeat = b"".join(pes_with_pts(100.8 + i / 25) + P_SLICE for i in range(30))
+    new = b"".join(pes_with_pts(102 + i / 25) + P_SLICE for i in range(5))
+    out, events = t.feed(repeat + new)
+    assert out == new and events == [("repeat", 1.16)]
+
+
+def test_a_clock_that_starts_over_is_new_video_not_a_repeat():
+    def frame(seconds, content):  # a frame whose first bytes say what it shows
+        return packet(VIDEO_PID, pes_with_pts(seconds)[4:18] + content)
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(frame(100 + i / 25, b"old %d" % i) for i in range(50)))
+    restart = frame(0.04, b"new 0")  # the emitter's clock starts over
+    assert t.feed(restart)[1] == [("back", -101.92)]
+    # its new frames reach timestamps sent before: new video, sent on, and
+    # counted as new (a channel that gets nothing new is closed)
+    gone = b"".join(frame(i / 25, b"new %d" % i) for i in range(2, 2500, 25))
+    reached = b"".join(frame(100 + i / 25, b"new again %d" % i) for i in range(50))
+    fresh = t.fresh
+    out, events = t.feed(gone + reached)
+    assert out == gone + reached and not [e for e, _ in events if e == "repeat"]
+    assert t.fresh - fresh == 100 + 50
+    # the same frames again, bytes and all: a repeat, left out
+    again = b"".join(frame(100 + i / 25, b"new again %d" % i) for i in range(5, 15))
+    new = frame(102.5, b"newer")
+    out, events = t.feed(again + new)
+    assert out == new and [e for e, _ in events] == ["repeat"]
+
+
+def test_a_frame_that_only_starts_like_one_sent_is_not_a_repeat():
+    # an encoder that starts over twice: each time its first frames begin with
+    # the same headers, at the same timestamps; only their pictures differ
+    def frame(seconds, picture):
+        return pes_with_pts(seconds) + packet(VIDEO_PID, picture, False)
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(frame(100 + i / 25, b"old %d" % i) for i in range(50)))
+    first = b"".join(frame(i / 25, b"first run %d" % i) for i in range(50))
+    assert [e for e, _ in t.feed(first)[1]] == ["back"]
+    second = b"".join(frame(i / 25, b"second run %d" % i) for i in range(50))
+    out, events = t.feed(second)
+    assert out == second and [e for e, _ in events] == ["back"]
+
+
+def test_timestamps_going_back_to_new_frames_pass_through():
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(50)))
+    other = pes_with_pts(70.01) + P_SLICE  # never sent: a new source
+    out, events = t.feed(other)
+    assert out == other and events == [("back", -31.95)]
+
+
+def test_new_frames_just_before_the_top_end_a_repeat_quietly():
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(50)))
+    repeat = b"".join(pes_with_pts(100.8 + i / 25) for i in range(30))
+    # never sent, shown just before the top but decoded after it
+    b_frame = pes_with_pts(101.94, 102.0) + P_SLICE
+    out, events = t.feed(repeat + b_frame)
+    assert out == b_frame and [e for e, _ in events] == ["repeat"]
+
+
+def test_audio_drifting_from_the_video_is_reported():
+    audio = lambda seconds: pes(0x101, 0xC0, seconds)
+
+    t = Timeline()
+    assert t.feed(PAT + PMT + pes_with_pts(100) + audio(100.1))[1] == []
+    assert t.feed(audio(104))[1] == [("apart", 4.0)]  # video stopped, audio didn't
+    assert t.feed(pes_with_pts(104) + audio(104.1))[1] == [("together", 0.1)]
+
+
+def test_repeats_not_skipped_pass_through_and_memory_survives_them():
+    t = Timeline(skip_ahead=lambda seconds, ends: seconds < 3)  # only short ones
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(100)))
+    # 3.48 s back: not skipped. Told once all of its frame is in: up to the next
+    out, events = t.feed(pes_with_pts(100.48))
+    assert out == b"" and events == []
+    out, events = t.feed(pes_with_pts(100.52))
+    assert out and events == [("repeat shown", 3.48)]
+    t.feed(b"".join(pes_with_pts(100.48 + i / 25) for i in range(2, 26)))
+    # back to frames only the first run had: still remembered, so left out
+    out, events = t.feed(pes_with_pts(100.2) + pes_with_pts(100.24))
+    assert out == b"" and events == [("repeat", 1.28)]
+
+
+def test_a_long_repeat_is_left_out_when_its_rest_is_skipped():
+    told = []
+
+    def skip_ahead(seconds, ends):
+        told.append(seconds)
+        return seconds > 25  # the swarm skips the rest of this one
+
+    t = Timeline(skip_ahead=skip_ahead)
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(1000)))
+    long_one = b"".join(pes_with_pts(110 + i / 25) for i in range(10))  # 29.96 s back
+    out, events = t.feed(long_one)
+    assert out == b"" and events == [("repeat", 29.96)] and told == [29.96]
+    # the swarm skipped further on than where the stream went on: said so
+    later = pes_with_pts(150)
+    out, events = t.feed(later)
+    assert out == later and events == [("overshot", 10.04)]
+
+
+def test_a_long_repeat_passes_on_when_its_rest_is_not_skipped():
+    t = Timeline(skip_ahead=lambda seconds, ends: False)
+    t.feed(PAT + PMT + b"".join(pes_with_pts(100 + i / 25) for i in range(1000)))
+    again = b"".join(pes_with_pts(110 + i / 25) for i in range(10))
+    out, events = t.feed(again)
+    assert out == again and events == [("repeat shown", 29.96)]
+
+
+def test_a_repeat_is_cut_out_with_the_packets_its_frames_start_with():
+    def frame(i):  # as a muxer sends it: PAT and audio, then the video
+        return PAT + pes(0x101, 0xC0, 100 + i / 25) + pes_with_pts(100 + i / 25)
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(frame(i) for i in range(150)))
+    repeat = b"".join(frame(i) for i in range(10, 40))  # 5.6 s back
+    new = b"".join(frame(i) for i in range(150, 155))
+    out, events = t.feed(repeat + new)
+    assert out == new and [e for e, _ in events] == ["repeat"]  # its audio is it too
+
+
+def test_a_repeats_audio_says_nothing_about_the_stream_going_on():
+    def frame(i, sound=None):  # PAT and audio, then the video
+        at = 100 + i / 25
+        return PAT + pes(0x101, 0xC0, at if sound is None else sound) + pes_with_pts(at)
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(frame(i) for i in range(150)))  # up to 105.96 s
+    assert [e for e, _ in t.feed(pes(0x101, 0xC0, 110.5))[1]] == ["apart"]
+    # a repeat, its audio with its video: the stream's audio is still apart
+    repeat = b"".join(frame(i) for i in range(140, 150))
+    out, events = t.feed(repeat)
+    assert out == b"" and [e for e, _ in events] == ["repeat"]
+    assert t.av_apart
+
+
+def test_a_repeat_that_cut_a_frame_short_gives_the_frame_back_whole():
+    def frame(i):  # a frame of three packets, each with bytes of its own
+        rest = b"".join(
+            packet(VIDEO_PID, b"frame %d part %d" % (i, k), False) for k in (1, 2)
+        )
+        return pes_with_pts(100 + i / 25) + rest
+
+    stream = PAT + PMT + b"".join(frame(i) for i in range(160))
+    cut = len(PAT + PMT + b"".join(frame(i) for i in range(150))) + 188 + 24
+    # the emitter stops 24 bytes into frame 150's second packet, re-sends 4.4 s
+    # from frame 40 on up to that very byte, and goes on from there
+    start = len(PAT + PMT + b"".join(frame(i) for i in range(40)))
+    sent = stream[:cut] + stream[start:]
+    t = Timeline(memory=300.0)
+    out = b"".join(t.feed(sent[k : k + 1000])[0] for k in range(0, len(sent), 1000))
+    assert out == stream  # frame 150 whole, nothing of the repeat
+
+
+def test_after_a_jump_the_stream_goes_on_at_a_keyframe():
+    t = Timeline()
+    before = PAT + PMT + pes_with_pts(100) + P_SLICE
+    assert t.feed(before)[0] == before
+    t.jumped()
+    # the pieces after the jump start mid-packet, in a frame whose start never came
+    mid = P_SLICE[50:] + P_SLICE + pes_with_pts(130) + P_SLICE
+    keyframe = PAT + PMT + pes_with_pts(130.5) + IDR + P_SLICE
+    assert t.feed(mid)[0] == b""  # nothing until a keyframe
+    out, events = t.feed(keyframe)
+    assert out == keyframe and [e for e, _ in events] == ["ahead"]
+
+
+def test_a_repeat_shorter_than_a_second_is_left_out_too():
+    t = Timeline()
+    t.feed(
+        PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    )
+    repeat = b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(40, 50))
+    new = pes_with_pts(102) + P_SLICE
+    out, events = t.feed(repeat + new)
+    assert out == new and events == [("repeat", 0.36)]
+
+
+def test_the_swarm_is_told_where_a_repeat_ends():
+    def frame(i):
+        rest = packet(VIDEO_PID, b"frame %d" % i, False)
+        return pes_with_pts(100 + i / 25) + rest
+
+    told = []
+    t = Timeline(skip_ahead=lambda seconds, ends: told.append(ends))
+    stream = PAT + PMT + b"".join(frame(i) for i in range(160))
+    cut = len(PAT + PMT + b"".join(frame(i) for i in range(150))) + 24
+    sent = t.feed(stream[:cut])[0]  # cut off 24 bytes into frame 150
+    piece = stream[len(PAT + PMT + b"".join(frame(i) for i in range(40))) :]
+    t.feed(piece)  # a repeat from frame 40 on, then the rest
+    # the tail passed on before the repeat is right there in the piece
+    (ends,) = told
+    assert piece[ends : ends + 4 * 188] == sent[-4 * 188 :]
+
+
+def test_a_repeat_that_starts_before_the_first_frame_sent_is_left_out_too():
+    # joined at frame 40; the emitter is cut off in frame 150 and re-sends from
+    # frame 10: frames 10-39 were never sent (they go out), 40-149 were (left out)
+    def frame(i):
+        return pes_with_pts(100 + i / 25) + packet(VIDEO_PID, b"frame %d" % i, False)
+
+    def frames(a, b):
+        return b"".join(frame(i) for i in range(a, b))
+
+    told = []
+    t = Timeline(skip_ahead=lambda seconds, ends: told.append((seconds, ends)) or 1)
+    sent = t.feed(PAT + PMT + frames(40, 150) + frame(150)[:24])[0]
+    piece = frames(10, 151) + frames(151, 160)
+    out, events = t.feed(piece)
+    assert [e for e, _ in events] == ["back", "repeat"]
+    assert out.startswith(frames(10, 40)) and out.endswith(frames(151, 160))
+    assert b"frame 40" not in out and b"frame 149" not in out
+    ((seconds, ends),) = told
+    assert seconds == 4.36  # from frame 149, the newest sent, back to frame 40
+    # where the copy reaches the tail sent before the cut, as for any repeat
+    assert piece[ends : ends + 4 * 188] == sent[-4 * 188 :]
+
+
+def test_a_second_copy_right_after_the_first_is_skipped_too():
+    # an emitter that re-sends the same stretch twice in a row, and whose copies
+    # don't end on the bytes sent before the cut: each copy has its pieces skipped
+    def frame(i):
+        return pes_with_pts(100 + i / 25) + packet(VIDEO_PID, b"frame %d" % i, False)
+
+    def frames(a, b):
+        return b"".join(frame(i) for i in range(a, b))
+
+    told = []
+    t = Timeline(skip_ahead=lambda seconds, ends: told.append(seconds) or True)
+    t.feed(PAT + PMT + frames(0, 400))
+    out, events = t.feed(frames(40, 398) + frames(40, 400) + frames(400, 410))
+    assert out == frames(400, 410)
+    assert [e for e, _ in events] == ["repeat", "repeat"] and told == [14.36, 14.36]
+
+
+def test_the_piece_landed_on_says_if_the_copy_ended_before_it():
+    def frame(i):
+        return pes_with_pts(100 + i / 25) + packet(VIDEO_PID, b"frame %d" % i, False)
+
+    def frames(a, b):
+        return b"".join(frame(i) for i in range(a, b))
+
+    t = Timeline(skip_ahead=lambda seconds, ends: True)
+    t.feed(PAT + PMT + frames(0, 150))
+    assert t.feed(frames(40, 60))[1] == [("repeat", 4.36)]  # left out from here
+    # the piece holding the end of the copy: the stream goes on in it
+    assert t.landing(frames(140, 150) + frames(150, 160)) is None
+    # still the copy, 1.96 s before the cut: the end is further on
+    assert t.landing(frames(100, 120)) == (-1.96, 0.76)
+    # the copy ended in a piece before: its video 3 s past the cut, 0.76 s of it
+    assert t.landing(frames(225, 245)) == (3.04, 0.76)
+
+
+def test_new_video_behind_the_cut_is_not_a_repeat():
+    # going back to frames never sent, then to new pictures at timestamps sent
+    def frame(seconds, picture):
+        return pes_with_pts(seconds) + packet(VIDEO_PID, picture, False)
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(frame(100 + i / 25, b"old %d" % i) for i in range(50)))
+    behind = b"".join(frame(99 + i / 25, b"new %d" % i) for i in range(75))
+    out, events = t.feed(behind)
+    assert out == behind and [e for e, _ in events] == ["back"]
+
+
+def test_a_stream_without_sync_is_passed_on_once_in_small_reads():
+    t = Timeline()
+    junk = bytes(b for b in range(256) if b != 0x47) * 3  # sync lost for good
+    stream = (PAT + PMT) * 2 + junk[:600]
+    out, i = b"", 0
+    for n in (760, 150, 1, 1, 1, 1, 1, 7, 13, len(stream)):
+        out += t.feed(stream[i : i + n])[0]
+        i += n
+    assert len(out) <= len(stream) and stream.startswith(out)  # nothing twice
+
+
+def _ts():
+    """Streams as an emitter's could go wrong: real packets with any timestamps,
+    in any order, mixed with noise, read in pieces of any size."""
+    frame = st.builds(
+        pes,
+        st.sampled_from([VIDEO_PID, VIDEO_PID + 1, 0x1FFF]),
+        st.sampled_from([0xE0, 0xC0, 0xBD]),
+        st.floats(0, 95443, allow_nan=False),  # PTS wraps at 2**33 / 90 kHz
+        st.one_of(st.none(), st.floats(0, 95443, allow_nan=False)),
+    )
+    packets = st.one_of(
+        st.sampled_from([PAT, PMT, IDR, P_SLICE]), frame, st.binary(max_size=400)
+    )
+    return st.lists(packets, max_size=80).map(b"".join)
+
+
+@given(_ts(), st.lists(st.integers(1, 3000), max_size=12), st.booleans())
+def test_fuzz_timeline(stream, reads, jump):
+    t, out, i = Timeline(), b"", 0
+    t0 = time.monotonic()
+    for n in [*reads, len(stream)]:
+        out += t.feed(stream[i : i + n])[0]
+        i += n
+        if jump and i > len(stream) // 2:
+            t.jumped()
+            jump = False
+    # it only leaves things out (repeats, what comes before a keyframe)
+    assert len(out) <= len(stream)
+    assert time.monotonic() - t0 < 2.0
+
+
+def test_a_jump_is_marked_as_a_discontinuity_on_each_pid():
+    t, m = Timeline(), Marker()
+    before = PAT + PMT + pes_with_pts(100) + P_SLICE
+    assert (
+        m.feed(t.feed(before)[0], t.take_breaks(), t.pids) == before
+    )  # nothing to mark
+    t.jumped()
+    # the keyframe's packet has an adaptation field (a PCR, say): marked in it
+    # counter 5, one byte of flags (random access), then the frame's start
+    with_af = bytes([0x47, 0x41, 0x00, 0x35, 1, 0x40]) + IDR[4:186]
+    pat = bytearray(PAT)
+    pat[3] |= 9
+    keyframe = bytes(pat) + PMT + bytes(with_af) + P_SLICE
+    out, _ = t.feed(keyframe)
+    out = m.feed(out, t.take_breaks(), t.pids)
+    # PAT and PMT have none: a packet of only an adaptation field before each
+    assert out[:PACKET] == marker(0, 8) and out[PACKET : 2 * PACKET] == bytes(pat)
+    assert out[2 * PACKET : 3 * PACKET] == marker(PMT_PID, 15)  # PMT's counter is 0
+    video = out[4 * PACKET : 5 * PACKET]
+    assert video[5] == 0xC0 and video[:5] == with_af[:5] and video[6:] == with_af[6:]
+    assert out[5 * PACKET :] == P_SLICE  # once per PID
+    assert len(out) == len(keyframe) + 2 * PACKET
+
+
+def test_timestamps_jumping_are_marked_and_a_skipped_repeat_is_not():
+    t, m = Timeline(), Marker()
+    first = (
+        PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    )
+    assert m.feed(t.feed(first)[0], t.take_breaks(), t.pids) == first
+    repeat = b"".join(pes_with_pts(100.8 + i / 25) + P_SLICE for i in range(30))
+    new = b"".join(pes_with_pts(102 + i / 25) + P_SLICE for i in range(5))
+    out, events = t.feed(repeat + new)
+    assert [e for e, _ in events] == ["repeat"]
+    # a byte copy up to where it was cut: the stream goes on as it was
+    assert m.feed(out, t.take_breaks(), t.pids) == new
+    later = pes_with_pts(130) + P_SLICE
+    out = m.feed(t.feed(later)[0], t.take_breaks(), t.pids)
+    assert out == marker(VIDEO_PID, 15) + later  # 28 s ahead: marked
+
+
+def test_a_repeat_that_stops_short_of_its_cut_is_marked_where_it_ends():
+    t, m = Timeline(), Marker()
+    first = (
+        PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    )
+    m.feed(t.feed(first)[0], t.take_breaks(), t.pids)
+    repeat = b"".join(pes_with_pts(100.8 + i / 25) + P_SLICE for i in range(10))
+    new = pes_with_pts(102) + P_SLICE  # the repeat never reached 101.96
+    out, events = t.feed(repeat + new)
+    assert [e for e, _ in events] == ["repeat"]
+    assert m.feed(out, t.take_breaks(), t.pids) == marker(VIDEO_PID, 15) + new
+
+
+def test_remuxed_repeat_with_shifted_timestamps_is_left_out():
+    def frame(pts, picture, cc=0):
+        pkt = bytearray(pes_with_pts(pts))
+        pkt[3] = (pkt[3] & 0xF0) | (cc & 0xF)
+        rest = bytearray(packet(VIDEO_PID, picture, False))
+        rest[3] = (rest[3] & 0xF0) | ((cc + 1) & 0xF)
+        return bytes(pkt) + bytes(rest)
+
+    # First stretch: frames 0..100 at 100.00..104.00 s (0..99 hashed whole)
+    t = Timeline()
+    first = b"".join(frame(100 + i / 25, b"pic %d" % i, i) for i in range(101))
+    assert t.feed(PAT + PMT + first)[1] == []
+
+    # Remuxed repeat: frames 20..99 re-sent with DTS shifted +1.0 s (starts at
+    # 101.80 < 104.00, so behind) and different continuity counters, then new frames
+    repeat = b"".join(frame(101 + i / 25, b"pic %d" % i, i + 7) for i in range(20, 100))
+    new = b"".join(frame(101 + i / 25, b"pic %d" % i, i + 7) for i in range(100, 106))
+    out, events = t.feed(repeat + new)
+    assert out == new and events == [("repeat", 3.2)]
+
+    # Remuxed repeat after an unseen prelude that passes the old peak:
+    # go back to unseen frames at 95.00..105.36 (passing peak 105.20), then
+    # re-send frames 100..105 shifted +5.0 s (110.00..110.20)
+    prelude = b"".join(
+        frame(95.02 + i / 25, b"pre %d" % i, i) for i in range(260)
+    )  # 95.02..105.38
+    repeat2 = b"".join(
+        frame(106 + i / 25, b"pic %d" % i, i + 3) for i in range(100, 106)
+    )
+    after = b"".join(
+        frame(106 + i / 25, b"after %d" % i, i + 3) for i in range(106, 110)
+    )
+    out_pre, ev_pre = t.feed(prelude)
+    out2, ev2 = t.feed(repeat2 + after)
+    assert out_pre == prelude and [e for e, _ in ev_pre] == ["back"]
+    assert out2 == after and [e for e, _ in ev2] == ["repeat"]
+
+    # After a negatively shifted remuxed repeat (like a clock reset to 0),
+    # landing() accounts for repeat_shift and peak follows the new clock.
+    t2 = Timeline()
+    t2.feed(
+        PAT + PMT + b"".join(frame(600 + i / 25, b"m %d" % i, i) for i in range(150))
+    )
+    # Re-send frames 50..149 on a clock reset to 0.00..3.96 (shift = -602 s)
+    head = b"".join(frame(i / 25, b"m %d" % (50 + i), i + 5) for i in range(20))
+    out3, events3 = t2.feed(head)
+    assert out3 == b"" and events3 == [("repeat", 3.96)]
+    # Still inside the shifted repeat at 2.00..2.76 (expected end is 3.96)
+    mid = b"".join(frame(2 + i / 25, b"m %d" % (100 + i), i) for i in range(20))
+    assert t2.landing(mid) == pytest.approx((-1.96, 0.76), abs=1e-4)
+    # Exit onto new frames at 4.00..4.16: peak must follow the new clock (~4 s),
+    # not remain stuck at 605.96 s
+    resumed = b"".join(frame(4 + i / 25, b"fresh %d" % i, i) for i in range(5))
+    assert t2.feed(resumed)[0] == resumed
+    assert t2.peak == round((4 + 4 / 25) * 90000)
+
+
+def test_identical_consecutive_frames_are_not_a_remuxed_repeat():
+    def blank(pts):
+        return pes_with_pts(pts) + packet(VIDEO_PID, b"black", False)
+
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(blank(100 + i / 25) for i in range(50)))
+    # Clock goes back to new stream starting with identical black frames
+    new_black = b"".join(blank(50 + i / 25) for i in range(20))
+    out, events = t.feed(new_black)
+    assert out == new_black and [e for e, _ in events] == ["back"]
+
+
+def test_ahead_jump_marks_discontinuity_at_video_resume_not_earlier_audio():
+    audio = lambda seconds: pes(0x101, 0xC0, seconds)
+
+    t, m = Timeline(), Marker()
+    start = PAT + PMT + pes_with_pts(100) + audio(100.0)
+    assert m.feed(t.feed(start)[0], t.take_breaks(), t.pids) == start
+
+    # 6 s of continuous audio while video drops out, then video resumes at 106.04 s
+    audio_only = b"".join(audio(100.2 + i * 0.2) for i in range(29))
+    video_back = pes_with_pts(106.04) + P_SLICE
+    out, events = t.feed(audio_only + video_back)
+    assert [e for e, _ in events] == ["apart", "ahead"]
+    breaks = t.take_breaks()
+    saved = list(breaks)
+    marked = m.feed(out, breaks, t.pids)
+    assert breaks == saved  # Marker.feed does not mutate caller's list
+    # Continuous audio before video resumes must pass untouched (no marker on it)
+    assert marked.startswith(audio_only)
+    assert marked[len(audio_only) :] == marker(VIDEO_PID, 15) + video_back
+
+
+def test_timeline_memory_is_bounded_when_dts_does_not_advance(monkeypatch):
+    from aceclient import timeline as tl_mod
+
+    monkeypatch.setattr(tl_mod, "MAX_FRAMES", 30)
+    t = Timeline()
+    # distinct PTS + distinct ES payloads, but frozen DTS so self.sent never grows
+    frames = b"".join(
+        pes_with_pts(100 + i / 25, 100.0) + packet(VIDEO_PID, b"f%d" % i, False)
+        for i in range(80)
+    )
+    t.feed(PAT + PMT + frames)
+    assert len(t.order) <= 30 and len(t.seen) <= 30
+    assert len(t.es_order) <= 30 and len(t.es_seen) <= 30
+    assert len(t.unhashed) <= 30
+
+
+def test_repeat_started_before_channel_open_marks_discontinuity_on_resume():
+    # Recording 8c33a4f3: channel opens at 100..102s, emitter rewinds to 96s
+    # (unseen frames, emitted after a "back" break), then reaches 100s (already
+    # sent), drops 100..102s, and resumes at 102s via cut_tail. Resuming jumps
+    # from 100s to 102s, so Marker must mark the discontinuity on each PID.
+    t, m = Timeline(), Marker()
+    opened = (
+        PAT + PMT + b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    )
+    assert m.feed(t.feed(opened)[0], t.take_breaks(), t.pids) == opened
+
+    unseen_earlier = b"".join(pes_with_pts(96 + i / 25) + P_SLICE for i in range(100))
+    repeated = b"".join(pes_with_pts(100 + i / 25) + P_SLICE for i in range(50))
+    resumed = b"".join(pes_with_pts(102 + i / 25) + P_SLICE for i in range(5))
+    out, events = t.feed(unseen_earlier + repeated + resumed)
+    assert [e for e, _ in events] == ["back", "repeat"]
+    breaks = t.take_breaks()
+    # One break when going back to 96s, and a second when jumping 100s -> 102s
+    assert len(breaks) == 2
+    marked = m.feed(out, breaks, t.pids)
+    # The resumed video starts with a discontinuity marker for VIDEO_PID
+    assert marked.endswith(marker(VIDEO_PID, 15) + resumed)
