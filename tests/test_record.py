@@ -144,3 +144,14 @@ def test_a_settings_change_while_recording_goes_in(tmp_path, monkeypatch):
     (seg,) = [os.path.join(r.dir, d) for d in os.listdir(r.dir) if d.startswith("seg")]
     told = [e for e in events(seg) if e["kind"] == "settings"]
     assert [e["changed"] for e in told] == [{"stream.start_behind": [30.0, 12.0]}]
+
+
+def test_reopening_in_the_same_second_still_records(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    a = Recorder(T, now=1_000_000.0)
+    a.close()
+    b = Recorder(T, now=1_000_000.0)
+    b.out(b"TS")
+    b.close()
+    record._writer.join()
+    assert not b.broken

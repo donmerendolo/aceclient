@@ -73,3 +73,21 @@ def test_a_change_applied_while_running_is_told_to_the_listeners(monkeypatch):
     assert told == [{"stream.start_behind": (30.0, 12.0)}]
     config.apply(parse({"stream": {"start_behind": 12.0}}), started=True)
     assert len(told) == 1  # nothing changed: nothing told
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"server": {"port": -1}},
+        {"server": {"port": 70000}},
+        {"server": {"idle_close": -1.0}},
+        {"stream": {"start_behind": -1.0}},
+        {"stream": {"dead_after": 0.0}},
+        {"peers": {"max_peers": 0}},
+        {"upload": {"keep": -1.0}},
+        {"log": {"record_minutes": 0.0}},
+    ],
+)
+def test_out_of_range_settings_are_rejected(bad):
+    with pytest.raises(ValueError):
+        parse(bad)

@@ -46,7 +46,8 @@ class Request:
 
     def __init__(self, reader, writer):
         self.reader, self.writer = reader, writer
-        host, port = writer.get_extra_info("peername")[:2]
+        peername = writer.get_extra_info("peername")
+        host, port = peername[:2] if peername else ("?", 0)
         self.client = f"{host}:{port}"
         self.t0 = time.monotonic()
         self.sent = 0  # bytes of body sent
@@ -230,7 +231,8 @@ class Server:
                 return await r.json(None, "failed to load content")
             return await cannot_open(r, cid, e)
         s = self.session_for(cid, chan.t.infohash.hex(), pid)
-        base = f"{r.scheme}://{r.host or f'{cfg.server.bind}:{cfg.server.port}'}/ace"
+        bind = f"[{cfg.server.bind}]" if ":" in cfg.server.bind else cfg.server.bind
+        base = f"{r.scheme}://{r.host or f'{bind}:{cfg.server.port}'}/ace"
         where = f"{s.infohash}/{s.id}"
         if as_json:
             return await r.json(
@@ -282,7 +284,12 @@ class Server:
         task = self.channels.get(s.cid)
         if what == "stat":
             chan = (
-                task.result() if task and task.done() and not task.exception() else None
+                task.result()
+                if task
+                and task.done()
+                and not task.cancelled()
+                and not task.exception()
+                else None
             )
             swarm = chan and chan.record.swarm
             return await r.json(stat(swarm, s) if swarm else {})
@@ -303,7 +310,7 @@ class Server:
         old = self.channels.get(cid)
         if (
             old is None
-            or (old.done() and old.exception())
+            or (old.done() and (old.cancelled() or old.exception()))
             or (old.done() and old.result().task.done())  # died: start over
         ):
             self.channels[cid] = asyncio.create_task(
@@ -320,7 +327,7 @@ class Server:
     def open_one(self, infohash):
         """The open channel of that infohash (under another content id), if any."""
         for task in self.channels.values():
-            if task.done() and not task.exception():
+            if task.done() and not task.cancelled() and not task.exception():
                 chan = task.result()
                 if not chan.task.done() and chan.t.infohash == infohash:
                     return chan
@@ -366,7 +373,9 @@ class Server:
             if tasks[2] in done
             else "stream ended"
         )
-        if not answered:  # channel died before any video
+        if not answered:  # channel died or session stopped before any video
+            if tasks[1] in done:  # the client hung up: don't write to a closed socket
+                return
             if tasks[0] in done:
                 r.outcome = "503, no video"
             return await r.send(
@@ -381,6 +390,7 @@ class Server:
         if (
             task
             and task.done()
+            and not task.cancelled()
             and not task.exception()
             and not task.result().out.queues
         ):
@@ -391,7 +401,10 @@ class Server:
             ids = {
                 c
                 for c, t in self.channels.items()
-                if t.done() and not t.exception() and t.result() is chan
+                if t.done()
+                and not t.cancelled()
+                and not t.exception()
+                and t.result() is chan
             }
             for c in ids:
                 del self.channels[c]

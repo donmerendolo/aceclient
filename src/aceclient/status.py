@@ -7,6 +7,7 @@ from the swarm itself (Swarm.status)."""
 
 import collections
 import contextvars
+import functools
 import logging
 import time
 from importlib import resources
@@ -115,6 +116,7 @@ def view():
     }
 
 
+@functools.cache
 def page():
     """The page itself (status.html, next to this module)."""
     return resources.files(__package__).joinpath("status.html").read_text("utf-8")

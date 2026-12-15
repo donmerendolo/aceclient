@@ -111,10 +111,10 @@ class Recorder:
 
     def start(self, raw, info):
         try:
-            os.makedirs(self.dir)
+            os.makedirs(self.dir, exist_ok=True)
             with open(os.path.join(self.dir, "transport.acelive"), "wb") as f:
                 f.write(raw)
-            with open(os.path.join(self.dir, "info.json"), "w") as f:
+            with open(os.path.join(self.dir, "info.json"), "w", encoding="utf-8") as f:
                 json.dump(info, f, indent=1, default=str)
         except OSError as e:
             self.fail(e)
@@ -138,7 +138,9 @@ class Recorder:
         # loses at most what was still waiting. close() shuts them
         join = os.path.join
         self.files = {
-            "events": open(join(path, "events.jsonl"), "a", buffering=BUFFER),  # noqa: SIM115
+            "events": open(  # noqa: SIM115
+                join(path, "events.jsonl"), "a", buffering=BUFFER, encoding="utf-8"
+            ),
             "pieces": open(join(path, "pieces.bin"), "ab", buffering=BUFFER),  # noqa: SIM115
             "out": open(join(path, "out.ts"), "ab", buffering=BUFFER),  # noqa: SIM115
         }
@@ -187,7 +189,7 @@ class Recorder:
 
     def wire(self, addr, direction, m, kind="msg"):
         """A message (or handshake) to or from a peer; a PIECE's header only."""
-        body = m[:PIECE_HEADER] if kind == "msg" and m[:1] == bytes([PIECE]) else m
+        body = m[:PIECE_HEADER] if kind == "msg" and m and m[0] == PIECE else m
         self.write(
             kind=kind,
             peer=hostport(addr),

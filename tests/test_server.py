@@ -378,3 +378,26 @@ def test_only_a_trusted_proxy_is_believed(api, monkeypatch, caplog, trusted):
         assert "6.6.6.6" not in caplog.text
     else:
         assert url.startswith("http://box/") and "203.0.113.7" not in caplog.text
+
+
+def test_request_without_peername_and_early_hangup():
+    writer = SimpleNamespace(get_extra_info=lambda k: None)
+    r = server.Request(None, writer)
+    assert r.client == "?:0"
+
+    async def run():
+        out = Output()
+        chan = SimpleNamespace(out=out)
+        sent = []
+        req = SimpleNamespace(
+            sent=0,
+            outcome="error",
+            stopped=asyncio.Event(),
+            reader=SimpleNamespace(read=lambda n: asyncio.sleep(0, b"")),
+            send=lambda data: asyncio.sleep(0, sent.append(data)),
+        )
+        await server.Server(chan).stream(req, "GET", chan)
+        return req.outcome, sent
+
+    outcome, sent = asyncio.run(run())
+    assert outcome == "client hung up" and sent == []

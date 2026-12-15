@@ -327,6 +327,24 @@ def parse(data):
 
 def validate(s):
     """Rules across values; checked again once command-line flags are applied."""
+    if not 0 <= s.server.port <= 65535:
+        raise ValueError("server.port must be in 0..65535")
+    if s.server.idle_close < 0:
+        raise ValueError("server.idle_close must be >= 0")
+    if s.stream.start_behind < 0 or s.stream.max_age < 0:
+        raise ValueError("stream.start_behind and max_age must be >= 0")
+    if min(s.stream.start_deadline, s.stream.dead_after, s.stream.viewer_backlog) <= 0:
+        raise ValueError(
+            "stream.start_deadline, dead_after and viewer_backlog must be > 0"
+        )
+    if s.peers.max_peers <= 0:
+        raise ValueError("peers.max_peers must be > 0")
+    if not 0 <= s.vpn.listen_port <= 65535:
+        raise ValueError("vpn.listen_port must be in 0..65535")
+    if min(s.upload.keep, s.upload.slots, s.upload.max_rate) < 0:
+        raise ValueError("upload.keep, slots and max_rate must be >= 0")
+    if s.log.record_minutes <= 0:
+        raise ValueError("log.record_minutes must be > 0")
     if s.log.level not in LEVELS:
         raise ValueError(f"log.level must be one of {', '.join(LEVELS)}")
     if s.vpn.port_forwarding and not s.vpn.source:
