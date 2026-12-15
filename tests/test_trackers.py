@@ -107,6 +107,11 @@ def test_an_http_scrape_uses_the_scrape_url(monkeypatch):
     assert asked[0].startswith("http://t.example/x/scrape?k=1&info_hash=aaaa")
     with pytest.raises(ValueError):
         trackers.scrape("http://t.example/tracker", [b"a" * 20])
+    asked.clear()
+    trackers.scrape("http://t.example/x/announce?next=/announce", [b"a" * 20])
+    assert asked[0].startswith(
+        "http://t.example/x/scrape?next=/announce&info_hash=aaaa"
+    )
 
 
 def _peer_lists():

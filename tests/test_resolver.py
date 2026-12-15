@@ -332,3 +332,11 @@ def test_kept_transports_win_over_cached_infohashes(monkeypatch, tmp_path):
     state.join()
     assert A in (tmp_path / "infohashes.json").read_text()
     assert "0" * 40 not in (tmp_path / "infohashes.json").read_text()
+
+
+def test_backoff_never_overflows_after_many_failures():
+    r = res.Resolver()
+    r.failures = 5000
+    assert r.outage(RuntimeError("down")) == res.OUTAGE_MAX_WAIT
+    r.unknown[A] = [5000, 0.0]
+    assert r.mark_unknown(A) == res.UNKNOWN_MAX_WAIT

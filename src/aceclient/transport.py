@@ -53,6 +53,7 @@ INFOHASH_KEYS = (
 )
 
 MAX_CHUNKS = 1024  # chunks in a piece at most
+MAX_CHUNK_LEN = 1 << 21  # a single PIECE message can't exceed peer.MAX_MESSAGE
 # trackers taken from a file, all announced to every minute: a made-up file with
 # thousands, all aimed at one host, would turn every client into a flood. Real
 # ones list a few (up to 50 seen)
@@ -127,8 +128,12 @@ class Transport:
         self.content_len = self.piece_len - self.sig_len  # piece = content + signature
         self.n_chunks = -(-self.piece_len // self.chunk_len)
         # every piece is asked for chunk by chunk: a made-up file must not have
-        # millions of them (real ones have 64 or fewer)
-        if self.content_len <= 0 or self.n_chunks > MAX_CHUNKS:
+        # millions of them (real ones have 64 or fewer) or absurdly huge chunks
+        if (
+            self.content_len <= 0
+            or self.n_chunks > MAX_CHUNKS
+            or self.chunk_len > MAX_CHUNK_LEN
+        ):
             raise ValueError(f"{self.name.strip()!r}: nonsensical piece size")
 
     def verify(self, piece):
@@ -169,7 +174,11 @@ def retry_after(e):
         return None
 
 
+_first_host = 0  # index in RESOLVE_HOSTS of the last responsive mirror
+
+
 def resolve_content_id(cid):
+    global _first_host
     r = str(random.getrandbits(63))
     q = {
         "_n": ENGINE_VERSION,
@@ -184,7 +193,11 @@ def resolve_content_id(cid):
     unknown = 0  # servers that answered with nothing: they don't know the id
     failed = 0  # servers we got no usable answer from (down, timeout, bad reply)
     wait = None  # the longest Retry-After any of them sent
-    for host in RESOLVE_HOSTS:
+    start_idx = _first_host
+    n_hosts = len(RESOLVE_HOSTS)
+    for offset in range(n_hosts):
+        idx = (start_idx + offset) % n_hosts
+        host = RESOLVE_HOSTS[idx]
         text, start = "", time.monotonic()
         try:
             text = http_get(
@@ -194,6 +207,7 @@ def resolve_content_id(cid):
                 collect.resolve(
                     cid, host, time.monotonic() - start, None, None, "unknown"
                 )
+                _first_host = idx
                 unknown += 1
                 if unknown >= 2:  # the hosts are mirrors: the rest won't know it either
                     break
@@ -232,6 +246,7 @@ def resolve_content_id(cid):
             continue
         # a genuine answer: if it isn't a usable live stream, no other host will
         # say otherwise
+        _first_host = idx
         collect.resolve(cid, host, time.monotonic() - start, None, None, "ok")
         Transport(raw)
         return raw
@@ -253,16 +268,17 @@ def transport_for(cid):
     """The transport file of a content id: resolved once, then kept (in memory and
     in the state directory). A content id names one published file, so the
     answer never changes; asking again only costs time on every channel open."""
-    raw = _transports.get(cid)
+    if (raw := _transports.get(cid)) is not None:
+        return raw
     path = state_path(f"transports/{cid}.acelive")
-    if raw is None and path:
+    if path:
         with contextlib.suppress(OSError), open(path, "rb") as f:
             raw = f.read()
-    if raw is not None:
-        try:
-            Transport(raw)
-        except ValueError:
-            raw = None  # damaged copy: resolve it again
+        if raw is not None:
+            try:
+                Transport(raw)
+            except ValueError:
+                raw = None  # damaged copy: resolve it again
     if raw is None:
         raw = resolve_content_id(cid)
         if path:

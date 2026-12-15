@@ -69,9 +69,19 @@ def announce_http(url, infohash, peer_id, port):
         }
     )
     d = bdecode(http_get(url + ("&" if "?" in url else "?") + q, sum(UDP_TIMEOUTS)))
+    if not isinstance(d, dict):
+        raise ValueError("malformed tracker response")  # noqa: TRY004
     peers = d.get(b"peers", b"")
     if isinstance(peers, list):
-        return [(p[b"ip"].decode(errors="replace"), p[b"port"]) for p in peers]
+        return [
+            (p[b"ip"].decode(errors="replace"), p[b"port"])
+            for p in peers
+            if isinstance(p, dict)
+            and isinstance(p.get(b"ip"), bytes)
+            and isinstance(p.get(b"port"), int)
+        ]
+    if not isinstance(peers, bytes):
+        raise ValueError("malformed peers in tracker response")  # noqa: TRY004
     return [
         (
             socket.inet_ntoa(peers[i : i + 4]),
@@ -81,7 +91,7 @@ def announce_http(url, infohash, peer_id, port):
     ]
 
 
-def udp_call(s, url, header, body=b""):
+def udp_call(s, url, header, body=b"", expect_action=None, min_len=8):
     """A BEP 15 round trip on s, retransmitted on loss: the answer."""
     tid = random.getrandbits(32)
     for timeout in UDP_TIMEOUTS:
@@ -98,6 +108,8 @@ def udp_call(s, url, header, body=b""):
             continue
         if action == 3:
             raise ConnectionError(d[8:].decode(errors="replace"))
+        if (expect_action is not None and action != expect_action) or len(d) < min_len:
+            continue
         return d
     raise TimeoutError(f"no answer from {url}")
 
@@ -109,7 +121,9 @@ def udp_connect(url):
         raise ValueError(f"no port in {url}")
     s, family = udp_socket(u.hostname, u.port)
     try:
-        d = udp_call(s, url, struct.pack(">QI", 0x41727101980, 0))
+        d = udp_call(
+            s, url, struct.pack(">QI", 0x41727101980, 0), expect_action=0, min_len=16
+        )
         return s, family, struct.unpack(">Q", d[8:16])[0]
     except BaseException:
         s.close()
@@ -136,6 +150,8 @@ def announce_udp(url, infohash, peer_id, port):
                 -1,
                 port,
             ),
+            expect_action=1,
+            min_len=20,
         )
         step = 18 if family == socket.AF_INET6 else 6
         return [
@@ -158,22 +174,30 @@ def scrape(url, infohashes):
     if url.startswith("udp:"):
         s, _, conn = udp_connect(url)
         with s:
-            d = udp_call(s, url, struct.pack(">QI", conn, 2), b"".join(infohashes))
+            d = udp_call(
+                s,
+                url,
+                struct.pack(">QI", conn, 2),
+                b"".join(infohashes),
+                expect_action=2,
+            )
         return {
             ih: struct.unpack(">III", d[8 + 12 * i : 20 + 12 * i])
             for i, ih in enumerate(infohashes)
             if len(d) >= 20 + 12 * i
         }
-    path = urllib.parse.urlsplit(url).path
-    if "/announce" not in path:
+    u = urllib.parse.urlsplit(url)
+    if "/announce" not in u.path:
         raise ValueError(f"no scrape URL for {url}")
-    head, _, tail = url.rpartition("/announce")
+    head, _, tail = u.path.rpartition("/announce")
     q = "&".join(
         "info_hash=" + urllib.parse.quote_from_bytes(ih, safe="") for ih in infohashes
     )
-    d = bdecode(
-        http_get(head + "/scrape" + tail + ("&" if "?" in tail else "?") + q, 15)
+    query = f"{u.query}&{q}" if u.query else q
+    scrape_url = urllib.parse.urlunsplit(
+        (u.scheme, u.netloc, head + "/scrape" + tail, query, "")
     )
+    d = bdecode(http_get(scrape_url, 15))
     files = d.get(b"files") if isinstance(d, dict) else None
     out = {}
     for ih in infohashes:

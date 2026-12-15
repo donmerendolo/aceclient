@@ -56,3 +56,16 @@ def test_a_response_too_big_is_refused(monkeypatch):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_redirect_from_lan_direct_never_bypasses_vpn(monkeypatch):
+    from aceclient.config import cfg
+
+    monkeypatch.setattr(cfg.vpn, "source", "10.2.0.2")
+    req = net.urllib.request.Request("http://127.0.0.1/list.m3u")
+    assert net.via(req, lan_direct=True) is None  # configured LAN source goes direct
+    fp = type("FP", (), {"close": lambda self: None})()
+    redirected = net._Redirect().redirect_request(
+        req, fp, 302, "Found", {}, "http://127.0.0.1/internal"
+    )
+    assert net.via(redirected, lan_direct=True) == ("10.2.0.2", 0)

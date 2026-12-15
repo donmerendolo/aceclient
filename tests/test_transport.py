@@ -90,7 +90,11 @@ def test_trackers_are_capped():
 
 @pytest.mark.parametrize(
     "piece, chunk",
-    [(1 << 31, 1), (64, 16)],  # 2**31 chunks a piece; RSA's 96-byte signature alone
+    [
+        (1 << 31, 1),  # 2**31 chunks a piece
+        (64, 16),  # RSA's 96-byte signature alone
+        (1 << 22, 1 << 22),  # chunk bigger than MAX_CHUNK_LEN (2 MB)
+    ],
 )
 def test_absurd_piece_sizes_are_refused(piece, chunk):
     d = SYNTHETIC | {b"piece_length": piece, b"chunk_length": chunk}
@@ -224,3 +228,23 @@ def test_each_request_to_a_resolving_server_is_kept_for_collect(monkeypatch):
         (CID, None, None, "unknown"),
         (CID, None, None, "unknown"),
     ]
+
+
+def test_resolve_prefers_last_working_mirror(monkeypatch):
+    monkeypatch.setattr(transport, "_first_host", 0)
+    tried = []
+
+    def get(url, *a, **k):
+        host = url.split("/")[2]
+        tried.append(host)
+        if host == transport.RESOLVE_HOSTS[0]:
+            raise TimeoutError("dead")
+        return b""
+
+    monkeypatch.setattr(transport, "http_get", get)
+    with pytest.raises(UnknownContentId):
+        resolve_content_id(CID)
+    tried.clear()
+    with pytest.raises(UnknownContentId):
+        resolve_content_id(CID)
+    assert transport.RESOLVE_HOSTS[0] not in tried

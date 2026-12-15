@@ -54,13 +54,19 @@ def describe(index, infohash):
     if index is None:
         return "Ace's index unavailable"
     e = index.get(infohash.hex())
-    if not e:
+    if not isinstance(e, dict):
         return "not in Ace's index of live channels"
-    age = (time.time() - e.get("availability_updated_at", 0)) / 60
-    parts = [f"availability {e.get('availability', 0):.2f} (updated {age:.0f} min ago)"]
-    if e.get("bitrate"):
-        parts.append(f"bitrate {e['bitrate'] / 1e3:.0f} KB/s")
+    updated = e.get("availability_updated_at")
+    updated = updated if isinstance(updated, int | float) else 0
+    avail = e.get("availability")
+    avail = avail if isinstance(avail, int | float) else 0
+    age = (time.time() - updated) / 60
+    parts = [f"availability {avail:.2f} (updated {age:.0f} min ago)"]
+    bitrate = e.get("bitrate")
+    if isinstance(bitrate, int | float) and bitrate:
+        parts.append(f"bitrate {bitrate / 1e3:.0f} KB/s")
     for key in ("categories", "country", "language"):
-        if e.get(key):
-            parts.append(f"{key} {','.join(e[key])}")
+        vals = e.get(key)
+        if isinstance(vals, list) and vals:
+            parts.append(f"{key} {','.join(str(v) for v in vals)}")
     return "listed in Ace's index: " + ", ".join(parts)

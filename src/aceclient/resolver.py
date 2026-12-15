@@ -71,36 +71,42 @@ class Resolver:
         """Resolved ids from the cache file (once per file); the file is a hint."""
         self.load_unknown()
         path = cache_file()
-        if not path or path == self.loaded_from:
-            return
-        self.loaded_from = path
+        with self.lock:
+            if not path or path == self.loaded_from:
+                return
+            self.loaded_from = path
         try:
             with open(path, encoding="utf-8") as f:
                 saved = json.load(f)
+            if not isinstance(saved, dict):
+                raise TypeError("expected a JSON object")
         except FileNotFoundError:
             return
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, TypeError) as e:
             log.warning("ignoring the id cache %s: %r", path, e)
             return
         used = 0
-        for cid, infohash in saved.items():
-            # an id whose transport file is kept is worked out from that file
-            # again, not taken from here: a fix to how infohashes are computed
-            # then reaches every id at once, with nothing to clear by hand
-            if not have_transport(cid):
-                self.infohashes.setdefault(cid, (infohash, time.monotonic()))
-                used += 1
-        self.saved = used  # so the next save writes what the files gave
+        with self.lock:
+            for cid, infohash in saved.items():
+                # an id whose transport file is kept is worked out from that file
+                # again, not taken from here: a fix to how infohashes are computed
+                # then reaches every id at once, with nothing to clear by hand
+                if not have_transport(cid):
+                    self.infohashes.setdefault(cid, (infohash, time.monotonic()))
+                    used += 1
+            self.saved = used  # so the next save writes what the files gave
         log.info("loaded %d resolved ids from %s", used, path)
 
     def save_cache(self):
         """Write the resolved ids (unknown ones are retried after a restart anyway)."""
         path = cache_file()
-        resolved = {cid: ih for cid, (ih, _) in self.infohashes.items() if ih}
-        if not path or len(resolved) == self.saved:
-            return
-        keep(path, json.dumps(resolved).encode(), "the resolved ids")
-        self.saved = len(resolved)
+        with self.lock:
+            resolved = {cid: ih for cid, (ih, _) in self.infohashes.items() if ih}
+            if not path or len(resolved) == self.saved:
+                return
+            data = json.dumps(resolved).encode()
+            self.saved = len(resolved)
+        keep(path, data, "the resolved ids")
 
     def unknown_file(self):
         path = cache_file()
@@ -109,12 +115,15 @@ class Resolver:
     def load_unknown(self):
         """The ids known to be unknown, from their file (once per file)."""
         path = self.unknown_file()
-        if not path or path == self.unknown_from:
-            return
-        self.unknown_from = path
+        with self.lock:
+            if not path or path == self.unknown_from:
+                return
+            self.unknown_from = path
         try:
             with open(path, encoding="utf-8") as f:
                 saved = json.load(f)
+            if not isinstance(saved, dict):
+                raise TypeError("expected a JSON object")
             loaded = {cid: [int(n), float(until)] for cid, (n, until) in saved.items()}
         except FileNotFoundError:
             return
@@ -139,7 +148,7 @@ class Resolver:
                 return until - time.time()
             n += 1
             wait = min(
-                UNKNOWN_RETRY * 2 ** (n - 1),
+                UNKNOWN_RETRY * 2 ** min(n - 1, 20),
                 UNKNOWN_MAX_WAIT,
             )
             self.unknown[cid] = [n, time.time() + wait]
@@ -151,13 +160,15 @@ class Resolver:
     def is_unknown(self, cid):
         """Known to be unknown, and not yet time to ask again."""
         self.load_unknown()  # read once: with the lists unfiltered, nothing else does
-        entry = self.unknown.get(cid)
+        with self.lock:
+            entry = self.unknown.get(cid)
         return entry is not None and time.time() < entry[1]
 
     def cached(self, cid):
         """(True, infohash or None) if the cache answers for this id, else
         (False, None)."""
-        known = self.infohashes.get(cid)
+        with self.lock:
+            known = self.infohashes.get(cid)
         if known and known[0]:
             return True, known[0]
         if self.is_unknown(cid):
@@ -186,7 +197,7 @@ class Resolver:
             pause = min(
                 asked
                 if asked is not None
-                else OUTAGE_BACKOFF * 2 ** (self.failures - 1),
+                else OUTAGE_BACKOFF * 2 ** min(self.failures - 1, 20),
                 OUTAGE_MAX_WAIT,
             )
             self.pause(pause)
@@ -214,7 +225,8 @@ class Resolver:
             log.info("content id %s: %r; resolving paused for %s", cid, e, ago(pause))
             return None
         self.answered()
-        self.infohashes[cid] = (infohash, time.monotonic())
+        with self.lock:
+            self.infohashes[cid] = (infohash, time.monotonic())
         return infohash
 
     def forget(self, cid):

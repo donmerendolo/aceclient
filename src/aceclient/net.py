@@ -53,8 +53,11 @@ SCHEMES = ("http", "https")  # urllib would also do ftp:, file: and data:
 
 
 def via(req, lan_direct):
+    # redirects come from outside: never let them bypass the VPN onto the LAN
+    if not lan_direct or getattr(req, "_redirected", False):
+        return source()
     host = urllib.parse.urlsplit(req.full_url).hostname
-    return source_for(host) if lan_direct else source()
+    return source_for(host) if host else source()
 
 
 class _HTTP(urllib.request.HTTPHandler):
@@ -82,7 +85,10 @@ class _Redirect(urllib.request.HTTPRedirectHandler):
         if urllib.parse.urlsplit(newurl).scheme not in SCHEMES:
             fp.close()  # the redirect's own response: nobody else will read it
             raise ValueError(f"refusing a redirect to {newurl!r}")
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None:
+            new._redirected = True
+        return new
 
 
 class _LanHTTP(_HTTP):
