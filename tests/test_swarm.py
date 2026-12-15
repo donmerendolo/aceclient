@@ -481,3 +481,19 @@ def test_a_fake_emitter_cannot_pull_the_live_edge_past_honest_peers():
     # with a real emitter too, the fake one still can't pull past it
     peers[0].node_type = 2
     assert s.edge([peers[0], fake_em]) == 119
+
+
+def test_status_orders_peers_by_total_received_then_connection_time():
+    s = Swarm(T, [], None)
+    a = Peer(s, ("1.2.3.1", 1))
+    b = Peer(s, ("1.2.3.2", 1))
+    c = Peer(s, ("1.2.3.3", 1))
+    d = Peer(s, ("1.2.3.4", 1))
+    a.since, a.got_bytes, a.node_type = 10.0, 0, 2  # emitter, sent nothing
+    b.since, b.got_bytes = 20.0, 500
+    c.since, c.got_bytes = 30.0, 1000
+    d.since, d.got_bytes = 40.0, 0
+    for p in (a, b, c, d):
+        s.connected[p.addr] = p
+    addrs = [row["addr"] for row in s.status(50.0)["peers"]]
+    assert addrs == ["1.2.3.3:1", "1.2.3.2:1", "1.2.3.1:1", "1.2.3.4:1"]

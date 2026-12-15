@@ -479,12 +479,12 @@ function card(c) {
 // cards folded or unfolded by hand (content id -> folded), until a reload
 const folds = {};
 
-// peers that left stay a while (gone_for s, by aceclient's clock), dimmed, where
-// they were: the rows below don't jump at once, and you see who left. The
-// order is kept as it was shown; new peers go after. Per content id:
+// peers that left stay a while (gone_for s, by aceclient's clock), dimmed, at
+// their rank: you see who left. Ordered by total bytes received (descending),
+// with first-seen order as a stable tiebreaker so 0 MB peers never jump around:
 const seen = {};    // addr -> the peer's figures, as last seen
 const gone = {};    // addr -> {p: its last figures, left: when it was missed}
-const listed = {};  // [addr], in the order shown
+const listed = {};  // [addr], first-seen order for tiebreaking
 let serverNow = 0, goneFor = 30;
 function rows(c) {
   const here = Object.fromEntries((c.peers || []).map(p => [p.addr, p]));
@@ -495,7 +495,10 @@ function rows(c) {
   const order = (listed[c.id] || []).filter(a => a in here || a in g);
   for (const p of c.peers || []) if (!order.includes(p.addr)) order.push(p.addr);
   listed[c.id] = order;
-  return order.map(a => a in here ? here[a] : {...g[a].p, gone: serverNow - g[a].left});
+  const rank = Object.fromEntries(order.map((a, i) => [a, i]));
+  return order
+    .map(a => a in here ? here[a] : {...g[a].p, gone: serverNow - g[a].left})
+    .sort((a, b) => (b.got - a.got) || (rank[a.addr] - rank[b.addr]));
 }
 
 function place(c, box) {  // once in the page, where it has sizes
