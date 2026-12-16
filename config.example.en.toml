@@ -94,7 +94,7 @@
 # name of the built-in M3U generated from Ace's public live index, served at
 # /ace/playlist/<index_name>.m3u ("" disables it); with deduplicate = true it
 # deduplicates last
-# index_name = "ace-index"
+# index_name = "index"
 # base URL for stream links in the index M3U ("" uses the request's Host, or
 # http://127.0.0.1:<port>)
 # index_base_url = ""

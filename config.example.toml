@@ -102,7 +102,7 @@
 # nombre de la lista M3U generada con el índice público de Ace, servida en
 # /ace/playlist/<index_name>.m3u ("" la desactiva); con deduplicate = true
 # participa en último lugar
-# index_name = "ace-index"
+# index_name = "index"
 # URL base para los enlaces de la lista del índice ("" usa el Host de la
 # petición, o http://127.0.0.1:<puerto>)
 # index_base_url = ""

@@ -589,10 +589,8 @@ def test_getstream_infohash_and_ace_index_playlist(monkeypatch):
         try:
             bad = await get("/ace/getstream?infohash=not-valid")
             ok = await get(f"/ace/getstream?infohash={ih}&format=json")
-            m3u = await get(
-                "/ace/playlist/ace-index.m3u?country=es", host="tv.lan:6878"
-            )
-            bad_q = await get("/ace/playlist/ace-index.m3u?min_bitrate=nope")
+            m3u = await get("/ace/playlist/index.m3u?country=es", host="tv.lan:6878")
+            bad_q = await get("/ace/playlist/index.m3u?min_bitrate=nope")
             return bad, ok, m3u, bad_q
         finally:
             task.cancel()

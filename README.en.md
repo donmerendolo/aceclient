@@ -61,7 +61,7 @@ aceclient --http 6878
 - The `200 OK` goes out with the first video. A channel that dies first answers `503`, so Dispatcharr can fail over to its next stream.
 - It listens on `127.0.0.1` only. Add `--bind 0.0.0.0` to reach it from your LAN or from Docker.
 - Only 40-hex content ids in `id=` or infohashes in `infohash=` (resolved over P2P `ut_metadata`) are accepted; anything else gets `400`.
-- `/ace/playlist/<name>.m3u` serves your M3U lists (with `[playlists] filter = true`, only the channels Ace's index lists as live), `/ace/playlist/ace-index.m3u` serves Ace's public live index as a filterable M3U, and `/status` shows what every open channel and its peers are doing. See [`docs/servidor.md`](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md).
+- `/ace/playlist/<name>.m3u` serves your M3U lists (with `[playlists] filter = true`, only the channels Ace's index lists as live), `/ace/playlist/index.m3u` serves Ace's public live index as a filterable M3U, and `/status` shows what every open channel and its peers are doing. See [`docs/servidor.md`](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md).
 
 ## Configuration
 

@@ -292,7 +292,7 @@ class Resolver:
 
     def all_list_infohashes(self):
         """Infohashes present in any configured list (used so the built-in
-        ace-index list deduplicates last)."""
+        built-in index list deduplicates last)."""
         with self.lock:
             out = set()
             for name, ids in self.lists.items():

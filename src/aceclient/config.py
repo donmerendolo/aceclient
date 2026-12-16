@@ -107,7 +107,7 @@ class Playlists:
     keep_transports: bool = True
     # built-in M3U built from Ace's public live index, served at
     # /ace/playlist/<index_name>.m3u ("" disables it); deduplicates last
-    index_name: str = "ace-index"
+    index_name: str = "index"
     # base URL for stream links in the index M3U ("" uses the request's host,
     # or http://127.0.0.1:<port>)
     index_base_url: str = ""

@@ -286,8 +286,8 @@ def test_index_playlist_filters_and_deduplicates_last(monkeypatch):
             },
         },
     )
-    # Mark ih_dup as already present in a configured list ("z-list" sorts after "ace-index",
-    # yet ace-index must still deduplicate LAST)
+    # Mark ih_dup as already present in a configured list ("z-list" sorts after "index",
+    # yet the built-in index list must still deduplicate LAST)
     playlist.resolver.set_list("z-list", {}, {ih_dup})
     try:
         m3u = playlist.index_playlist(
