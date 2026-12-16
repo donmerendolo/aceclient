@@ -95,3 +95,76 @@ def test_the_old_name_still_works_until_renamed(caplog, monkeypatch):
     assert "playlists.refresh_secs is now playlists.refresh_every" in caplog.text
     both = config.parse({"playlists": {"refresh_secs": 1.0, "refresh_every": 5.0}})
     assert both.playlists.refresh_every == 5.0  # the new name wins
+
+
+def test_removed_key_does_not_eat_preceding_commented_keys_and_handles_commented_removed(
+    monkeypatch,
+):
+    monkeypatch.setattr(prune_config, "RENAMED", RENAMED)
+    text = """[peers]
+# established connections
+# max_peers = 20
+# pieces ahead of the playhead we request
+window = 16
+# another removed key, commented out
+# outlier = 30.0
+# a key that stays
+# extra = []
+
+[playlists]
+# old commented name
+# refresh_secs = 600.0
+"""
+    kept, gone = prune_config.prune(text.splitlines(keepends=True))
+    assert [k for k, _ in gone] == [
+        "peers.window",
+        "peers.outlier",
+        "playlists.refresh_secs",
+    ]
+    assert (
+        "".join(kept)
+        == """[peers]
+# established connections
+# max_peers = 20
+# a key that stays
+# extra = []
+
+[playlists]
+# old commented name
+# refresh_every = 600.0
+"""
+    )
+
+
+def test_comment_defaults_comments_only_default_values():
+    text = """[stream]
+# cushion
+start_behind = 30.0
+dead_after = 45.0
+skip_repeats = true
+
+[playlists]
+filter = false
+deduplicate = true
+"""
+    kept, gone = prune_config.prune(
+        text.splitlines(keepends=True), comment_defaults=True
+    )
+    assert [k for k, _ in gone] == [
+        "stream.start_behind",
+        "stream.skip_repeats",
+        "playlists.filter",
+    ]
+    assert (
+        "".join(kept)
+        == """[stream]
+# cushion
+# start_behind = 30.0
+dead_after = 45.0
+# skip_repeats = true
+
+[playlists]
+# filter = false
+deduplicate = true
+"""
+    )
