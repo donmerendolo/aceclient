@@ -650,6 +650,40 @@ def test_remux_requires_coherent_clock_shift_between_consecutive_frames():
     assert t.repeat is None
 
 
+def test_remuxed_repeat_survives_mid_packet_piece_skip():
+    # When Swarm skips pieces of a remuxed repeat, the piece before the skip
+    # ends mid-frame (held in Timeline.rest) and the landing piece starts
+    # mid-packet. Sync loss inside that held frame must not exit the repeat
+    # early and leak the rest of the repeat to the viewer.
+    def frame(pts, picture, cc=0):
+        pkt = bytearray(pes_with_pts(pts))
+        pkt[3] = (pkt[3] & 0xF0) | (cc & 0xF)
+        rest = bytearray(packet(VIDEO_PID, picture, False))
+        rest[3] = (rest[3] & 0xF0) | ((cc + 1) & 0xF)
+        return bytes(pkt) + bytes(rest)
+
+    t = Timeline()
+    first = b"".join(frame(100 + i / 25, b"p %d" % i, i) for i in range(60))
+    assert t.feed(PAT + PMT + first)[1] == []
+
+    # Piece before skip: starts a remux repeat of frames 10..20, cut mid-packet
+    # inside frame 20 (leaving a held PES start in t.rest)
+    remux_head = b"".join(
+        frame(50 + i / 25, b"p %d" % i, i + 5) for i in range(10, 21)
+    )[:-50]
+    out1, ev1 = t.feed(remux_head)
+    assert out1 == b"" and [e for e, _ in ev1] == ["repeat"]
+
+    # Skip pieces holding frames 21..49; landing piece starts mid-packet inside
+    # frame 50, continues hashed remux frames 51..58, then delivers fresh frames
+    remux_tail = b"".join(
+        frame(50 + i / 25, b"p %d" % i, i + 5) for i in range(50, 59)
+    )[73:]
+    fresh = b"".join(frame(50 + i / 25, b"fresh %d" % i, i + 5) for i in range(59, 64))
+    out2, ev2 = t.feed(remux_tail + fresh)
+    assert out2 == fresh and ev2 == []
+
+
 def test_timeline_state_machine_fuzz():
     """Stateful fuzzer over Timeline's NORMAL / WATCHING / SKIPPING transitions:
     mixes live video, static cards, byte-copy repeats, remuxed repeats (direct

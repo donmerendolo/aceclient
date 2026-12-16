@@ -643,7 +643,7 @@ class Timeline:
 
     def next_frame(self, buf, i):
         """Offset of the next video PES after buf[i], None if not in buf yet,
-        or -1 if sync was lost or the frame exceeds MAX_FRAME."""
+        -1 if sync was lost inside the frame, or -2 if it exceeds MAX_FRAME."""
         n = len(buf)
         vhi, vlo = self.pid >> 8, self.pid & 0xFF
         j = i + PACKET
@@ -656,7 +656,7 @@ class Timeline:
                 if nxt and is_video(nxt[0]):
                     return j
             j += PACKET
-        return None if j - i <= MAX_FRAME else -1
+        return None if j - i <= MAX_FRAME else -2
 
     def whole_frame(self, found, buf, i):
         """For a video frame starting at buf[i]: True if it is an exact byte-copy
@@ -671,6 +671,11 @@ class Timeline:
             j = self.next_frame(buf, i)
             if j is None:
                 return None
+            if j == -1:
+                # sync lost inside a held frame (e.g. Swarm skipped the pieces
+                # of the repeat): drop this truncated frame and let feed() resync
+                # onto the landing piece instead of exiting the repeat early
+                return ("remux_cont", None, None, None)
             if j < 0:
                 return False
             hit = self.es_seen.get(frame_es_hash(buf, i, j, self.pid))
