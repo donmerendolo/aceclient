@@ -112,10 +112,11 @@
 # Solo se aceptan nombres de letras, dígitos, "_" y "-" (hasta 64)
 # pattern = ""
 
-# nombre = "URL o fichero de una M3U con canales de Ace"; cada una se sirve en
-# /ace/playlist/<nombre>.m3u solo con los canales que están en directo
+# tus listas M3U, una línea por lista con el nombre que elijas:
+# <nombre> = "URL o fichero"; cada una se sirve en /ace/playlist/<nombre>.m3u
+# (lo de abajo es solo un ejemplo, no una opción fija):
 [playlists.sources]
-# lista = "https://example.org/lista.m3u"
+# mi_lista = "https://example.org/mi_lista.m3u"
 
 [upload]
 # servir a otros peers las piezas que tenemos (así nos sirven mejor)

@@ -104,10 +104,11 @@
 # Only names of letters, digits, "_" and "-" (up to 64) are taken
 # pattern = ""
 
-# name = "URL or file of an M3U with Ace channels"; each one is served
-# at /ace/playlist/<name>.m3u with only the channels that are live
+# your M3U lists, one line per list with any name you choose:
+# <name> = "URL or file"; each one is served at /ace/playlist/<name>.m3u
+# (example below; not a built-in setting):
 [playlists.sources]
-# lista = "https://example.org/lista.m3u"
+# my_list = "https://example.org/my_list.m3u"
 
 [upload]
 # serve the pieces we have to other peers (they serve us better)
