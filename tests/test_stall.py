@@ -5,7 +5,7 @@ import pytest
 from aceclient import collect
 from aceclient.config import cfg
 from aceclient.connections import Connections
-from aceclient.stall import Stall, Stalls
+from aceclient.stall import ReconnectProbe, Stall, Stalls
 
 
 def peer(have, choked=False, pending=()):
@@ -64,7 +64,7 @@ def test_stale_connections_are_told_apart_from_the_emitter():
     peers = [peer(range(5, 13))]
     s = Stall(since=0.0, piece=13, edge=12, received=0)
     s.update(peers, 12, 13, 15.0)  # stuck 15 s: we reconnect
-    s.reconnected_edge, s.reconnected_at = 12, 15.0
+    s.probe = ReconnectProbe(12, 15.0)
     s.update([peer(range(150, 200))], 199, 13, 16.5)  # fresh bitfield: far ahead
     assert s.cause(0, 17, 1000, 0.5).startswith("stale peer connections")
 
@@ -73,7 +73,7 @@ def test_emitter_resuming_after_a_reconnect_is_still_the_emitter():
     peers = [peer(range(5, 13))]
     s = Stall(since=0.0, piece=13, edge=12, received=0)
     s.update(peers, 12, 13, 15.0)
-    s.reconnected_edge, s.reconnected_at = 12, 15.0
+    s.probe = ReconnectProbe(12, 15.0)
     s.update(peers, 12, 13, 16.5)  # fresh connections: still stuck
     s.update([peer(range(5, 40))], 39, 13, 25.0)  # the emitter resumes later
     assert s.cause(0, 25, 1000, 0.5).startswith("emitter")
@@ -152,9 +152,11 @@ def test_a_stuck_edge_reconnects_a_few_first_and_the_rest_only_if_they_help():
     s.current.still = 20.0
     s.watch(peers, 12, 20.0, 1.0)
     assert [p.kicked for p in peers] == [0, 1, 0, 1, 0, 0]  # the two we get most from
-    s.current.stale_jump = 30  # they came back with the edge further on
+    assert s.current.probe is not None and not s.current.probe.reconnected_all
+    s.current.probe.stale_jump = 30  # they came back with the edge further on
     s.watch(peers, 42, 22.0, 1.0)
     assert [p.kicked for p in peers] == [1, 1, 1, 1, 1, 0]
+    assert s.current.probe.reconnected_all is True
 
 
 def test_with_nobody_to_reconnect_the_emitter_resuming_is_the_emitter():

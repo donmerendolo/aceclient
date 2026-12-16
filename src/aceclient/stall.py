@@ -30,6 +30,19 @@ def resync_after(secs):
 
 
 @dataclasses.dataclass
+class ReconnectProbe:
+    """Progressive reconnect probe during a stall to tell stale connections
+    from a stopped emitter: first probe RECONNECT_PROBE peers, then the rest
+    if those come back with the live edge further on."""
+
+    edge: int  # live edge when the first probe peers were reconnected
+    started_at: float  # monotonic time of that reconnect
+    probed: set = dataclasses.field(default_factory=set)  # addresses probed first
+    stale_jump: int = 0  # pieces ahead the fresh connections found the edge
+    reconnected_all: bool = False  # remaining peers also reconnected
+
+
+@dataclasses.dataclass
 class Stall:
     """The output stopped: what we saw meanwhile, to say whose fault it was."""
 
@@ -43,14 +56,10 @@ class Stall:
     still: float = 0.0  # longest time the live edge stood still meanwhile
     offered: bool = False  # some unchoked peer had the piece at some point
     asked: bool = False  # and we requested it
-    reconnected_edge: int | None = None  # live edge when we reconnected to peers
-    reconnected_at: float = 0.0
-    stale_jump: int = 0  # how far ahead the fresh connections put the edge at once
+    probe: ReconnectProbe | None = None  # active reconnect probe, if any
     emitter: bool = False  # the emitter itself was one of the peers
     told: int = 0  # newest piece peers said exists in their MYINFO stats
     told_edge: int = 0  # live edge from their HAVEs when they said so
-    probed: set = dataclasses.field(default_factory=set)  # reconnected to first
-    all_reconnected: bool = False  # the rest too, after the first came back ahead
 
     def __post_init__(self):
         self.top_edge, self.edge_moved_at = self.edge, self.since
@@ -68,12 +77,12 @@ class Stall:
         # pieces) what the stale ones didn't; a stopped emitter that resumes only
         # moves the edge later, and gradually or in a burst of its own
         if (
-            self.reconnected_edge is not None
-            and not self.stale_jump
-            and now - self.reconnected_at <= RECONNECT_WINDOW
-            and newest > self.reconnected_edge + 2
+            self.probe is not None
+            and not self.probe.stale_jump
+            and now - self.probe.started_at <= RECONNECT_WINDOW
+            and newest > self.probe.edge + 2
         ):
-            self.stale_jump = newest - self.reconnected_edge
+            self.probe.stale_jump = newest - self.probe.edge
         self.offered |= any(not p.choked and piece in p.have for p in peers)
         self.asked |= any(piece in p.pending for p in peers)
 
@@ -93,11 +102,11 @@ class Stall:
                 f"{self.still:.1f}s here, while the peers' own stats said piece "
                 f"{self.told} existed, {self.told - self.told_edge} pieces further on"
             )
-        if self.stale_jump:
+        if self.probe and self.probe.stale_jump:
             return (
                 f"stale peer connections: the live edge stood still for "
                 f"{self.still:.1f}s on the peers we had, and reconnecting found it "
-                f"{self.stale_jump} pieces further on"
+                f"{self.probe.stale_jump} pieces further on"
             )
         # the source making nothing: the live edge stands still. (It still looks
         # like a piece "offered" past the edge: sources announce the piece they are
@@ -186,15 +195,14 @@ class Stalls:
         # Not all at once: a few first (those we get most from), and the rest only
         # if those come back further on; if they don't, it is the emitter, and
         # the others are better kept.
-        if s.reconnected_edge is None and s.still >= resync_after(secs):
+        if s.probe is None and s.still >= resync_after(secs):
             up = self.reconnectable()
             probe = up[:RECONNECT_PROBE]
             # only a reconnection that happened can find the edge further on:
             # with none (only the emitter, or incoming peers), the emitter
             # resuming is not taken for stale connections
             if probe:
-                s.reconnected_edge, s.reconnected_at = s.top_edge, now
-                s.probed = {p.addr for p in probe}
+                s.probe = ReconnectProbe(s.top_edge, now, {p.addr for p in probe})
                 log.info(
                     "%s: live edge stuck for %.0fs on all %d peers: reconnecting to %d",
                     self.t.content_id[:8],
@@ -203,15 +211,15 @@ class Stalls:
                     len(probe),
                 )
                 self.reconnect(probe, now)
-        elif s.stale_jump and not s.all_reconnected:
-            rest = [p for p in self.reconnectable() if p.addr not in s.probed]
-            s.all_reconnected = True
+        elif s.probe is not None and s.probe.stale_jump and not s.probe.reconnected_all:
+            rest = [p for p in self.reconnectable() if p.addr not in s.probe.probed]
+            s.probe.reconnected_all = True
             if rest:
                 log.info(
                     "%s: reconnecting found the edge %d pieces further on: "
                     "reconnecting to the other %d peers too",
                     self.t.content_id[:8],
-                    s.stale_jump,
+                    s.probe.stale_jump,
                     len(rest),
                 )
                 self.reconnect(rest, now)
