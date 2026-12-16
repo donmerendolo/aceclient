@@ -1,8 +1,15 @@
 import time
 
 import pytest
-from hypothesis import given
+from hypothesis import given, settings
 from hypothesis import strategies as st
+from hypothesis.stateful import (
+    RuleBasedStateMachine,
+    invariant,
+    precondition,
+    rule,
+    run_state_machine_as_test,
+)
 from tsdata import (
     IDR,
     P_SLICE,
@@ -15,7 +22,7 @@ from tsdata import (
     pes_with_pts,
 )
 
-from aceclient.timeline import Timeline
+from aceclient.timeline import MAX_FRAME, MAX_FRAMES, TAIL, Timeline
 from aceclient.ts import PACKET, Marker, marker
 
 
@@ -641,3 +648,212 @@ def test_remux_requires_coherent_clock_shift_between_consecutive_frames():
     assert out == bogus
     assert [e for e, _ in events] == ["back"]
     assert t.repeat is None
+
+
+def test_timeline_state_machine_fuzz():
+    """Stateful fuzzer over Timeline's NORMAL / WATCHING / SKIPPING transitions:
+    mixes live video, static cards, byte-copy repeats, remuxed repeats (direct
+    and after unseen preludes), clock resets, jumps, audio drift, and split
+    reads while checking state, counter, offset, and Marker invariants."""
+
+    def make_frame(pts, picture, cc=0, keyframe=False):
+        pkt = bytearray(pes_with_pts(pts))
+        pkt[3] = (pkt[3] & 0xF0) | (cc & 0xF)
+        rest = bytearray(IDR if keyframe else packet(VIDEO_PID, picture, False))
+        rest[3] = (rest[3] & 0xF0) | ((cc + 1) & 0xF)
+        return bytes(pkt) + bytes(rest)
+
+    class TimelineMachine(RuleBasedStateMachine):
+        def __init__(self):
+            super().__init__()
+            self.allow_skip = True
+            self.t = Timeline(
+                memory=10.0,  # short memory so expiration paths fire often
+                gap=2.0,
+                skip_ahead=lambda seconds, ends: self.allow_skip,
+            )
+            self.m = Marker()
+            self.pts = 100.0
+            self.cc = 0
+            self.frame_id = 0
+            self.history: list[tuple[float, bytes, bytes]] = []  # (pts, pic, raw)
+            self.emitted = 0
+            self.prev_fresh = 0
+            self.last_break = 0
+            self._feed(PAT + PMT, chunk=len(PAT + PMT))
+
+        def _feed(self, data, chunk=None):
+            step = chunk or len(data) or 1
+            for off in range(0, len(data), step):
+                out, _ = self.t.feed(data[off : off + step])
+                breaks = self.t.take_breaks()
+                for b in breaks:
+                    assert self.last_break <= b <= self.t.offset
+                    self.last_break = b
+                self.m.feed(out, breaks, self.t.pids)
+                self.emitted += len(out)
+
+        def _next_live(self, count, step=0.04, keyframe_first=False):
+            buf = bytearray()
+            for i in range(count):
+                self.pts = (self.pts + step) % 90000.0
+                self.frame_id += 1
+                self.cc = (self.cc + 2) & 0xF
+                pic = b"live-%d" % self.frame_id
+                raw = make_frame(
+                    self.pts, pic, self.cc, keyframe=(keyframe_first and i == 0)
+                )
+                if keyframe_first and i == 0:
+                    buf.extend(PAT + PMT)
+                buf.extend(raw)
+                self.history.append((self.pts, pic, raw))
+            self.history = self.history[-400:]
+            return bytes(buf)
+
+        @rule(
+            count=st.integers(1, 20),
+            chunk=st.sampled_from([None, 188, 300, 1000]),
+            with_audio=st.booleans(),
+            bframe_jitter=st.booleans(),
+        )
+        def live_frames(self, count, chunk, with_audio, bframe_jitter):
+            buf = bytearray()
+            for i in range(count):
+                self.pts = (self.pts + 0.04) % 90000.0
+                pts = self.pts - (0.08 if bframe_jitter and i % 3 == 2 else 0.0)
+                self.frame_id += 1
+                self.cc = (self.cc + 2) & 0xF
+                pic = b"live-%d" % self.frame_id
+                raw = make_frame(pts, pic, self.cc)
+                if with_audio:
+                    buf.extend(pes(0x101, 0xC0, pts))
+                buf.extend(raw)
+                self.history.append((pts, pic, raw))
+            self.history = self.history[-400:]
+            self._feed(bytes(buf), chunk=chunk)
+
+        @rule(count=st.integers(4, 16), chunk=st.sampled_from([None, 500]))
+        def static_card(self, count, chunk):
+            card = (b"card-I", b"card-P1", b"card-P2")
+            buf = bytearray()
+            for i in range(count):
+                self.pts = (self.pts + 0.04) % 90000.0
+                self.cc = (self.cc + 2) & 0xF
+                buf.extend(make_frame(self.pts, card[i % len(card)], self.cc))
+            self._feed(bytes(buf), chunk=chunk)
+
+        @rule(
+            back=st.integers(5, 80),
+            length=st.integers(3, 60),
+            cut_short=st.booleans(),
+            chunk=st.sampled_from([None, 250, 752]),
+        )
+        @precondition(lambda self: len(self.history) >= 10)
+        def byte_copy_repeat(self, back, length, cut_short, chunk):
+            n = len(self.history)
+            start = max(0, n - back)
+            end = min(n, start + length)
+            if end <= start:
+                return
+            piece = b"".join(raw for _, _, raw in self.history[start:end])
+            if cut_short and len(piece) > 50:
+                piece = piece[:-24]
+            self._feed(piece, chunk=chunk)
+
+        @rule(
+            back=st.integers(6, 80),
+            length=st.integers(4, 50),
+            shift=st.sampled_from([-50.0, -10.0, 0.0, 1.0, 5.0]),
+            bad_pace=st.booleans(),
+            chunk=st.sampled_from([None, 300, 1000]),
+        )
+        @precondition(lambda self: len(self.history) >= 10)
+        def remux_repeat(self, back, length, shift, bad_pace, chunk):
+            n = len(self.history)
+            start = max(0, n - back)
+            end = min(n, start + length)
+            if end - start < 3:
+                return
+            buf = bytearray()
+            for j, (orig_pts, pic, _) in enumerate(self.history[start:end]):
+                jitter = 0.4 * j if bad_pace else 0.0
+                pts = (orig_pts + shift + jitter) % 90000.0
+                self.cc = (self.cc + 3) & 0xF
+                buf.extend(make_frame(pts, pic, self.cc))
+            self._feed(bytes(buf), chunk=chunk)
+
+        @rule(
+            jump_back=st.floats(3.0, 40.0),
+            count=st.integers(2, 15),
+            chunk=st.sampled_from([None, 500]),
+        )
+        def clock_reset_new_video(self, jump_back, count, chunk):
+            self.pts = (self.pts - jump_back) % 90000.0
+            self._feed(self._next_live(count), chunk=chunk)
+
+        @rule(jump_ahead=st.floats(3.0, 20.0), audio_only=st.integers(0, 6))
+        def ahead_or_video_dropout(self, jump_ahead, audio_only):
+            buf = bytearray()
+            for i in range(audio_only):
+                buf.extend(pes(0x101, 0xC0, (self.pts + 0.2 * (i + 1)) % 90000.0))
+            self.pts = (self.pts + jump_ahead) % 90000.0
+            buf.extend(self._next_live(2))
+            self._feed(bytes(buf))
+
+        @rule(junk_len=st.integers(0, 300), recover_keyframe=st.booleans())
+        def swarm_jump(self, junk_len, recover_keyframe):
+            self.t.jumped()
+            self.pts = (self.pts + 8.0) % 90000.0
+            data = b"\x00" * junk_len + self._next_live(
+                3, keyframe_first=recover_keyframe
+            )
+            self._feed(data, chunk=300)
+
+        @rule(allow=st.booleans())
+        def toggle_skip_ahead(self, allow):
+            self.allow_skip = allow
+
+        @rule()
+        @precondition(lambda self: len(self.history) >= 4)
+        def probe_landing(self):
+            sample = b"".join(raw for _, _, raw in self.history[-4:])
+            res = self.t.landing(sample)
+            if self.t.repeat is None:
+                assert res is None
+            elif res is not None:
+                past, span = res
+                assert isinstance(past, float) and isinstance(span, float)
+
+        @invariant()
+        def verify_invariants(self):
+            t = self.t
+            # Strict 3-state mutual exclusion: NORMAL / WATCHING / SKIPPING
+            assert not (t.watch is not None and t.repeat is not None)
+            if t.watch is not None:
+                assert t.watch.cut_tail is not None
+                assert t.watch.sent_at <= t.sent
+                assert t.watch.cut_end <= t.offset
+            if t.repeat is not None:
+                if t.repeat.remux:
+                    assert t.repeat.splice is None
+                if t.repeat.splice is not None:
+                    assert len(t.repeat.splice) == TAIL
+            else:
+                assert t.carry == b""
+            # Bounded memory and exact es_starts refcount
+            assert len(t.order) <= MAX_FRAMES and len(t.seen) <= MAX_FRAMES
+            assert len(t.es_order) <= MAX_FRAMES and len(t.es_seen) <= MAX_FRAMES
+            assert len(t.unhashed) <= MAX_FRAMES
+            assert sum(t.es_starts.values()) == len(t.es_order)
+            assert all(c > 0 for c in t.es_starts.values())
+            assert len(t.out_tail) <= MAX_FRAME
+            assert not t.out_tail or t.out_tail_at <= t.offset
+            # Output offset and fresh counter monotonicity
+            assert t.offset == self.emitted
+            assert t.fresh >= self.prev_fresh
+            self.prev_fresh = t.fresh
+
+    run_state_machine_as_test(
+        TimelineMachine,
+        settings=settings(max_examples=60, stateful_step_count=35, deadline=None),
+    )
