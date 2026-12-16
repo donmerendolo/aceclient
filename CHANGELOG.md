@@ -11,6 +11,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 ### Cambiado
 
 - La tarjeta de `/status` de un canal muerto abierto por `infohash` lleva el nombre que le da el índice de Ace, si lo lista, y en sus eventos qué trackers respondieron, cuántos peers dieron y lo que dice el índice.
+- El log de repeticiones distingue ahora si es un remux con reloj desplazado (`remux, clock shifted …`) y si el stream simplemente alcanzó fotogramas ya enviados tras un retroceso previo (`the stream reached … it had already sent`), en vez de mostrarlo como un salto nuevo.
 
 ## [0.6.1] - 2026-12-16
 

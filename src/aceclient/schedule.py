@@ -110,7 +110,12 @@ class Pieces:
         name who sent them (compare). Each attempt from one peer either names it
         or brings the good copy, so the same mix never comes back."""
         names = ", ".join(hostport(p.addr) for p in senders)
-        log.warning("bad signature on piece %d from %s", idx, names)
+        log.warning(
+            "%s: bad signature on piece %d from %s",
+            self.t.content_id[:8],
+            idx,
+            names,
+        )
         self.bad_copies.setdefault(idx, parts)  # the first mix is enough to tell
         if len(senders) == 1:
             (p,) = senders

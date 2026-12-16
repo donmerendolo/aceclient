@@ -397,8 +397,9 @@ class Swarm:
         start = max(self.newest - want, oldest)
         if start < self.pieces.next:
             log.info(
-                "real pace %.2f s/piece (declared %.2f): starting at piece %d, "
+                "%s: real pace %.2f s/piece (declared %.2f): starting at piece %d, "
                 "%.0fs behind, instead of %d",
+                self.t.content_id[:8],
                 self.pace.piece_secs,
                 self.pace.declared,
                 start,
@@ -586,7 +587,12 @@ class Swarm:
                 ready=ready,
             )
             self.progress_at = now
-            log.info("starting at piece %d (newest %d)", self.pieces.next, newest)
+            log.info(
+                "%s: starting at piece %d (newest %d)",
+                self.t.content_id[:8],
+                self.pieces.next,
+                newest,
+            )
             if self.phase is Phase.STARTING:
                 self.enter(Phase.BUFFERING)
         if self.newest is None or newest > self.newest:
@@ -848,7 +854,8 @@ class Swarm:
             )
             if later is not None and now - self.stall_since > skip_after:
                 log.warning(
-                    "piece %d unavailable, skipping to %d",
+                    "%s: piece %d unavailable, skipping to %d",
+                    self.t.content_id[:8],
                     self.pieces.next,
                     later,
                 )
@@ -869,7 +876,8 @@ class Swarm:
             return
         target = max(self.pieces.next + 1, newest - behind)
         log.warning(
-            "stalled %.0fs on piece %d, resyncing at %d",
+            "%s: stalled %.0fs on piece %d, resyncing at %d",
+            self.t.content_id[:8],
             waited,
             self.pieces.next,
             target,

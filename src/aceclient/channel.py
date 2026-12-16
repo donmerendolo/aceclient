@@ -85,27 +85,28 @@ class Output:
             )
         elif self.fresh_at is not None:
             self.repeating = True
+        repeats = iter(self.timeline.last_repeats)
         for event, secs in events:
             if self.infohash:
                 collect.output_event(self.infohash, event, secs)
-            if event == "repeat":
-                log.warning(
-                    "%s: the emitter re-sent %.1fs it had already sent%s",
-                    self.name,
-                    secs,
-                    ": left out" if self.timeline.skip_repeats else "",
+            if event in ("repeat", "repeat shown"):
+                from_prelude, shift = next(repeats, (False, 0.0))
+                lead = (
+                    "the stream reached %.1fs it had already sent"
+                    if from_prelude
+                    else "the emitter re-sent %.1fs it had already sent"
                 )
-            elif event == "repeat shown":
-                log.warning(
-                    "%s: the emitter re-sent %.1fs it had already sent: passed "
-                    "on (its pieces can't be skipped)",
-                    self.name,
-                    secs,
+                kind = f" (remux, clock shifted {shift:+.1f}s)" if shift else ""
+                tail = (
+                    ": passed on (its pieces can't be skipped)"
+                    if event == "repeat shown"
+                    else (": left out" if self.timeline.skip_repeats else "")
                 )
+                log.warning("%s: " + lead + "%s%s", self.name, secs, kind, tail)
             elif event == "back":
                 log.warning(
                     "%s: the video timestamps went back %.1fs, to frames not seen "
-                    "before (the emitter changed source?)",
+                    "before",
                     self.name,
                     -secs,
                 )

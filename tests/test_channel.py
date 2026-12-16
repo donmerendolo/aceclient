@@ -3,7 +3,7 @@ import contextlib
 from types import SimpleNamespace
 
 import pytest
-from tsdata import IDR, P_SLICE, PAT, PMT, pes_with_pts
+from tsdata import IDR, P_SLICE, PAT, PMT, VIDEO_PID, packet, pes_with_pts
 
 from aceclient import channel
 from aceclient.channel import Channel, Output
@@ -63,13 +63,46 @@ def test_a_stream_looping_over_itself_is_noticed(monkeypatch):
     out = Output()  # before the clock: only the frames below read it
     clock = iter([10.0, 20.0, 30.0, 40.0])
     monkeypatch.setattr(channel.time, "monotonic", lambda: next(clock))
-    loop = b"".join(pes_with_pts(100 + i / 25) for i in range(75))  # 3 s
+    loop = b"".join(
+        pes_with_pts(100 + i / 25) + packet(VIDEO_PID, b"f%d" % i, False)
+        for i in range(75)
+    )  # 3 s
     out(PAT + PMT + loop)  # new frames, at 10
     # silence (no data arriving at all) is a pause/stall, not repeating
     assert out.repeating_for(19.0) == 0.0
     out(loop)  # the same 3 s again (not skipped: passed on), at 20
     out(loop)  # and again, at 30
     assert out.repeating_for(40.0) == 30.0  # nothing new since 10
+
+
+def test_repeat_log_distinguishes_shifted_clock_and_prelude(caplog):
+    def vf(pts, pic):
+        return pes_with_pts(pts) + packet(VIDEO_PID, pic, False)
+
+    out = Output("1a2b3c4d", on_repeat=lambda s, e: True)
+    with caplog.at_level("WARNING", logger="ace"):
+        out(PAT + PMT + b"".join(vf(100 + i / 25, b"f%d" % i) for i in range(60)))
+        # Shifted-clock repeat (+10.0 s)
+        out(
+            b"".join(vf(110 + i / 25, b"f%d" % i) for i in range(10, 60))
+            + b"".join(vf(110 + i / 25, b"new %d" % i) for i in range(60, 65))
+        )
+        # Unseen prelude back to 90 s, then reaches frames 60..64 already sent
+        out(
+            b"".join(vf(90 + i / 25, b"pre %d" % i) for i in range(25))
+            + b"".join(vf(110 + i / 25, b"new %d" % i) for i in range(60, 65))
+            + b"".join(vf(110 + i / 25, b"end %d" % i) for i in range(65, 70))
+        )
+    msgs = [r.getMessage() for r in caplog.records]
+    assert any(
+        "the emitter re-sent 2.0s it had already sent (remux, clock shifted +10.0s): left out"
+        in m
+        for m in msgs
+    )
+    assert any(
+        "the stream reached " in m and "it had already sent: left out" in m
+        for m in msgs
+    )
 
 
 def test_output_closed_state_and_recent_cap(monkeypatch):
