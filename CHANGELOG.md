@@ -13,6 +13,11 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - La tarjeta de `/status` de un canal muerto abierto por `infohash` lleva el nombre que le da el índice de Ace, si lo lista, y en sus eventos qué trackers respondieron, cuántos peers dieron y lo que dice el índice.
 - El log de repeticiones distingue ahora si es un remux con reloj desplazado (`remux, clock shifted …`) y si el stream simplemente alcanzó fotogramas ya enviados tras un retroceso previo (`the stream reached … it had already sent`), en vez de mostrarlo como un salto nuevo.
 
+### Corregido
+
+- Una repetición con el reloj desplazado que empezaba justo al final de una pieza se escapaba: salía como un salto atrás a vídeo nuevo y se mandaban sus primeros fotogramas.
+- Tras un cambio de fuente del emisor, una repetición posterior podía medirse con el reloj de la fuente anterior (una de 27 s salía como de 1440 s).
+
 ## [0.6.1] - 2026-12-16
 
 ### Corregido
