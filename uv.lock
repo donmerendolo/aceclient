@@ -9,7 +9,7 @@ resolution-markers = [
 
 [[package]]
 name = "aceclient-p2p"
-version = "0.6.1"
+version = "0.7.0"
 source = { editable = "." }
 dependencies = [
     { name = "cryptography" },
