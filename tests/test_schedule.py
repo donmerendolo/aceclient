@@ -1,4 +1,5 @@
 import math
+import time
 from types import SimpleNamespace
 
 import fake
@@ -245,3 +246,50 @@ def test_startup_probe_limits_requests_to_next_and_probe_and_chases_probe():
     fast.asked.clear()
     s.request_missing([fast], 129, now=6.0)
     assert [i for i, _ in fast.asked] == [100, 101, 102, 103]
+
+
+def test_queued_piece_just_promoted_to_playhead_is_not_chased_immediately():
+    # Regression for 20261216-030127: during a startup burst, piece 101 sat in
+    # emitter.pending for 0.8 s behind piece 100. Once 100 completes and 101
+    # becomes `next`, 101 must not be chased on another peer until URGENT_MIN
+    # has elapsed since promotion.
+    emitter, other = FakePeer("emitter", 10_000_000), FakePeer("other", 500_000)
+    s = pieces([emitter, other], next_piece=100)
+    emitter.pending = {100: 0.0, 101: 0.0}
+    s.request_missing([emitter, other], 129, now=0.1)
+
+    # piece 100 finishes at t=0.8; next advances to 101
+    s.next = 101
+    emitter.pending.pop(100)
+    other.asked.clear()
+    s.request_missing([emitter, other], 129, now=0.85)
+    assert not [a for a in other.asked if a[0] == 101]
+
+    # if 101 truly stalls past URGENT_MIN after promotion, it IS chased
+    s.request_missing([emitter, other], 129, now=1.5)
+    assert [a for a in other.asked if a[0] == 101]
+
+
+def test_losing_a_recent_chase_does_not_count_as_too_slow():
+    from aceclient.peer import Peer
+
+    t = fake.transport()
+    swarm = SimpleNamespace(t=t)
+    winner = Peer(swarm, ("w", 1))
+    chaser = Peer(swarm, ("c", 1))
+    stale = Peer(swarm, ("s", 1))
+    s = Pieces(
+        t,
+        {winner.addr: winner, chaser.addr: chaser, stale.addr: stale},
+        lambda: 1.0,
+        lambda *a: None,
+    )
+    now = time.monotonic()
+    winner.pending[8] = now - 0.1
+    chaser.pending[8] = now - 0.02  # just asked in a chase 20 ms ago
+    stale.pending[8] = now - 2.0  # held piece for 2 s without delivering
+    for c in range(3):
+        s.got_chunk(winner, 8, c, b"xxxx")
+    assert 8 in s.done
+    assert chaser.slow == 0
+    assert stale.slow == 1

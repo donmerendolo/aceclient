@@ -53,6 +53,7 @@ class Pieces:
         self.bad_copies = {}
         self.strikes = {}  # IP -> pieces it was shown to have sent bad data in
         self.next = None  # next piece to write out
+        self.urgent = None  # (idx, since) for the current playhead piece
         # pieces behind `next` still wanted, never to go out (a recording keeps
         # the repeats skipped): asked for last, with what peers have to spare
         self.extra = set()
@@ -67,10 +68,11 @@ class Pieces:
         # a second peer that we also asked (chasing a late piece) still gets credit
         if chunk in parts and parts[chunk][1] is peer:
             return False
+        now = time.monotonic()
         self.received += len(data)
         peer.got_chunks += 1
         peer.got_bytes += len(data)
-        peer.delivered(time.monotonic(), len(data))
+        peer.delivered(now, len(data))
         parts.setdefault(chunk, (data, peer))  # a second copy doesn't replace it
         if len(parts) < self.t.n_chunks:
             return False
@@ -81,8 +83,10 @@ class Pieces:
         good = self.t.verify(piece)
         for p in self.connected.values():
             if idx in p.pending:  # it was asked as well, and the other won
+                asked_at = p.pending[idx]
                 p.forget(idx, cancel=True)
-                if good:  # beaten, not by a bad piece: asked again anyway
+                # losing a chase asked milliseconds ago is not being slow
+                if good and now - asked_at >= URGENT_MIN:
                     self.too_slow(p)
         if good:
             peer.slow = 0
@@ -215,6 +219,11 @@ class Pieces:
         # never delivers can't hold the stream up.
         i = self.next if self.next not in self.done else probe
         holders = [p for p in peers if i is not None and i in p.pending]
+        if i == self.next and i is not None:
+            if self.urgent is None:
+                self.urgent = (i, min((p.pending[i] for p in holders), default=now))
+            elif self.urgent[0] != i:
+                self.urgent = (i, now)
         if i is not None and i not in self.done and holders:
             holder = max(holders, key=lambda p: p.pending[i])  # the last one asked
             got = self.chunks.get(i, {})
@@ -227,7 +236,14 @@ class Pieces:
                 # or against what that peer itself usually takes
                 there = left / rates[holder] if rates[holder] else math.inf
                 elsewhere = left / speed(best)
-                waited = now - holder.pending[i]
+                # measure from when this piece became the playhead (not when it
+                # was queued behind earlier pieces in a startup burst)
+                since = (
+                    max(holder.pending[i], self.urgent[1])
+                    if i == self.next and self.urgent is not None
+                    else holder.pending[i]
+                )
+                waited = now - since
                 usual = self.urgent_after(holder, i, now, rates[holder])
                 if waited > URGENT_MIN and (
                     there > URGENT_FACTOR * elsewhere or waited > usual
