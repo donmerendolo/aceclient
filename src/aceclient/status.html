@@ -315,6 +315,13 @@ function copy(text, button) {
 const cards = {};
 
 function card(c) {
+  if (openedAt[c.id] !== c.opened) {
+    openedAt[c.id] = c.opened;
+    delete seen[c.id];
+    delete gone[c.id];
+    delete listed[c.id];
+    delete scrolled[c.id];
+  }
   const was = cards[c.id];
   const head = el("div", "head");
   const state = c.closed ? "closed" : c.state;
@@ -347,6 +354,7 @@ function card(c) {
     folds[c.id] = {key: foldKey, folded: next};
     body.hidden = next;
     toggle.setAttribute("aria-expanded", String(!next));
+    if (!next && cards[c.id]) place(c, cards[c.id]);
   };
   head.onclick = flip;  // anywhere on the header
   toggle.onclick = e => { e.stopPropagation(); flip(); };
@@ -486,6 +494,7 @@ function card(c) {
 
 // cards folded or unfolded by hand (content id -> {key, folded}), until state changes or reload
 const folds = {};
+const openedAt = {};  // content id -> c.opened last seen, to reset per-session UI state
 
 // peers that left stay a while (gone_for s, by aceclient's clock), dimmed, at
 // their rank: you see who left. Ordered by total bytes received (descending),
@@ -510,6 +519,7 @@ function rows(c) {
 }
 
 function place(c, box) {  // once in the page, where it has sizes
+  if (box.body.hidden) return;
   const e = box.events, was = scrolled[c.id];
   e.scrollTop = !was || was.bottom ? e.scrollHeight : was.top;
 }
@@ -570,6 +580,9 @@ function render(s) {
   const root = document.getElementById("channels");
   const old = s.channels.filter(c => c.closed && c.closed < since);
   const list = earlier ? s.channels : s.channels.filter(c => !old.includes(c));
+  const allIds = new Set(s.channels.map(c => c.id));
+  for (const map of [seen, gone, listed, scrolled, openedAt, folds])
+    for (const id in map) if (!allIds.has(id)) delete map[id];
   for (const id in cards) if (!list.some(c => c.id === id)) delete cards[id];
   const boxes = list.map(card);
   const shownBoxes = boxes.length ? [...boxes] : [el("p", "empty", T("noChannels"))];

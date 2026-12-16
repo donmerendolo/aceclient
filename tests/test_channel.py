@@ -65,6 +65,8 @@ def test_a_stream_looping_over_itself_is_noticed(monkeypatch):
     monkeypatch.setattr(channel.time, "monotonic", lambda: next(clock))
     loop = b"".join(pes_with_pts(100 + i / 25) for i in range(75))  # 3 s
     out(PAT + PMT + loop)  # new frames, at 10
+    # silence (no data arriving at all) is a pause/stall, not repeating
+    assert out.repeating_for(19.0) == 0.0
     out(loop)  # the same 3 s again (not skipped: passed on), at 20
     out(loop)  # and again, at 30
     assert out.repeating_for(40.0) == 30.0  # nothing new since 10

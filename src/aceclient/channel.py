@@ -51,6 +51,7 @@ class Output:
         self.infohash = infohash  # the channel's, for [collect]
         s = cfg.stream
         self.fresh, self.fresh_at = 0, None  # timeline.fresh, when it last grew
+        self.repeating = False  # data arrived since fresh_at with no new frames
         # told of each repeat as it starts: whether the swarm skips the rest of it
         self.on_repeat = on_repeat
         self.timeline = Timeline(
@@ -76,7 +77,13 @@ class Output:
         if self.recorder:
             self.record(data)
         if self.timeline.fresh != self.fresh:
-            self.fresh, self.fresh_at = self.timeline.fresh, time.monotonic()
+            self.fresh, self.fresh_at, self.repeating = (
+                self.timeline.fresh,
+                time.monotonic(),
+                False,
+            )
+        elif self.fresh_at is not None:
+            self.repeating = True
         for event, secs in events:
             if self.infohash:
                 collect.output_event(self.infohash, event, secs)
@@ -166,7 +173,7 @@ class Output:
 
     def repeating_for(self, now):
         """Seconds the stream has gone out with only frames already sent."""
-        return now - self.fresh_at if self.fresh_at is not None else 0.0
+        return now - self.fresh_at if self.repeating else 0.0
 
     def drop(self, q, why):
         self.leave(q)
