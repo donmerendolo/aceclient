@@ -56,12 +56,6 @@ class Pieces:
         # pieces behind `next` still wanted, never to go out (a recording keeps
         # the repeats skipped): asked for last, with what peers have to spare
         self.extra = set()
-        # pieces from here on may still be wanted though behind `next` (a search
-        # for where a repeat ends): what peers have of them is not forgotten
-        self.floor = None
-        # piece near the live edge requested alongside `next` while calibrating
-        # the startup buffer: until cleared, only `next` and `probe` are asked
-        self.probe = None
         self.received = 0  # bytes of chunk data received
 
     def got_chunk(self, peer, idx, chunk, data, ts=0.0):
@@ -161,7 +155,11 @@ class Pieces:
         secs = cfg.stream.start_behind + BACKLOG
         return min(MAX_WINDOW, max(1, math.ceil(secs / self.secs())))
 
-    def request_missing(self, peers, newest, now):
+    def request_missing(self, peers, newest, now, *, probe=None, floor=None):
+        """Ask peers for missing pieces in the window. `probe`: a single live-edge
+        piece requested alongside `next` while calibrating startup (disables
+        full-window requests and `p.have` pruning). `floor`: lowest piece that
+        may still be needed behind `next` during a repeat-landing search."""
         window = self.window()
         self.extra = {i for i in self.extra if self.next - window <= i < self.next}
         for d in (self.chunks, self.done, self.bad_copies):
@@ -174,8 +172,8 @@ class Pieces:
                 elif now - t0 > REQUEST_TIMEOUT:
                     p.forget(i, cancel=True)
                     self.too_slow(p)
-            if self.probe is None:
-                keep = self.next if self.floor is None else min(self.next, self.floor)
+            if probe is None:
+                keep = self.next if floor is None else min(self.next, floor)
                 for i in [i for i in p.have if i < keep - window]:
                     p.have.discard(i)
         # as the official engine: each peer gets pieces in proportion to how fast
@@ -215,7 +213,7 @@ class Pieces:
         # delivers later is cancelled. If that one is late too, a third, and so
         # on: one more each time the last one asked falls behind, so a peer that
         # never delivers can't hold the stream up.
-        i = self.next if self.next not in self.done else self.probe
+        i = self.next if self.next not in self.done else probe
         holders = [p for p in peers if i is not None and i in p.pending]
         if i is not None and i not in self.done and holders:
             holder = max(holders, key=lambda p: p.pending[i])  # the last one asked
@@ -249,10 +247,10 @@ class Pieces:
                     else:
                         best.request(i, missing, first=True)
         busy = {i for p in peers for i in p.pending}
-        if self.probe is not None:
+        if probe is not None:
             wanted = [self.next]
-            if self.probe != self.next:
-                wanted.append(self.probe)
+            if probe != self.next:
+                wanted.append(probe)
         else:
             wanted = range(self.next, min(self.next + window, newest + 1))
         for i in wanted:

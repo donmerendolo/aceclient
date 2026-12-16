@@ -226,8 +226,7 @@ def test_a_bad_mix_never_had_again_blames_nobody():
 def test_startup_probe_limits_requests_to_next_and_probe_and_chases_probe():
     fast, slow = FakePeer("fast", 1_000_000), FakePeer("slow", 20_000)
     s = pieces([fast, slow], next_piece=100)
-    s.probe = 128
-    s.request_missing([slow, fast], 129, now=10.0)
+    s.request_missing([slow, fast], 129, now=10.0, probe=128)
     asked = [i for p in (fast, slow) for i, _ in p.asked]
     assert set(asked) == {100, 128}  # nothing in between wasted during calibration
 
@@ -237,11 +236,10 @@ def test_startup_probe_limits_requests_to_next_and_probe_and_chases_probe():
     fast.asked.clear()
     slow.pending = {128: 0.0}
     s.chunks[128] = {c: (b"", slow) for c in range(30)}
-    s.request_missing([slow, fast], 129, now=5.0)
+    s.request_missing([slow, fast], 129, now=5.0, probe=128)
     assert (128, [30, 31]) in fast.asked
 
     # clearing probe resumes normal full-window requests
-    s.probe = None
     s.done.pop(100)
     fast.pending.clear()
     fast.asked.clear()

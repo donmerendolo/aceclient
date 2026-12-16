@@ -461,12 +461,12 @@ def test_huge_have_does_not_hang_stall_skip():
     s, p, _ = playing_swarm(range(1000, 1010))
     p.have = {10**12}  # next (1000..) is unavailable and newest is huge
     s.stall_since = time.monotonic() - swarm.STALL_SKIP - 1
-    s.landing, s.pieces.floor = (990, 1005, None, 0), 990
+    s.landing = swarm.RepeatLanding(990, 1005)
     t0 = time.monotonic()
     s.schedule()
     assert time.monotonic() - t0 < 0.5
     assert s.pieces.next == 10**12
-    assert s.landing is None and s.pieces.floor is None
+    assert s.landing is None
 
 
 def test_a_fake_emitter_cannot_pull_the_live_edge_past_honest_peers():
@@ -566,7 +566,7 @@ def test_startup_calibration_moves_forward_when_declared_bitrate_is_too_high(
     s.opened_at -= swarm.PACE_WAIT + 5
     s.schedule()
     assert s.phase is Phase.BUFFERING
-    assert s.pieces.next == 1069 and s.pieces.probe == 1098
+    assert s.pieces.next == 1069 and s.startup.probe == 1098
 
     # probe arrives first (5.0 s/piece > 1.8x declared): retargets immediately to 6 back
     _deliver(s, 1098, _video_piece(1098 * 5.0, 5.0))
@@ -589,7 +589,7 @@ def test_startup_calibration_moves_back_when_declared_bitrate_is_too_low():
     # declared 2 s/piece, real 0.6 s/piece -> initial start 15 pieces back (~9.6 s)
     s, _, out = _calibrating_swarm(2.0, range(1000, 1100))
     s.schedule()
-    assert s.pieces.next == 1084 and s.pieces.probe == 1098
+    assert s.pieces.next == 1084 and s.startup.probe == 1098
 
     # both arrive -> 2-piece span sees ~9.6 s (< 20 s) -> hops back to ~50 pieces back
     _deliver(s, 1084, _video_piece(1084 * 0.6, 0.6))
@@ -607,7 +607,7 @@ def test_startup_calibration_rejects_broken_span_across_repeat():
     # repeat/DTS reset between start and probe: span is negative -> falls back to avg_dur
     s, _, out = _calibrating_swarm(1.0, range(1000, 1100))
     s.schedule()
-    assert s.pieces.next == 1069 and s.pieces.probe == 1098
+    assert s.pieces.next == 1069 and s.startup.probe == 1098
 
     _deliver(s, 1069, _video_piece(500.0, 1.2))
     _deliver(s, 1098, _video_piece(100.0, 1.2))  # DTS reset in between!
@@ -621,12 +621,12 @@ def test_startup_calibration_skips_tiny_padded_probe_piece():
 
     s, _, out = _calibrating_swarm(1.0, range(1000, 1100))
     s.schedule()
-    assert s.pieces.probe == 1098
+    assert s.startup.probe == 1098
 
     # padded pre-cut piece with only 2 video frames (0.08 s) -> steps probe back to 1097
     _deliver(s, 1098, PAT + _video_piece(1098.0, 0.08))
     s.schedule()
-    assert s.pieces.probe == 1097 and s.phase is Phase.BUFFERING
+    assert s.startup.probe == 1097 and s.phase is Phase.BUFFERING
 
     _deliver(s, 1097, _video_piece(1097.0, 1.0))
     _deliver(s, 1069, _video_piece(1069.0, 1.0))
@@ -637,11 +637,11 @@ def test_startup_calibration_skips_tiny_padded_probe_piece():
 def test_startup_calibration_drops_probe_immediately_on_audio_only():
     s, _, out = _calibrating_swarm(1.0, range(1000, 1100))
     s.schedule()
-    assert s.pieces.probe == 1098
+    assert s.startup.probe == 1098
     # audio-only probe has no video packets (piece_duration is None) -> drops probe
     _deliver(s, 1098, b"audio-only" * 100)
     s.schedule()
-    assert s.pieces.probe is None and not out
+    assert s.startup.probe is None and not out
 
 
 def test_startup_calibration_buffer_matches_newest_minus_behind_for_slow_pieces():
@@ -649,11 +649,11 @@ def test_startup_calibration_buffer_matches_newest_minus_behind_for_slow_pieces(
     # directly inside 20..45 s without off-by-one overshoot
     s, _, out = _calibrating_swarm(16.0, range(1000, 1100))
     s.schedule()
-    assert s.pieces.next == 1097 and s.pieces.probe == 1098
+    assert s.pieces.next == 1097 and s.startup.probe == 1098
     _deliver(s, 1097, _video_piece(1097 * 16.0, 16.0, step=0.08))
     _deliver(s, 1098, _video_piece(1098 * 16.0, 16.0, step=0.08))
     s.schedule()
-    assert s.phase is Phase.PLAYING and s.start_piece == 1097 and s.start_hops == 0
+    assert s.phase is Phase.PLAYING and s.start_piece == 1097 and s.startup is None
     assert len(out) == 2  # both 1097 and the reused adjacent probe 1098 went out
 
 
@@ -718,11 +718,11 @@ def test_startup_calibration_falls_back_on_timeout_or_no_video_dts():
     _deliver(s, 1069, b"audio-only" * 100, ts=now_ts)
     _deliver(s, 1098, b"audio-only" * 100, ts=now_ts + 0.5)
     s.schedule()
-    assert s.pieces.probe is None and s.start_ready is True and not out
-    # past PACE_WAIT (measured from buffering_at) it emits cleanly without hanging
-    s.buffering_at -= swarm.PACE_WAIT + 1
+    assert s.startup.probe is None and s.startup.ready is True and not out
+    # past PACE_WAIT (measured from startup.started_at) it emits cleanly without hanging
+    s.startup.started_at -= swarm.PACE_WAIT + 1
     s.schedule()
-    assert s.phase is Phase.PLAYING and len(out) == 1
+    assert s.phase is Phase.PLAYING and s.startup is None and len(out) == 1
 
 
 def test_slow_channel_scales_stall_skip_and_resync_with_piece_secs():
@@ -893,8 +893,19 @@ def test_stateful_swarm_invariants(monkeypatch):
         @invariant()
         def verify_invariants(self):
             s = self.s
-            if s.phase is Phase.PLAYING:
-                assert s.pieces.probe is None and not s.dts_info and s.start_ready
+            if s.phase in (Phase.PLAYING, Phase.STALLED):
+                assert s.startup is None
+            elif s.phase is Phase.BUFFERING and s.pieces.next is not None:
+                assert s.startup is not None
+                if s.startup.ready:
+                    assert s.startup.probe is None and not s.startup.dts_info
+            if s.landing is not None:
+                assert s.landing.low <= s.landing.at
+                assert s.landing.high is None or s.landing.at < s.landing.high
+            if s.stalls.current is not None and s.stalls.current.probe is not None:
+                pr = s.stalls.current.probe
+                assert pr.probed
+                assert not pr.reconnected_all or pr.stale_jump > 0
             if s.pieces.next is not None:
                 for p in self.peers:
                     for idx in p.pending:
