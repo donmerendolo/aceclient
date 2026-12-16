@@ -4,6 +4,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+### Corregido
+
+- Un canal muerto abierto por `infohash` (sin peers que den su fichero de transporte) no dejaba tarjeta en `/status` y respondía `502`, como si fallara la red. Ahora responde `503` y deja su tarjeta cerrada con el motivo, igual que abierto por content id.
+
 ## [0.6.0] - 2026-12-16
 
 ### Añadido

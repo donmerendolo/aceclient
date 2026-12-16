@@ -252,6 +252,11 @@ async def _exchange_metadata(
     return None
 
 
+class NoPeerHasIt(ResolveFailed):
+    """Trackers answered (or peers were reached), but none gave the transport:
+    the channel has no peers, as a dead one, not a network failure."""
+
+
 def _attach_fallback_trackers(t):
     """Keep the transport's own trackers first, adding bootstrap trackers as
     fallback (up to MAX_TRACKERS) in case a hostile peer stripped trackers."""
@@ -347,11 +352,14 @@ async def resolve_infohash(ih_hex, extra_peers=(), deadline=None):
 
     trackers = list(dict.fromkeys([*BOOTSTRAP_TRACKERS, *cfg.trackers.extra]))
 
+    answered = []  # trackers that replied, even with no peers
+
     async def ask_tracker(url):
         try:
             peers = await asyncio.to_thread(announce, url, ih_bytes, peer_id, port)
         except Exception:  # noqa: BLE001 - one dead tracker must not stop the rest
             return
+        answered.append(url)
         for host, p in peers:
             dial(host, p)
 
@@ -393,7 +401,8 @@ async def resolve_infohash(ih_hex, extra_peers=(), deadline=None):
             await asyncio.gather(*all_tasks, return_exceptions=True)
 
     if not result:
-        raise ResolveFailed(
+        error = NoPeerHasIt if answered or tried else ResolveFailed
+        raise error(
             f"cannot fetch transport for infohash {ih_hex} via ut_metadata "
             f"(tried {len(tried)} peers)"
         )

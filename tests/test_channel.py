@@ -273,3 +273,20 @@ def test_concurrent_open_for_same_infohash_reuses_channel_after_trackers_await(
     c1, c2 = asyncio.run(run())
     assert c1 is c2
     assert set(c1.record.ids) == {t1.content_id, t2.content_id}
+
+
+def test_an_infohash_no_peer_has_is_a_dead_channel_with_a_card(monkeypatch):
+    from aceclient import metadata, status
+
+    async def no_peer(ih, extra):
+        raise metadata.NoPeerHasIt("no peer had it")
+
+    monkeypatch.setattr(status, "records", {})
+    monkeypatch.setattr(channel, "resolve_infohash", no_peer)
+    monkeypatch.setattr(channel, "live_index", dict)
+    ih = "c" * 40
+    with pytest.raises(ChannelDead):
+        asyncio.run(Channel.open(f"infohash:{ih}"))
+    (card,) = status.view()["channels"]
+    assert card["id"] == ih and card["closed"]
+    assert card["end"] == "ended: no peer had it"

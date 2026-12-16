@@ -10,6 +10,7 @@ import contextvars
 import functools
 import logging
 import time
+import types
 from importlib import resources
 
 from . import config
@@ -83,6 +84,13 @@ def opened(t):
     context = contextvars.copy_context()
     context.run(current.set, record)
     return record, context
+
+
+def failed(cid, name, end):
+    """A channel that never opened (no transport to open it with): a closed
+    card that says why."""
+    record, _ = opened(types.SimpleNamespace(content_id=cid, name=name))
+    record.close(end)
 
 
 class Capture(logging.Handler):

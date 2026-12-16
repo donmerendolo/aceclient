@@ -10,7 +10,7 @@ from . import collect, status
 from .config import cfg
 from .connections import good_peers
 from .index import describe, live_index
-from .metadata import infohash_of, resolve_infohash
+from .metadata import NoPeerHasIt, infohash_of, resolve_infohash
 from .net import addr_of
 from .pace import known_paces
 from .record import Recorder, wanted
@@ -304,12 +304,17 @@ class Channel:
         if ih := infohash_of(source):
             if open_one and (chan := open_one(bytes.fromhex(ih))):
                 return chan
-            t, index, _, _ = await asyncio.gather(
-                resolve_infohash(ih, parse_peers(cfg.peers.extra)),
-                asyncio.to_thread(live_index),
-                asyncio.to_thread(good_peers),
-                asyncio.to_thread(known_paces),
-            )
+            try:
+                t, index, _, _ = await asyncio.gather(
+                    resolve_infohash(ih, parse_peers(cfg.peers.extra)),
+                    asyncio.to_thread(live_index),
+                    asyncio.to_thread(good_peers),
+                    asyncio.to_thread(known_paces),
+                )
+            except NoPeerHasIt as e:
+                # no transport, so no channel: its card says so, as a dead one's
+                status.failed(ih, f"infohash:{ih}", f"ended: {e}")
+                raise ChannelDead(str(e)) from e
         else:
             # what the lists learnt of this id counts here too: one no server knows
             # isn't asked about again yet, nor are servers that asked us to wait
