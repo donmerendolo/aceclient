@@ -74,7 +74,7 @@
      {
       "at": 1796233404.373,
       "level": "INFO",
-      "text": "peer 203.0.113.45:45942: left after 2s connected, 0.0 MB sent to it; choked=False pieces=0 msgs=[0x01x1, 0x02x1, 0x06x89, 0x0bx2, 0x14x1]"
+      "text": "peer 203.0.113.45:45942: left after 2s connected, 0.0 MB sent to it; choked=False pieces=0; it sent UNCHOKE 1, INTERESTED 1, REQUEST 89, MYINFO 2, EXTEND 1"
      }
     ],
     "state": "playing",
@@ -228,7 +228,7 @@
      {
       "at": 1796233404.373,
       "level": "INFO",
-      "text": "peer 203.0.113.45:45942: left after 2s connected, 0.0 MB sent to it; choked=False pieces=0 msgs=[0x01x1, 0x02x1, 0x06x89, 0x0bx2, 0x14x1]"
+      "text": "peer 203.0.113.45:45942: left after 2s connected, 0.0 MB sent to it; choked=False pieces=0; it sent UNCHOKE 1, INTERESTED 1, REQUEST 89, MYINFO 2, EXTEND 1"
      }
     ],
     "state": "playing",
@@ -368,7 +368,7 @@
      {
       "at": 1796233404.373,
       "level": "INFO",
-      "text": "peer 203.0.113.45:45942: left after 2s connected, 0.0 MB sent to it; choked=False pieces=0 msgs=[0x01x1, 0x02x1, 0x06x89, 0x0bx2, 0x14x1]"
+      "text": "peer 203.0.113.45:45942: left after 2s connected, 0.0 MB sent to it; choked=False pieces=0; it sent UNCHOKE 1, INTERESTED 1, REQUEST 89, MYINFO 2, EXTEND 1"
      }
     ],
     "state": "playing",

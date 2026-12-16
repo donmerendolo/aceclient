@@ -21,6 +21,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Cambiado
 
+- Cuando un peer se va, el log dice qué mensajes había mandado por su nombre (`it sent UNCHOKE 1, HAVE 5, REQUEST 144…`), no por su código (`msgs=[0x01x1, 0x04x5, 0x06x144…]`).
 - Las grabaciones y `[collect]` escriben al disco en bloque, no cosa a cosa: cuando el hilo que escribe se pone al día, o cada segundo si no para. Con una ráfaga real al abrir un canal, la grabación pasa de unas 4500 escrituras a unas 60, y `[collect]`, de 8000 sincronizaciones del disco por cada 2000 filas a menos de 100. En un disco compartido por red (9p) cada una de esas operaciones es un viaje de ida y vuelta.
 - `stream.max_age = 0` desactiva ahora también el bloqueo cuando solo hay peers atrasados (*time shift*), permitiendo reproducir canales con vídeo viejo o con el reloj del emisor desfasado si así se configura.
 - En `/status`, la tabla de peers se ordena ahora por el total recibido de cada peer (de más a menos, desempatando por orden de llegada), sin fijar al emisor en la primera fila ni dejar atrapados abajo a los peers que conectan después.

@@ -33,6 +33,27 @@ BROADCAST_V2 = 0x24  # a notice passed on through the swarm, with who originated
 GET_PEERS = 0x26  # ask for a PEERS now: version 1, max count, use cache, external port, extended
 PEX_V5 = 3012599  # engine versions above this answer GET_PEERS (docs/protocolo.md)
 PIECE_HEADER = 1 + 8 + 8 + 2  # id, index, timestamp, chunk
+# for the log: what a peer sent, by name
+MSG_NAMES = {
+    CHOKE: "CHOKE",
+    UNCHOKE: "UNCHOKE",
+    INTERESTED: "INTERESTED",
+    NOT_INTERESTED: "NOT_INTERESTED",
+    HAVE: "HAVE",
+    BITFIELD: "BITFIELD",
+    REQUEST: "REQUEST",
+    PIECE: "PIECE",
+    CANCEL: "CANCEL",
+    LOST: "LOST",
+    MYINFO: "MYINFO",
+    PEERS: "PEERS",
+    CLOSE: "CLOSE",
+    EXTEND: "EXTEND",
+    PING: "PING",
+    PONG: "PONG",
+    BROADCAST_V2: "BROADCAST_V2",
+    GET_PEERS: "GET_PEERS",
+}
 
 
 def decode_have(m):
