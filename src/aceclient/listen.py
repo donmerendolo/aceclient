@@ -142,8 +142,10 @@ class Listener:
     async def stop(self):
         if hasattr(self.server, "close"):
             self.server.close()
+            if hasattr(self.server, "close_clients"):
+                self.server.close_clients()
             with contextlib.suppress(Exception):
-                await self.server.wait_closed()
+                await asyncio.wait_for(self.server.wait_closed(), 2.0)
         self.server, self.address, self.local_port = None, None, None
         self.public_ip, self.port = None, None
 

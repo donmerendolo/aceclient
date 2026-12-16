@@ -474,3 +474,71 @@ def test_connection_limit_rejects_excess_clients(monkeypatch):
         assert closed == [True] and srv.connections == 1
 
     asyncio.run(run())
+
+
+def test_cancelling_serve_http_closes_active_streams_without_hanging(monkeypatch):
+    # Regression: in Python 3.13, Server.serve_forever() waits in wait_closed()
+    # for every connected client to hang up, so SIGTERM hung until systemd/Docker
+    # sent SIGKILL whenever a viewer was reading a stream.
+    from tsdata import IDR, PAT, PMT
+
+    monkeypatch.setattr(cfg.server, "bind", "127.0.0.1")
+    monkeypatch.setattr(cfg.server, "port", 0)
+
+    async def run():
+        cleaned = asyncio.Event()
+        bound = asyncio.Event()
+        joined = asyncio.Event()
+        out = Output()
+        orig_join = out.join
+
+        def spy_join(q):
+            orig_join(q)
+            joined.set()
+
+        out.join = spy_join
+        real_start = asyncio.start_server
+        bound_port = None
+
+        async def spy_start(handler, host, port):
+            nonlocal bound_port
+            srv = await real_start(handler, host, port)
+            bound_port = srv.sockets[0].getsockname()[1]
+            bound.set()
+            return srv
+
+        monkeypatch.setattr(asyncio, "start_server", spy_start)
+
+        async def swarm_loop():
+            try:
+                await asyncio.Future()
+            finally:
+                cleaned.set()
+
+        chan_task = asyncio.create_task(swarm_loop())
+        fixed = SimpleNamespace(out=out, task=chan_task)
+
+        serve_task = asyncio.create_task(server.serve_http(fixed))
+        await asyncio.wait_for(bound.wait(), 1.0)
+
+        reader, writer = await asyncio.open_connection("127.0.0.1", bound_port)
+        writer.write(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        await writer.drain()
+        await asyncio.wait_for(joined.wait(), 1.0)
+        # Deliver a keyframe so the client is actively streaming 200 OK video
+        out(PAT + PMT + IDR)
+        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 1.0)
+        assert head.startswith(b"HTTP/1.1 200 OK")
+
+        # Simulate SIGTERM -> task cancellation while client is still connected
+        serve_task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(serve_task, 1.5)
+        assert cleaned.is_set() and out.closed and chan_task.cancelled()
+        # Client sees EOF promptly instead of hanging until SIGKILL
+        rest = await asyncio.wait_for(reader.read(), 1.0)
+        assert rest == PAT + PMT + IDR or rest == b""
+        writer.close()
+        await writer.wait_closed()
+
+    asyncio.run(run())

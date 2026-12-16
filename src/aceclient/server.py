@@ -426,6 +426,32 @@ class Server:
         for t in done:
             t.result()
 
+    async def close(self):
+        """Cancel idle reapers, close open channels/sessions, and await cleanup."""
+        tasks = list(self.reapers.values())
+        self.reapers.clear()
+        for s in self.sessions.values():
+            for reader in s.readers:
+                reader.stopped.set()
+        self.sessions.clear()
+        chans = {}
+        for task in self.channels.values():
+            if chan := _ready_channel(task):
+                chans[id(chan)] = chan
+            elif not task.done():
+                tasks.append(task)
+        self.channels.clear()
+        if self.fixed is not None:
+            chans[id(self.fixed)] = self.fixed
+        for chan in chans.values():
+            chan.out.close()
+            if not chan.task.done():
+                tasks.append(chan.task)
+        for t in tasks:
+            t.cancel()
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
     async def close_if_idle(self, cid):
         await asyncio.sleep(cfg.server.idle_close)
         chan = _ready_channel(self.channels.get(cid))
@@ -506,4 +532,13 @@ async def serve_http(fixed=None):
         port,
         "" if fixed else "ace/getstream?id=<content_id>",
     )
-    await listening.serve_forever()
+    try:
+        await asyncio.Future()
+    finally:
+        listening.close()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(server.close(), 2.0)
+        if hasattr(listening, "close_clients"):
+            listening.close_clients()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(listening.wait_closed(), 2.0)
