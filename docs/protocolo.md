@@ -88,18 +88,14 @@ aceclient no contempla que el emisor reinicie con otra numeración de piezas: no
 
 ## De qué emisor sale cada canal
 
-El nombre que un canal tiene en su fichero de transporte es el que le puso quien lo emite al arrancar el stream, y suele llevar su marca (un dominio como `emisor.example`, o un lema); el de una lista M3U es el que eligió quien hizo la lista. `contrib/sources.py` compara los dos para los canales que aceclient ya ha resuelto (los de `/var/lib/aceclient/transports`), lista por lista, y cuenta de qué emisor salen los canales de cada una. Lee de la entrada un listado de las listas (líneas `<content id>  <nombre>` bajo cabeceras `<lista>: …`) y, si va también, el log, del que saca la dirección del emisor de cada canal:
+El nombre que un canal tiene en su fichero de transporte es el que le puso quien lo emite al arrancar el stream, y suele llevar su marca (un dominio como `emisor.example`, o un lema); el de una lista M3U es el que eligió quien hizo la lista. `contrib/sources.py` compara los dos para los canales que aceclient ya ha resuelto (los de `/var/lib/aceclient/transports`), lista por lista, y cuenta de qué emisor salen los canales de cada una. Lee de la entrada el log, del que saca la dirección del emisor de cada canal:
 
 ```bash
-/opt/aceclient/contrib/sources.sh
-```
-
-que equivale a:
-
-```bash
-{ acemaster list -a; sudo journalctl -u aceclient --no-pager -o cat; } \
+sudo journalctl -u aceclient --no-pager -o cat \
   | sudo -u aceclient /opt/aceclient/.venv/bin/python /opt/aceclient/contrib/sources.py
 ```
+
+Si además tienes un listado de tus listas (líneas `<content id>  <nombre>` bajo cabeceras `<lista>: …`), pásalo antes del log por la misma entrada y la salida va lista por lista, con cuántos canales de cada una salen de cada emisor.
 
 Sin listado agrupa los canales por la clave con la que firma su emisor. Cada stream tiene la suya, así que dos canales con la misma clave son el mismo stream publicado otra vez con otro content id.
 

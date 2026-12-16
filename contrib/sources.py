@@ -4,12 +4,11 @@ The name a channel has in its transport file is the one its publisher gave it
 when it started the stream (it usually carries their tag, such as a
 domain like "emisor.example" or a slogan); the name in an M3U is whatever the list's
 author chose. Given a listing of the lists on stdin (lines "<content id>  <name>",
-under "<list>: ..." headers, as `acemaster list -a` prints), this prints, per
-list, both names and the publisher's tag, and how many channels of each list
-come from each publisher. Emitter addresses seen in aceclient's log, if the log
-is on stdin too, are added.
+under "<list>: ..." headers), this prints, per list, both names and the
+publisher's tag, and how many channels of each list come from each publisher.
+Emitter addresses seen in aceclient's log, if the log is on stdin too, are added.
 
-    { acemaster list -a; sudo journalctl -u aceclient --no-pager -o cat; } \\
+    sudo journalctl -u aceclient --no-pager -o cat \\
       | sudo -u aceclient /opt/aceclient/.venv/bin/python /opt/aceclient/contrib/sources.py
 
 Without a listing, channels are grouped by the key their emitter signs with
