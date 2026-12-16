@@ -283,10 +283,20 @@ def test_an_infohash_no_peer_has_is_a_dead_channel_with_a_card(monkeypatch):
 
     monkeypatch.setattr(status, "records", {})
     monkeypatch.setattr(channel, "resolve_infohash", no_peer)
-    monkeypatch.setattr(channel, "live_index", dict)
     ih = "c" * 40
+    monkeypatch.setattr(channel, "live_index", dict)
     with pytest.raises(ChannelDead):
         asyncio.run(Channel.open(f"infohash:{ih}"))
     (card,) = status.view()["channels"]
-    assert card["id"] == ih and card["closed"]
+    assert card["id"] == ih and card["closed"] and card["name"] == f"infohash:{ih}"
     assert card["end"] == "ended: no peer had it"
+    assert [e["text"] for e in card["events"]][1:] == [
+        "not in Ace's index of live channels",
+        "no peer gave its transport file: no channel",
+    ]
+    # listed in Ace's index: its card has the name the index gives it
+    monkeypatch.setattr(channel, "live_index", lambda: {ih: {"name": " Sports One "}})
+    with pytest.raises(ChannelDead):
+        asyncio.run(Channel.open(f"infohash:{ih}"))
+    (card,) = status.view()["channels"]
+    assert card["name"] == "Sports One"

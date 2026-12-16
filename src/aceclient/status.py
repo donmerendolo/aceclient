@@ -86,10 +86,12 @@ def opened(t):
     return record, context
 
 
-def failed(cid, name, end):
+def failed(cid, name, end, events=()):
     """A channel that never opened (no transport to open it with): a closed
-    card that says why."""
+    card that says why, with what happened, as (level, line)."""
     record, _ = opened(types.SimpleNamespace(content_id=cid, name=name))
+    now = time.time()
+    record.events.extend((now, level, text) for level, text in events)
     record.close(end)
 
 

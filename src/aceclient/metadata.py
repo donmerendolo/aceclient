@@ -256,6 +256,8 @@ class NoPeerHasIt(ResolveFailed):
     """Trackers answered (or peers were reached), but none gave the transport:
     the channel has no peers, as a dead one, not a network failure."""
 
+    trackers = (0, 0, 0)  # trackers that answered, trackers asked, peers they listed
+
 
 def _attach_fallback_trackers(t):
     """Keep the transport's own trackers first, adding bootstrap trackers as
@@ -352,7 +354,7 @@ async def resolve_infohash(ih_hex, extra_peers=(), deadline=None):
 
     trackers = list(dict.fromkeys([*BOOTSTRAP_TRACKERS, *cfg.trackers.extra]))
 
-    answered = []  # trackers that replied, even with no peers
+    answered, listed = [], set()  # trackers that replied, even with no peers; theirs
 
     async def ask_tracker(url):
         try:
@@ -360,6 +362,7 @@ async def resolve_infohash(ih_hex, extra_peers=(), deadline=None):
         except Exception:  # noqa: BLE001 - one dead tracker must not stop the rest
             return
         answered.append(url)
+        listed.update(peers)
         for host, p in peers:
             dial(host, p)
 
@@ -402,10 +405,12 @@ async def resolve_infohash(ih_hex, extra_peers=(), deadline=None):
 
     if not result:
         error = NoPeerHasIt if answered or tried else ResolveFailed
-        raise error(
+        e = error(
             f"cannot fetch transport for infohash {ih_hex} via ut_metadata "
             f"(tried {len(tried)} peers)"
         )
+        e.trackers = len(answered), len(trackers), len(listed)  # for its card
+        raise e
     t, raw = result[0]
     await asyncio.to_thread(_save_transport, ih_hex, raw)
     log.info(

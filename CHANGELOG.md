@@ -8,6 +8,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - aceclient pasa a los demás peers la lista de peers con los que está conectado (PEERS), como el engine oficial: cada minuto y cuando se la piden. Ayuda a que los demás encuentren peers, también al emisor si el tracker no se lo da. Solo dice de cada peer lo que sabe (dirección, tipo, piezas), sin inventar velocidades, y nunca pasa direcciones de tu red local a peers de internet.
 
+### Cambiado
+
+- La tarjeta de `/status` de un canal muerto abierto por `infohash` lleva el nombre que le da el índice de Ace, si lo lista, y en sus eventos qué trackers respondieron, cuántos peers dieron y lo que dice el índice.
+
 ## [0.6.1] - 2026-12-16
 
 ### Corregido
