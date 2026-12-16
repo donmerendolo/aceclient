@@ -138,6 +138,10 @@ li { padding: 2px 0; border-top: 1px solid var(--line); overflow-wrap: break-wor
 li:first-child { border-top: none; }
 time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: 6px; }
 .WARNING { color: var(--warn); } .ERROR, .CRITICAL { color: var(--bad); }
+.notice { background: var(--card); border: 1px solid var(--warn); border-radius: 8px;
+  padding: 8px 12px; margin-bottom: 16px; font-size: 12px; color: var(--warn); }
+.notice h3 { margin: 0 0 4px; color: var(--warn); }
+.notice li { border-top-color: color-mix(in srgb, var(--warn) 25%, transparent); }
 </style>
 </head>
 <body>
@@ -145,6 +149,7 @@ time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: 
 <header><h1>aceclient</h1><span class="updated" id="updated"></span>
 <button class="lang" id="lang" type="button"></button>
 <button class="theme" id="theme" type="button"></button></header>
+<div id="warnings" class="notice" hidden></div>
 <div id="channels"><p class="empty"></p></div>
 </main>
 <script>
@@ -180,6 +185,7 @@ const TEXT = {
     system: "system", light: "light", dark: "dark",
     theme: n => "theme: " + n + " (click to change)", themeLabel: n => "theme: " + n + ", change",
     langTitle: "language: English (click for Spanish)", langLabel: "EN: language English, change to Spanish", kind: "kind",
+    configWarn: "configuration",
   },
   es: {
     loading: "cargando...", copied: "copiado",
@@ -205,6 +211,7 @@ const TEXT = {
     system: "sistema", light: "claro", dark: "oscuro",
     theme: n => "tema: " + n + " (pulsa para cambiarlo)", themeLabel: n => "tema: " + n + ", cambiar",
     langTitle: "idioma: español (pulsa para inglés)", langLabel: "ES: idioma español, cambiar a inglés", kind: "tipo",
+    configWarn: "configuración",
   },
 };
 const In = l => (key, ...args) => {
@@ -577,6 +584,16 @@ function render(s) {
   if (since === null) since = s.now;
   serverNow = s.now;
   goneFor = s.gone_for;
+  const warnBox = document.getElementById("warnings");
+  const warns = s.warnings || [];
+  warnBox.hidden = !warns.length;
+  if (warns.length) {
+    const ul = el("ul");
+    for (const w of warns) ul.append(el("li", "", w));
+    warnBox.replaceChildren(el("h3", "", T("configWarn")), ul);
+  } else {
+    warnBox.replaceChildren();
+  }
   const root = document.getElementById("channels");
   const old = s.channels.filter(c => c.closed && c.closed < since);
   const list = earlier ? s.channels : s.channels.filter(c => !old.includes(c));

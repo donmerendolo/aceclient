@@ -23,7 +23,14 @@ import tomllib
 
 from . import about, probe, status
 from .channel import Channel
-from .config import ConfigFile, Settings, apply, cfg, validate
+from .config import (
+    ConfigFile,
+    Settings,
+    apply,
+    cfg,
+    default_config_path,
+    validate,
+)
 from .index import describe, live_index
 from .listen import listener
 from .playlist import keep_warm
@@ -171,7 +178,8 @@ def main():
         "-c",
         "--config",
         metavar="FILE",
-        help="TOML settings file (see config.example.en.toml); re-read when it changes",
+        help="TOML settings file (see config.example.en.toml); re-read when it "
+        "changes (defaults to the user config.toml if it exists)",
     )
     ap.add_argument("-o", "--output", help="output file ('-': stdout, even a terminal)")
     ap.add_argument(
@@ -217,7 +225,12 @@ def main():
     args = ap.parse_args()
 
     override = overrides(args)
-    config = ConfigFile(args.config, override) if args.config else None
+    cfg_path = args.config
+    auto_config = False
+    if not cfg_path and (default := default_config_path()) and os.path.isfile(default):
+        cfg_path = default
+        auto_config = True
+    config = ConfigFile(cfg_path, override) if cfg_path else None
     try:
         if config:
             settings = config.read()
@@ -226,13 +239,15 @@ def main():
             override(settings)
             validate(settings)
     except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
-        ap.error(f"config {args.config}: {e}" if config else str(e))
+        ap.error(f"config {cfg_path}: {e}" if config else str(e))
     logging.basicConfig(
         format="%(asctime)s %(message)s" if not args.check else "%(message)s",
         stream=sys.stderr,
     )
     logging.getLogger().addHandler(status.capture)
-    apply(settings, started=False)
+    apply(settings, started=False, notices=config.notices if config else [])
+    if auto_config:
+        logging.getLogger("ace").info("using config %s", cfg_path)
 
     if args.check:
         logging.getLogger().setLevel(logging.WARNING)

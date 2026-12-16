@@ -12,6 +12,8 @@ import logging
 import time
 from importlib import resources
 
+from . import config
+
 # /status: log lines kept per channel, closed channels still shown, how often
 # the page refreshes, and how long a peer that left stays listed, dimmed (the
 # rows below don't move at once, and you see who left), in seconds
@@ -112,6 +114,7 @@ def view():
         "now": time.time(),  # the page tells old from new by this clock, not its own
         "refresh": REFRESH,
         "gone_for": GONE,
+        "warnings": config.status_warnings(),
         "channels": [r.view(now) for r in rs],
     }
 

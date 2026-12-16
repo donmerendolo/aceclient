@@ -119,3 +119,16 @@ def test_a_closed_channel_keeps_its_last_figures(monkeypatch):
     assert r.swarm is None  # its memory goes, its figures stay
     (c,) = status.view()["channels"]
     assert c["got"] == 5 and c["viewers"] == 0 and c["closed"]
+
+
+def test_status_view_exposes_active_config_warnings(monkeypatch):
+    from aceclient import config
+
+    monkeypatch.setattr(status, "records", {})
+    assert status.view()["warnings"] == []
+    monkeypatch.setattr(config, "warnings", ["peers.window is no longer used"])
+    monkeypatch.setattr(config, "reload_error", "config.toml not reloaded: bad value")
+    assert status.view()["warnings"] == [
+        "peers.window is no longer used",
+        "config.toml not reloaded: bad value",
+    ]

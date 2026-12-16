@@ -11,6 +11,7 @@ import dataclasses
 import logging
 import math
 import os
+import sys
 import threading
 import tomllib
 from dataclasses import dataclass, field
@@ -166,12 +167,38 @@ def backoff(n, base, cap):
     return min(base * 2 ** min(max(0, n - 1), 20), cap)
 
 
+def default_state_dir():
+    """Directory for persistent state (peers.json, paces.json, transports/...):
+    $STATE_DIRECTORY when set in the environment (systemd/Docker, or "" to
+    disable disk state), else the per-user OS default."""
+    if "STATE_DIRECTORY" in os.environ:
+        # systemd separates several directories with ":"; os.pathsep is ";" on
+        # Windows, whose paths have a ":" of their own (C:\...)
+        return os.environ["STATE_DIRECTORY"].split(os.pathsep)[0] or None
+    if os.name == "nt":
+        base = os.environ.get("LOCALAPPDATA")
+        return os.path.join(base, "aceclient") if base else None
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/aceclient")
+    base = os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state")
+    return os.path.join(base, "aceclient")
+
+
+def default_config_path():
+    """Per-user config.toml checked when -c/--config is omitted (read only if it
+    already exists; never created automatically, and never /etc/aceclient)."""
+    if os.name == "nt":
+        base = os.environ.get("APPDATA")
+        return os.path.join(base, "aceclient", "config.toml") if base else None
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/aceclient/config.toml")
+    base = os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config")
+    return os.path.join(base, "aceclient", "config.toml")
+
+
 def state_path(name):
-    """A file in the state directory systemd gives us (StateDirectory=), or None:
-    without one, what would go there lives in memory only."""
-    # systemd separates several directories with ":"; os.pathsep is ";" on Windows,
-    # whose paths have a ":" of their own (C:\...)
-    state = os.environ.get("STATE_DIRECTORY", "").split(os.pathsep)[0]
+    """A file in the state directory, or None when disk state is disabled."""
+    state = default_state_dir()
     return os.path.join(state, name) if state else None
 
 
@@ -305,9 +332,15 @@ REMOVED = {
 RENAMED = {}
 
 
-def parse(data):
+def parse(data, notices=None):
     """Settings from a dict shaped like the TOML file; unknown keys are errors,
     removed ones (REMOVED) are ignored with a warning."""
+
+    def warn(msg):
+        log.warning("config: %s", msg)
+        if notices is not None:
+            notices.append(msg)
+
     new = Settings()
     for section, values in data.items():
         sec = getattr(new, section, None)
@@ -316,7 +349,7 @@ def parse(data):
             for key in values if isinstance(values, dict) else ():
                 if (gone := REMOVED.get(f"{section}.{key}")) is None:
                     raise ValueError(f"unknown key {section}.{key}")
-                log.warning("config: %s.%s is no longer used (%s)", section, key, gone)
+                warn(f"{section}.{key} is no longer used ({gone})")
             continue
         if not dataclasses.is_dataclass(sec) or not isinstance(values, dict):
             raise ValueError(f"unknown section [{section}]")
@@ -324,12 +357,12 @@ def parse(data):
         for key, value in values.items():
             if (new_name := RENAMED.get(f"{section}.{key}")) is not None:
                 new_key = new_name.split(".", 1)[1]
-                log.warning("config: %s.%s is now %s", section, key, new_name)
+                warn(f"{section}.{key} is now {new_name}")
                 if new_key in values:  # both: the new name wins
                     continue
                 key = new_key
             if (gone := REMOVED.get(f"{section}.{key}")) is not None:
-                log.warning("config: %s.%s is no longer used (%s)", section, key, gone)
+                warn(f"{section}.{key} is no longer used ({gone})")
                 continue
             if key not in types:
                 raise ValueError(f"unknown key {section}.{key}")
@@ -396,6 +429,17 @@ listeners = []
 # zero-arg predicates returning True when DEBUG log records are still needed
 # (e.g. an already-open recording after log.record is cleared in config.toml)
 debug_needed = []
+# active warnings from the loaded config (removed/renamed keys) and any reload error
+warnings: list[str] = []
+reload_error: str | None = None
+
+
+def status_warnings():
+    """Active configuration warnings to display in /status."""
+    out = list(warnings)
+    if reload_error:
+        out.append(reload_error)
+    return out
 
 
 def flat(s):
@@ -404,12 +448,16 @@ def flat(s):
     }
 
 
-def apply(new, started):
+def apply(new, started, notices=None):
     """Copy new values into cfg in place, logging what changed."""
+    global reload_error
     old = flat(cfg)
     for name, sec in vars(new).items():
         for k, v in vars(sec).items():
             setattr(getattr(cfg, name), k, v)
+    if notices is not None:
+        warnings[:] = notices
+        reload_error = None
     # info lines are always made, for each channel's /status; the log itself
     # only shows log.level and up
     level = LEVELS[cfg.log.level]
@@ -436,18 +484,23 @@ class ConfigFile:
 
     def __init__(self, path, override=lambda s: None):
         self.path, self.override, self.stamp = path, override, None
+        self.notices: list[str] = []
 
     def read(self):
         st = os.stat(self.path)
         self.stamp = (st.st_mtime_ns, st.st_size)
+        notices: list[str] = []
         with open(self.path, "rb") as f:
-            new = parse(tomllib.load(f))
+            new = parse(tomllib.load(f), notices)
         self.override(new)
-        return validate(new)
+        validated = validate(new)
+        self.notices = notices
+        return validated
 
     async def watch(self, every=1.0):
         # polling a stat() is enough here: it needs no dependency and also sees
         # editors that replace the file and bind mounts where inotify is silent
+        global reload_error
         while True:
             await asyncio.sleep(every)
             try:
@@ -457,8 +510,8 @@ class ConfigFile:
             if (st.st_mtime_ns, st.st_size) == self.stamp:
                 continue
             try:
-                apply(await asyncio.to_thread(self.read), started=True)
+                new = await asyncio.to_thread(self.read)
+                apply(new, started=True, notices=self.notices)
             except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
-                log.warning(
-                    "config %s not reloaded, keeping the old values: %s", self.path, e
-                )
+                reload_error = f"{self.path} not reloaded, keeping the old values: {e}"
+                log.warning("config %s", reload_error)

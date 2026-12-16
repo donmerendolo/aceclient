@@ -1,7 +1,7 @@
 import pytest
 from hypothesis import HealthCheck, settings
 
-from aceclient import channel, playlist
+from aceclient import channel, config, playlist
 from aceclient import resolver as res
 
 # the fuzz tests (test_fuzz_*): a few hundred inputs each in every run; many more
@@ -21,7 +21,10 @@ settings.load_profile("default")
 
 @pytest.fixture(autouse=True)
 def fresh_resolver(monkeypatch):
-    """Each test its own resolver: no cache file, nothing left from another."""
+    """Each test its own resolver and isolated state/warnings (no touching user disk)."""
+    monkeypatch.setenv("STATE_DIRECTORY", "")
+    monkeypatch.setattr(config, "warnings", [])
+    monkeypatch.setattr(config, "reload_error", None)
     r = res.Resolver()
     r.load_cache = r.save_cache = lambda: None
     monkeypatch.setattr(channel, "resolver", r)

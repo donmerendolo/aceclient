@@ -107,3 +107,68 @@ def test_ipv6_extra_peer_and_active_recording_debug_level(monkeypatch):
     monkeypatch.setattr(config, "cfg", parse({}))
     config.apply(parse({"log": {"level": "warning", "record": []}}), started=False)
     assert logging.getLogger().level == logging.DEBUG
+
+
+def test_default_state_and_config_paths_by_platform(monkeypatch, tmp_path):
+    # Explicit STATE_DIRECTORY wins; empty string disables disk state
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    assert config.default_state_dir() == str(tmp_path)
+    assert config.state_path("peers.json") == str(tmp_path / "peers.json")
+    monkeypatch.setenv("STATE_DIRECTORY", "")
+    assert config.default_state_dir() is None
+    assert config.state_path("peers.json") is None
+
+    # Without STATE_DIRECTORY, falls back to per-user OS directories
+    monkeypatch.delenv("STATE_DIRECTORY")
+    monkeypatch.setattr(config.os, "name", "nt")
+    monkeypatch.setenv("LOCALAPPDATA", r"C:\Users\u\AppData\Local")
+    monkeypatch.setenv("APPDATA", r"C:\Users\u\AppData\Roaming")
+    assert config.default_state_dir().endswith("aceclient")
+    assert "Local" in config.default_state_dir()
+    assert config.default_config_path().endswith("config.toml")
+    assert "Roaming" in config.default_config_path()
+
+    monkeypatch.setattr(config.os, "name", "posix")
+    monkeypatch.setattr(config.sys, "platform", "darwin")
+    assert "Application Support" in config.default_state_dir()
+    assert "Application Support" in config.default_config_path()
+
+    monkeypatch.setattr(config.sys, "platform", "linux")
+    monkeypatch.setenv("XDG_STATE_HOME", "/tmp/state")
+    monkeypatch.setenv("XDG_CONFIG_HOME", "/tmp/cfg")
+    assert config.default_state_dir().replace("\\", "/") == "/tmp/state/aceclient"
+    assert (
+        config.default_config_path().replace("\\", "/")
+        == "/tmp/cfg/aceclient/config.toml"
+    )
+
+
+def test_config_warnings_track_removed_keys_and_reload_errors(monkeypatch, tmp_path):
+    import asyncio
+
+    path = tmp_path / "config.toml"
+    path.write_text("[peers]\nwindow = 16\nmax_peers = 8\n", encoding="utf-8")
+    monkeypatch.setattr(config, "cfg", parse({}))
+    cf = config.ConfigFile(str(path))
+    s = cf.read()
+    config.apply(s, started=False, notices=cf.notices)
+    assert any("peers.window is no longer used" in w for w in config.status_warnings())
+
+    # Broken hot-reload records reload_error while keeping old values
+    path.write_text("[peers]\nmax_peers = -5\n", encoding="utf-8")
+
+    async def watch_once():
+        task = asyncio.create_task(cf.watch(every=0.01))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(watch_once())
+    assert config.cfg.peers.max_peers == 8
+    assert any("not reloaded" in w for w in config.status_warnings())
+
+    # Fixing the file clears both the reload error and removed-key warnings
+    path.write_text("[peers]\nmax_peers = 12\n", encoding="utf-8")
+    asyncio.run(watch_once())
+    assert config.cfg.peers.max_peers == 12
+    assert config.status_warnings() == []

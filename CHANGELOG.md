@@ -13,6 +13,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Donde el vídeo que sale da un salto (piezas saltadas, una repetición del emisor que acaba antes de tiempo, o las marcas de tiempo del propio stream que saltan), aceclient pone la marca de discontinuidad de MPEG-TS, que dice al reproductor que el salto es a propósito.
 - En `/status` y en el log del canal se marcan ahora también los nodos de soporte (`nt=3`) y de arranque (`nt=4`), igual que el emisor (`nt=2`).
 - `playlists.deduplicate`: elimina de las listas M3U las entradas duplicadas que apuntan al mismo `infohash` (dentro de cada lista y entre listas, por orden alfabético del nombre de lista), aunque `playlists.filter` esté desactivado. Además, al abrir un canal se suman los trackers de todos los `.acelive` guardados con el mismo `infohash`.
+- En `/status` aparece ahora un aviso arriba si el `config.toml` tiene claves retiradas/renombradas o si una recarga en caliente falla, para detectarlo sin mirar los logs del contenedor o servicio.
 
 ### Cambiado
 
@@ -21,6 +22,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - En `/status`, la tabla de peers se ordena ahora por el total recibido de cada peer (de más a menos, desempatando por orden de llegada), sin fijar al emisor en la primera fila ni dejar atrapados abajo a los peers que conectan después.
 - Las sondas de `[collect]` deduplican ahora por infohash (sumando los trackers de todos los `content_id` que apuntan al mismo stream), guardan el origen de cada peer y el segundo exacto en que llega su handshake/`HAVE`/`LAST_PIECE_V2`, y omiten campos vacíos o redundantes para ocupar menos disco.
 - El ritmo real del canal y la colocación del colchón inicial (`stream.start_behind`) se miden ahora directamente con los DTS de vídeo de las piezas firmadas (pidiendo en paralelo la pieza de arranque y una sonda cerca del directo, con memoria por `infohash` en `paces.json`) antes de enviar vídeo al reproductor. Los canales cuyo bitrate declarado estaba muy desfasado (hasta 8–14×) arrancan ahora cerca del colchón configurado en vez de varios minutos detrás del directo o demasiado pegados al borde.
+- Fuera de systemd y Docker (cuando `STATE_DIRECTORY` no está definida), aceclient usa ahora el directorio de estado estándar del usuario (`%LOCALAPPDATA%\aceclient` en Windows, `~/Library/Application Support/aceclient` en macOS, `~/.local/state/aceclient` en Linux; `STATE_DIRECTORY=""` lo desactiva) y, si no se pasa `-c`, lee el `config.toml` de usuario si ya existe sin crearlo.
 
 ### Corregido
 
