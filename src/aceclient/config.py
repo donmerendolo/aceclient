@@ -95,7 +95,7 @@ class Playlists:
     filter: bool = False
     # true: drop duplicate streams with the same infohash (within each list and
     # across lists, in alphabetical order by list name); works with filter = false
-    deduplicate: bool = False
+    deduplicate: bool = True
     # where resolved ids are kept across restarts; "" is infohashes.json in the
     # state directory ($STATE_DIRECTORY or the per-user one), or memory only when
     # disk state is disabled

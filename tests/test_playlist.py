@@ -48,6 +48,7 @@ def test_filter_off_serves_the_list_unchanged(monkeypatch, tmp_path):
     f.write_text(M3U)
     monkeypatch.setattr(cfg.playlists, "sources", {"l": str(f)})
     monkeypatch.setattr(cfg.playlists, "filter", False)
+    monkeypatch.setattr(cfg.playlists, "deduplicate", False)
     monkeypatch.setattr(playlist, "live_index", lambda: pytest.fail("no index needed"))
     assert playlist.playlist("l") == M3U
 
@@ -61,6 +62,7 @@ def test_a_channel_is_logged_with_its_list_and_name(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(cfg.playlists, "sources", {"mine": str(f)})
     monkeypatch.setattr(cfg.playlists, "filter", False)
+    monkeypatch.setattr(cfg.playlists, "deduplicate", False)
     playlist.playlist("mine")
     assert playlist.resolver.lists["mine"][A] == "Channel A"
     assert playlist.resolver.where(C) == "mine: Name, with comma"
@@ -106,6 +108,7 @@ def test_a_name_through_the_pattern_is_fetched_and_kept_warm(monkeypatch):
     monkeypatch.setattr(cfg.playlists, "pattern", "http://127.0.0.1:10000/{name}.m3u")
     monkeypatch.setattr(cfg.playlists, "sources", {"own": "http://elsewhere/x.m3u"})
     monkeypatch.setattr(cfg.playlists, "filter", False)
+    monkeypatch.setattr(cfg.playlists, "deduplicate", False)
     monkeypatch.setattr(playlist, "patterned", set())
     asked = []
     monkeypatch.setattr(
@@ -174,6 +177,7 @@ def test_patterned_names_and_local_playlist_size_are_bounded(monkeypatch, tmp_pa
 
     monkeypatch.setattr(cfg.playlists, "pattern", "http://127.0.0.1:10000/{name}.m3u")
     monkeypatch.setattr(cfg.playlists, "filter", False)
+    monkeypatch.setattr(cfg.playlists, "deduplicate", False)
     monkeypatch.setattr(playlist, "patterned", set())
     monkeypatch.setattr(playlist, "MAX_PATTERNED", 3)
     monkeypatch.setattr(playlist, "http_get", lambda *a, **k: M3U.encode())
@@ -214,6 +218,7 @@ def test_deduplicate_drops_same_infohash_within_and_across_lists_alphabetically(
     )
     monkeypatch.setattr(cfg.playlists, "sources", {"a": str(list_a), "b": str(list_b)})
     monkeypatch.setattr(cfg.playlists, "filter", False)
+    monkeypatch.setattr(cfg.playlists, "deduplicate", False)
     monkeypatch.setattr(cfg.playlists, "deduplicate", True)
     monkeypatch.setattr(
         playlist,

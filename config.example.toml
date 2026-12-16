@@ -89,7 +89,7 @@
 # true: quita canales duplicados con el mismo infohash (dentro de cada lista y
 # entre listas, por orden alfabético del nombre de lista); funciona aunque
 # filter sea false
-# deduplicate = false
+# deduplicate = true
 # fichero donde se guardan los ids resueltos entre reinicios; "" usa
 # infohashes.json en el directorio de estado ($STATE_DIRECTORY o el del usuario)
 # cache_file = ""

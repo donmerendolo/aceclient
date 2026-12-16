@@ -145,7 +145,7 @@ skip_repeats = true
 
 [playlists]
 filter = false
-deduplicate = true
+deduplicate = false
 """
     kept, gone = prune_config.prune(
         text.splitlines(keepends=True), comment_defaults=True
@@ -165,6 +165,6 @@ dead_after = 45.0
 
 [playlists]
 # filter = false
-deduplicate = true
+deduplicate = false
 """
     )

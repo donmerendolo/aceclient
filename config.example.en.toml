@@ -82,7 +82,7 @@
 # true: drop duplicate channels with the same infohash (within each list and
 # across lists, in alphabetical order by list name); works even when filter is
 # false
-# deduplicate = false
+# deduplicate = true
 # file the resolved ids are kept in across restarts; "" uses infohashes.json
 # in the state directory ($STATE_DIRECTORY or the per-user default)
 # cache_file = ""
