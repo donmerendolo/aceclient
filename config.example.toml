@@ -135,7 +135,7 @@
 # canales que se graban para depurar, todo lo que hacen: sus mensajes con cada
 # peer, las piezas, el vídeo que salió y su log, también las líneas de debug
 # (docs/parones.md). Content ids o su principio (como los muestra /status:
-# ["e8cd9088"]), o ["all"]; se lee al abrir un canal. Ocupa mucho disco: más o
+# ["1a2b3c4d"]), o ["all"]; se lee al abrir un canal. Ocupa mucho disco: más o
 # menos el doble del bitrate del canal, durante record_minutes
 # record = []
 # dónde: "" es una carpeta "records" en el directorio de estado, o

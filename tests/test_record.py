@@ -9,7 +9,7 @@ from aceclient.config import cfg
 from aceclient.record import Recorder, wanted
 
 T = SimpleNamespace(
-    content_id="e8cd9088" + "0" * 32,
+    content_id="1a2b3c4d" + "0" * 32,
     infohash=bytes(20),
     name="Test channel",
     raw=b"transport",
@@ -19,7 +19,7 @@ T = SimpleNamespace(
 def test_which_channels_are_recorded(monkeypatch):
     monkeypatch.setattr(cfg.log, "record", [])
     assert not wanted(T.content_id)
-    monkeypatch.setattr(cfg.log, "record", ["E8CD9088"])  # as /status shows it
+    monkeypatch.setattr(cfg.log, "record", ["1A2B3C4D"])  # as /status shows it
     assert wanted(T.content_id) and not wanted("ff" + T.content_id[2:])
     monkeypatch.setattr(cfg.log, "record", ["all"])
     assert wanted("ff" * 20)
@@ -124,12 +124,12 @@ def test_the_folder_says_the_channel_with_safe_characters(tmp_path, monkeypatch)
     t = SimpleNamespace(**{**vars(T), "name": ' ../Canal: Ñ "HD" / 1. '})
     r = Recorder(t, now=1_000_000.0)
     name = os.path.basename(r.dir)
-    assert name.endswith(" _Canal_ Ñ _HD_ _ 1 e8cd9088")
+    assert name.endswith(" _Canal_ Ñ _HD_ _ 1 1a2b3c4d")
     assert os.path.dirname(r.dir) == str(tmp_path)
     r.close()
     t.name = ""
     r = Recorder(t, now=1_000_000.0 + 1)
-    assert re.fullmatch(r"\d{8}-\d{6} e8cd9088", os.path.basename(r.dir))
+    assert re.fullmatch(r"\d{8}-\d{6} 1a2b3c4d", os.path.basename(r.dir))
     r.close()
 
 

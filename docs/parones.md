@@ -39,11 +39,11 @@ Cuando el log no basta para entender qué pasa en un canal, aceclient puede grab
 
 ```toml
 [log]
-record = ["e8cd9088"]   # content ids o su principio, como los muestra /status; o ["all"]
+record = ["1a2b3c4d"]   # content ids o su principio, como los muestra /status; o ["all"]
 record_minutes = 10.0   # se guardan los últimos 10 minutos de cada grabación
 ```
 
-Al abrir el canal, el log avisa de dónde lo graba (`recording it in …`). Por defecto, en una carpeta `records` dentro del directorio de estado del servicio (`/var/lib/aceclient/records`), o en `aceclient-records` en el directorio actual si no hay; `log.record_dir` la cambia (con el servicio de `contrib/`, que solo puede escribir en su directorio de estado, otra carpeta necesita un `ReadWritePaths=` en el servicio). Cada vez que se abre el canal hay una carpeta, con la hora, el nombre del canal y el principio de su id (`20261210-011832 Nombre del canal e8cd9088`), y dentro:
+Al abrir el canal, el log avisa de dónde lo graba (`recording it in …`). Por defecto, en una carpeta `records` dentro del directorio de estado del servicio (`/var/lib/aceclient/records`), o en `aceclient-records` en el directorio actual si no hay; `log.record_dir` la cambia (con el servicio de `contrib/`, que solo puede escribir en su directorio de estado, otra carpeta necesita un `ReadWritePaths=` en el servicio). Cada vez que se abre el canal hay una carpeta, con la hora, el nombre del canal y el principio de su id (`20261210-011832 Nombre del canal 1a2b3c4d`), y dentro:
 
 - `transport.acelive` (el fichero del canal) e `info.json` (la versión de aceclient, el commit del que sale su código y los ajustes en uso al empezar; como el fichero de configuración se aplica en caliente, cada cambio posterior queda en `events.jsonl`, con lo que había antes y lo nuevo);
 - una carpeta por minuto, borrando las más viejas según llegan las nuevas, con `events.jsonl` (cada mensaje con cada peer en los dos sentidos, handshakes incluidos, de los PIECE solo la cabecera; cada pieza guardada; y cada línea del log del canal, también las de debug), `pieces.bin` (las piezas tal como llegaron, con su firma), `skipped.bin` (las piezas de las repeticiones que se dejaron fuera, que solo se piden mientras se graba, con lo que sobra de los peers después de las del directo, y nunca salen al vídeo; solo en los minutos que tienen alguna) y `out.ts` (exactamente lo que salió hacia el reproductor, desde donde empieza el primero: la PAT antes de un fotograma clave).

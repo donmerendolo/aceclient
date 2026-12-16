@@ -126,7 +126,7 @@ class Upload:
 class Log:
     level: str = "warning"  # warning, info or debug
     # channels to record for debugging, everything they do (docs/parones.md):
-    # content ids or their start ("e8cd9088"), or "all". Read when a channel opens
+    # content ids or their start ("1a2b3c4d"), or "all". Read when a channel opens
     record: list[str] = field(default_factory=list)
     record_dir: str = ""  # "": a records folder in the state directory, else here
     record_minutes: float = 10.0  # what is kept: the last minutes of each recording
