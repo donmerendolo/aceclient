@@ -349,9 +349,11 @@ def test_fuzz_timeline(stream, reads, jump):
     t0 = time.monotonic()
     for n in [*reads, len(stream)]:
         out += t.feed(stream[i : i + n])[0]
+        assert not (t.watch and t.repeat)
         i += n
         if jump and i > len(stream) // 2:
             t.jumped()
+            assert t.watch is None and t.repeat is None
             jump = False
     # it only leaves things out (repeats, what comes before a keyframe)
     assert len(out) <= len(stream)
@@ -553,4 +555,89 @@ def test_bframe_pts_reordering_without_dts_does_not_trigger_back_or_breaks():
     assert out == stream
     assert events == []
     assert t.take_breaks() == []
-    assert t.cut is None
+    assert t.watch is None
+
+
+def test_static_card_repeated_pairs_do_not_trigger_remux_after_back():
+    # Static cards repeat distinct I/P frame pairs with forward DTS (measured on
+    # real recordings: 2349 distinct pairs in 10 pieces). Once seen twice in
+    # normal flow, those ES hashes are marked ambiguous so a subsequent clock
+    # reset ("back") never mistakes the static card for a remuxed repeat.
+    def frame(pts, picture, cc=0):
+        pkt = bytearray(pes_with_pts(pts))
+        pkt[3] = (pkt[3] & 0xF0) | (cc & 0xF)
+        rest = bytearray(packet(VIDEO_PID, picture, False))
+        rest[3] = (rest[3] & 0xF0) | ((cc + 1) & 0xF)
+        return bytes(pkt) + bytes(rest)
+
+    card = [b"I-static-card", b"P-static-card-1", b"P-static-card-2"]
+    t = Timeline()
+    first = b"".join(frame(100 + i / 25, card[i % len(card)], i) for i in range(30))
+    assert t.feed(PAT + PMT + first)[1] == []
+
+    # Clock resets back to 0 s while still showing the same static card
+    after_back = b"".join(frame(i / 25, card[i % len(card)], i + 5) for i in range(15))
+    out, events = t.feed(after_back)
+    assert out == after_back
+    assert [e for e, _ in events] == ["back"]
+    assert t.repeat is None
+
+
+def test_static_card_to_live_video_still_detects_remux_repeat():
+    # Per-hash ambiguity never poisons the channel: once a static card gives way
+    # to unique live video, a remuxed repeat of the live video is caught normally
+    # (even if a previously-ambiguous black frame sits inside the repeated scene).
+    def frame(pts, picture, cc=0):
+        pkt = bytearray(pes_with_pts(pts))
+        pkt[3] = (pkt[3] & 0xF0) | (cc & 0xF)
+        rest = bytearray(packet(VIDEO_PID, picture, False))
+        rest[3] = (rest[3] & 0xF0) | ((cc + 1) & 0xF)
+        return bytes(pkt) + bytes(rest)
+
+    t = Timeline()
+    static = b"".join(
+        frame(100 + i / 25, b"card-I" if i % 2 == 0 else b"card-P", i)
+        for i in range(20)
+    )
+    # Live video starting at 100.80 s, with one ambiguous "card-I" frame at i=10
+    live_pics = [b"card-I" if i == 10 else b"live %d" % i for i in range(50)]
+    live = b"".join(
+        frame(100.80 + i / 25, live_pics[i], i) for i in range(len(live_pics))
+    )
+    assert t.feed(PAT + PMT + static + live)[1] == []
+
+    # Remuxed repeat of live[5:49] with clock shifted -100 s, then fresh frames
+    repeat = b"".join(frame(0.80 + i / 25, live_pics[i], i + 3) for i in range(5, 49))
+    fresh = b"".join(
+        frame(0.80 + i / 25, b"after %d" % i, i + 3) for i in range(50, 55)
+    )
+    out, events = t.feed(repeat + fresh)
+    assert out == fresh
+    assert [e for e, _ in events] == ["repeat"]
+
+
+def test_remux_requires_coherent_clock_shift_between_consecutive_frames():
+    # Two distinct consecutive frames matching sent ES in order but with
+    # incompatible DTS shifts (different frame pace) are not a remuxed repeat.
+    def frame(pts, picture, cc=0):
+        pkt = bytearray(pes_with_pts(pts))
+        pkt[3] = (pkt[3] & 0xF0) | (cc & 0xF)
+        rest = bytearray(packet(VIDEO_PID, picture, False))
+        rest[3] = (rest[3] & 0xF0) | ((cc + 1) & 0xF)
+        return bytes(pkt) + bytes(rest)
+
+    t = Timeline()
+    first = b"".join(frame(100 + i / 25, b"scene %d" % i, i) for i in range(30))
+    assert t.feed(PAT + PMT + first)[1] == []
+
+    # Frame 5 at 50.00 (shift = -50.20 s) followed by frame 6 at 50.44
+    # (shift = -49.80 s, 400 ms drift > SHIFT_TOL = 125 ms)
+    bogus = (
+        frame(50.00, b"scene 5", 9)
+        + frame(50.44, b"scene 6", 10)
+        + frame(50.48, b"other", 11)
+    )
+    out, events = t.feed(bogus)
+    assert out == bogus
+    assert [e for e, _ in events] == ["back"]
+    assert t.repeat is None
