@@ -329,8 +329,10 @@ function card(c) {
   });
   // a hyphen is a place to break a line: keep arrows like "-->" whole
   const name = c.name.replace(/-(?=[->])/g, "-\u2060");
-  // folded: as you left it, else once it has been closed
-  const folded = c.id in folds ? folds[c.id] : !!c.closed;
+  // folded: as you left it for this open/closed session, else once closed
+  const foldKey = c.opened + ":" + (c.closed ? 1 : 0);
+  const savedFold = folds[c.id];
+  const folded = savedFold && savedFold.key === foldKey ? savedFold.folded : !!c.closed;
   const toggle = el("button", "toggle");
   toggle.type = "button";
   toggle.setAttribute("aria-expanded", String(!folded));
@@ -341,9 +343,10 @@ function card(c) {
   const body = was ? was.body : el("div", "body");
   body.hidden = folded;
   const flip = () => {
-    folds[c.id] = !body.hidden;
-    body.hidden = folds[c.id];
-    toggle.setAttribute("aria-expanded", String(!body.hidden));
+    const next = !body.hidden;
+    folds[c.id] = {key: foldKey, folded: next};
+    body.hidden = next;
+    toggle.setAttribute("aria-expanded", String(!next));
   };
   head.onclick = flip;  // anywhere on the header
   toggle.onclick = e => { e.stopPropagation(); flip(); };
@@ -481,7 +484,7 @@ function card(c) {
   return was;
 }
 
-// cards folded or unfolded by hand (content id -> folded), until a reload
+// cards folded or unfolded by hand (content id -> {key, folded}), until state changes or reload
 const folds = {};
 
 // peers that left stay a while (gone_for s, by aceclient's clock), dimmed, at
