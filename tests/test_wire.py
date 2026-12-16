@@ -11,11 +11,13 @@ from aceclient.wire import (
     EXTEND,
     HAVE,
     MYINFO,
+    PEX_ENTRY,
     decode_bitfield,
     decode_broadcast,
     decode_extend,
     decode_have,
     decode_myinfo,
+    pex_message,
     pex_peers,
     valid_chunk,
 )
@@ -47,6 +49,28 @@ def test_pex_message_decodes():
     assert [(h, p) for h, p, _ in got] == [("127.0.0.1", 7764), ("127.0.0.1", 22966)]
     assert got[1][2] == b"R30------iNJUl7D0hVm"
     assert [(h, p) for h, p, _ in pex_peers(PEERS_HIGH_CRC)] == [("127.0.0.1", 59722)]
+
+
+def test_our_pex_message_is_laid_out_as_the_engines():
+    peers = [("192.0.2.7", 8621, 2, b"R30------abcdefghijk", 1, 5, 19)]
+    ours = pex_message(peers)
+    assert ours[:16][:1] + ours[3:11] == PEERS_MSG[:1] + PEERS_MSG[3:11]
+    assert pex_peers(ours) == [("192.0.2.7", 8621, b"R30------abcdefghijk")]
+    entry = PEX_ENTRY.unpack(ours[16:])
+    engine = PEX_ENTRY.unpack(PEERS_MSG[16:124])  # the engine's own, of the emitter
+    assert entry[8] == engine[8] == 2  # node type
+    assert entry[11:13] == (5, 19)  # oldest and newest pieces
+    # what neither knew: distance, ping, time from the source; ASN; countries
+    assert entry[14:17] == engine[14:17] == (-1, -1, -1)
+    assert entry[22:] == engine[22:] == (-1, b"--", b"--")
+    # a CRC32 past 2**31 is stored the engine's way, and still reads back
+    for i in range(256):
+        m = pex_message([("192.0.2.7", 8621, 1, bytes([i]) * 20, 1, 0, 0)])
+        if struct.unpack(">i", m[11:15])[0] <= 0:
+            assert pex_peers(m)
+            break
+    else:
+        raise AssertionError("no id gave a CRC32 past 2**31")
 
 
 def test_malformed_pex_messages_give_nothing():

@@ -108,7 +108,6 @@ Los cambios de cada versión están en [CHANGELOG.md](https://github.com/donmere
 Ideas, sin fechas, de lo que más falta a lo más especulativo. Si te interesa alguna, coméntalo en un [issue](https://github.com/donmerendolo/aceclient/issues).
 
 - **Un filtro de listas que no dependa solo del índice de Ace** ([#10](https://github.com/donmerendolo/aceclient/issues/10)). Lo que no está en el índice no se sabe si está muerto: se podría comprobar preguntando a los peers del canal.
-- **Mandar PEERS** a los demás peers, como el engine, y no solo pedirlos y recibirlos. El formato ya se conoce entero ([Protocolo](https://github.com/donmerendolo/aceclient/blob/main/docs/protocolo.md#wire-protocol)).
 - **Emitir un canal.** La mayoría de las piezas ya existen (el formato de los `.acelive`, las firmas, servir piezas a otros peers), y el laboratorio puede comprobar que un cliente oficial lo recibe. Lo que no se puede hacer es publicarlo en el buscador de Ace: se compartiría el `.acelive`.
 - **Salida HLS** (`/ace/manifest.m3u8`), para los reproductores y navegadores que no leen MPEG-TS por HTTP.
 - **VOD:** vídeos bajo demanda. Es lo más grande: piezas que se guardan en disco y se verifican de otra manera, y poder saltar a cualquier punto del vídeo.

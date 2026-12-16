@@ -2,13 +2,14 @@
 # The lab: aceclient against the official Ace Stream engine, all on this machine
 # (127.0.0.1), with a test stream that is checked byte for byte at the end.
 #
-#   lab/run.sh [plain|freeze|upload|full|repeat|remux|all]  (default: all)
+#   lab/run.sh [plain|freeze|upload|full|repeat|remux|pex|all]  (default: all)
 #
 #   plain   the official engine broadcasts; aceclient plays it for 60 s
 #   freeze  the same, with the emitter frozen 22 s halfway (SIGSTOP): a stall
 #           blamed on the emitter, and the video back without a gap
 #   upload  an official client that can only get the stream through aceclient
-#           (the tracker hides the emitter from it): aceclient's uploading
+#           (the tracker hides the emitter from it, and the emitter has room for
+#           aceclient only): aceclient's uploading
 #   full    the emitter with room for one peer, taken by an official client:
 #           aceclient is turned away (CLOSE) with the emitter's peers, and
 #           plays through that client
@@ -18,6 +19,8 @@
 #   remux   like repeat, but each repeat is remuxed with shifted PTS/DTS and
 #           changed continuity counters (repeats_remux.json): caught by video
 #           ES hash, pieces skipped, discontinuity marked, no repeated video
+#   pex     an official client the tracker hides the emitter from: it reaches
+#           the emitter all the same, told of it by aceclient's PEERS
 #
 # The engine is downloaded from Ace's site once and checked against its
 # SHA-256 (it is not ours to ship in this repository). It runs with a Python
@@ -50,7 +53,7 @@ CLI_API=62062
 
 PGROUPS=()  # process groups started, stopped on exit
 
-for tool in uv curl python3 sha256sum tar setsid; do
+for tool in uv curl python3 sha256sum tar setsid lsof; do
 	command -v "$tool" >/dev/null || { echo "lab: $tool is needed" >&2; exit 2; }
 done
 
@@ -192,14 +195,39 @@ scenario_upload() {
 	ANNOUNCE_EVERY=5 aceclient 120 /dev/null &
 	local ac=$!
 	sleep 12
+	# aceclient tells the official client of the emitter (PEERS): with room for
+	# aceclient only, the emitter turns it away, and it can only get the
+	# stream through aceclient
+	curl -s -m 5 "http://127.0.0.1:$SRC_PORT/app/update?max_peers=1" | grep -q '"success": true' ||
+		{ say "the emitter didn't take max_peers=1"; return 1; }
 	official 45 || return 1
 	wait "$OFFICIAL" "$ac"
 	grep -E "up [0-9]+ KB/s" "$RUN/aceclient.log" | tail -1 | cut -c1-160
-	if grep -q ":$SRC_PORT" "$RUN/client.log"; then
-		say "the official client reached the emitter itself: not a test of uploading"
+	verify "$RUN/official.ts" 2000000 && clean_log
+}
+
+scenario_pex() {
+	start_emitter --hide-seeds-from "$CLI_PORT" || return 1
+	ANNOUNCE_EVERY=5 aceclient 90 /dev/null -v &
+	local ac=$!
+	sleep 12
+	official 40 || return 1
+	# connections to the emitter: aceclient's, and the official client's once
+	# it learns of the emitter (the tracker never gives it: only our PEERS can)
+	local n=0 i
+	for i in $(seq 30); do
+		n=$(lsof -nP -iTCP -sTCP:ESTABLISHED 2>/dev/null | grep -c -- "->127.0.0.1:$SRC_PORT ")
+		[ "$n" -ge 2 ] && break
+		sleep 1
+	done
+	wait "$OFFICIAL" "$ac"
+	grep "told .* of .* peers" "$RUN/aceclient.log" | head -2 | cut -c1-160
+	say "$n connections to the emitter"
+	if [ "$n" -lt 2 ]; then
+		say "the official client never reached the emitter: our PEERS didn't take"
 		return 1
 	fi
-	verify "$RUN/official.ts" 2000000 && clean_log
+	clean_log
 }
 
 scenario_repeat() {
@@ -266,9 +294,9 @@ run() {
 
 what=${1:-all}
 case "$what" in
-plain | freeze | upload | full | repeat | remux) list=("$what") ;;
-all) list=(plain freeze upload full repeat remux) ;;
-*) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+plain | freeze | upload | full | repeat | remux | pex) list=("$what") ;;
+all) list=(plain freeze upload full repeat remux pex) ;;
+*) sed -n '2,26p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
 fetch_engine

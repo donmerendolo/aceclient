@@ -3,14 +3,17 @@
 import asyncio
 import collections
 import contextlib
+import ipaddress
 import logging
 import math
+import socket
 import struct
 import time
 
 from . import collect
 from .config import cfg
 from .net import source
+from .trackers import usable
 from .wire import (
     BITFIELD,
     BROADCAST_V2,
@@ -38,6 +41,7 @@ from .wire import (
     decode_extend,
     decode_have,
     decode_myinfo,
+    pex_message,
     pex_peers,
 )
 
@@ -55,6 +59,8 @@ RATE_WINDOW = 5.0  # seconds a peer's delivery speed is measured over
 MAX_MESSAGE = 1 << 21  # bytes
 MIN_PING_INTERVAL = 5.0  # peers PING every ~10 s; more often is abuse
 MIN_PEX_INTERVAL = 15.0  # peers send PEERS ~1/min; faster is spam
+PEX_EVERY = 60.0  # we send PEERS as often as the engine (pex_interval)
+MAX_PEX = 50  # peers in one PEERS, as the engine (pex_max_peers)
 MAX_PONG = 4 << 20  # hard cap on PONG padding regardless of declared bitrate
 MAX_REQUESTS = 256  # chunk requests it may have queued with us
 MYINFO_KEYS_KEEP = (b"r", b"k")  # only MYINFO keys aceclient actually reads
@@ -86,6 +92,10 @@ class Peer:
         self.node_type = None  # from its extended handshake (nt): 2 is the emitter
         self.got_extend = False  # accepted its extended handshake once
         self.asked_peers = False  # sent it GET_PEERS
+        self.version = None  # its engine version (extended handshake v)
+        self.listen_port = None  # where it takes connections (extended handshake p)
+        self.private = False  # a node that wants to stay unknown (pn): never passed on
+        self.sent_pex = -PEX_EVERY  # when we last sent it PEERS
         self.queue = (
             collections.deque()
         )  # (piece, chunk) assigned but not yet requested
@@ -281,7 +291,49 @@ class Peer:
     async def myinfo(self):
         while True:  # like the official engine: our stats, every second
             self.send(MYINFO, self.swarm.myinfo())
+            if time.monotonic() - self.sent_pex >= PEX_EVERY:
+                self.send_peers()
             await asyncio.sleep(1)
+
+    def send_peers(self):
+        """Tell it of the peers we are connected to (PEERS), as the engine does
+        every minute and when asked (GET_PEERS). Only to engines that read this
+        version of the message, and only peers it may dial: none more local than
+        it, none that asked to stay unknown, each at the port it listens on."""
+        if self.version is None:
+            return  # its handshake will say whether it reads them
+        self.sent_pex = time.monotonic()
+        if self.version <= PEX_V5:
+            return
+        try:
+            ref = ipaddress.ip_address(self.addr[0])
+        except ValueError:
+            return
+        peers = []
+        for p in list(self.swarm.connected.values()):
+            port = p.listen_port if p.incoming else p.addr[1]
+            if (
+                p is self
+                or p.since is None
+                or p.peer_id is None
+                or p.private
+                or p.node_type not in (None, 1, 2)  # Ace's own nodes: theirs to tell
+                or not port
+                or not usable([(p.addr[0], port)], ref)
+            ):
+                continue
+            try:
+                socket.inet_aton(p.addr[0])  # the message holds IPv4 only
+            except OSError:
+                continue
+            oldest, newest = min(p.have, default=0), max(p.have, default=0)
+            kind, reached = p.node_type or 1, int(not p.incoming)
+            peers.append((p.addr[0], port, kind, p.peer_id, reached, oldest, newest))
+            if len(peers) == MAX_PEX:
+                break
+        if peers:
+            self.send(PEERS, pex_message(peers))
+            log.debug("told %s:%d of %d peers (PEERS)", *self.addr, len(peers))
 
     async def uploader(self):
         """Send the chunks it asked for, in order, within the upload rate limit."""
@@ -342,6 +394,12 @@ class Peer:
                 ):
                     self.info.setdefault(b"r", hs[b"lsp"])
                 v = hs.get(b"v")
+                if isinstance(v, int) and not isinstance(v, bool):
+                    self.version = v
+                p = hs.get(b"p")
+                if isinstance(p, int) and not isinstance(p, bool) and 0 < p < 65536:
+                    self.listen_port = p
+                self.private = hs.get(b"pn") == 1
                 if isinstance(v, int) and v > PEX_V5 and not self.asked_peers:
                     # its peers now, not in up to a minute: as many as the engine asks
                     # for (50), its known peers too, with the ports they can be reached
@@ -371,7 +429,12 @@ class Peer:
                     elif self.is_bootstrap:
                         log.info("peer %s:%d is a bootstrap node", *self.addr)
             return False
+        if k == GET_PEERS:  # it wants our PEERS now: no more often than it may send
+            if time.monotonic() - self.sent_pex >= MIN_PEX_INTERVAL:
+                self.send_peers()
+            return False
         if k == PEERS:
+            log.debug("peer %s:%d sent PEERS %s", *self.addr, m[1:2049].hex())
             now = time.monotonic()
             if now - self.last_pex < MIN_PEX_INTERVAL:
                 return False

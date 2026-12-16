@@ -115,6 +115,39 @@ def valid_chunk(t, chunk, data):
     return len(data) == size
 
 
+PEX_ENTRY = struct.Struct(">BHHHHH4sHBibqq20siiiqqqbii2s2s")  # 108 bytes, PEX v5
+
+
+def pex_message(peers):
+    """The payload of a PEERS message (version 5, as the engine's) telling of
+    `peers`: (ip, port, node type, peer id, accessible, oldest piece, newest
+    piece). Only what we know of each goes in: its speeds as 0, and the rest as
+    the engine writes what it doesn't know (-1, "--"), measured on an official
+    emitter's PEERS."""
+    # speeds, rating, update time, port rating | distance, ping, time from the
+    # source, its newest, position, download window, platform, version, ASN, countries
+    zeros, unknown = (0,) * 5, (-1, -1, -1, -1, -1, -1, 0, 0, -1, b"--", b"--")
+    entries = b"".join(
+        PEX_ENTRY.pack(
+            accessible,
+            *zeros,
+            socket.inet_aton(ip),
+            port,
+            node_type,
+            0,
+            0,
+            oldest,
+            newest,
+            peer_id,
+            *unknown,
+        )
+        for ip, port, node_type, peer_id, accessible, oldest, newest in peers
+    )
+    crc = binascii.crc32(entries)  # stored as the engine does past 2**31
+    crc = crc if crc < 1 << 31 else (1 << 31) - crc
+    return struct.pack(">BHIIiB", 5, len(peers), 17, PEX_ENTRY.size, crc, 0) + entries
+
+
 def pex_peers(m):
     """(host, port, peer id) of each peer in a PEERS message: the ones its sender
     is connected to, us included. The layout was measured against the official

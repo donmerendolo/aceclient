@@ -174,6 +174,43 @@ def test_peers_are_asked_for_only_from_engines_that_answer():
     assert old.sent == []
 
 
+def test_peers_are_passed_on_only_where_they_can_be_dialled():
+    from aceclient.peer import GET_PEERS, PEERS
+    from aceclient.wire import pex_peers
+
+    def other(addr, incoming=False, **kw):
+        o = Peer(None, addr, incoming)
+        o.since, o.peer_id, o.have = 1.0, addr[0].encode().ljust(20, b"-"), {3, 9}
+        o.__dict__.update(kw)
+        return o
+
+    them = [
+        other(("5.6.7.1", 8621)),  # dialled by us: at the port we dialled
+        other(("5.6.7.2", 50000), True, listen_port=8622),  # it came: its port
+        other(("5.6.7.3", 50001), True),  # it came and never said its port
+        other(("5.6.7.4", 8621), private=True),  # it asked to stay unknown
+        other(("5.6.7.5", 8621), node_type=3),  # Ace's support node
+        other(("192.168.1.9", 8621)),  # on our LAN: not for a peer on the internet
+        other(("5.6.7.6", 8621), since=None),  # not connected yet
+    ]
+    p = peer()
+    p.addr = ("9.9.9.9", 8621)  # public: LAN peers stay out
+    p.swarm.connected = {o.addr: o for o in [*them, p]}
+    ask = bytes([GET_PEERS]) + struct.pack(">iibbb", 1, 50, 1, 1, 0)
+    p.on_message(ask)
+    assert p.sent == []  # its version isn't known yet: it may not read them
+    p.version = 3021100
+    p.on_message(ask)  # asked right after its handshake: answered
+    ((kind, payload),) = p.sent
+    p.on_message(ask)
+    assert len(p.sent) == 1  # asked again at once: no more often than every 15 s
+    assert kind == PEERS
+    assert [(h, port) for h, port, _ in pex_peers(payload)] == [
+        ("5.6.7.1", 8621),
+        ("5.6.7.2", 8622),
+    ]
+
+
 def test_nothing_is_written_to_a_peer_that_hung_up():
     written = []
     closing = [False]
