@@ -1,7 +1,8 @@
 # Configuración de aceclient. Se usa con: aceclient -c config.toml
 # (El mismo fichero con los comentarios en inglés: config.example.en.toml.)
-# Ninguna opción es obligatoria; estos son los valores por defecto. Los flags de
-# la línea de comandos mandan sobre el fichero.
+# Todas las opciones están comentadas con su valor por defecto: descomenta solo
+# las que quieras cambiar, así seguirás recibiendo los valores por defecto
+# nuevos al actualizar. Los flags de la línea de comandos mandan sobre el fichero.
 # El fichero se vuelve a leer cuando cambia: cada valor se aplica la próxima vez
 # que se usa (el próximo canal, la próxima ronda de trackers, la próxima
 # petición...) sin reiniciar, salvo server.port y server.bind, que necesitan
@@ -9,101 +10,100 @@
 
 [server]
 # puerto del servidor HTTP (como --http); 0: sin servidor
-port = 0
+# port = 0
 # 0.0.0.0 para aceptar conexiones de la LAN o de Docker
-bind = "127.0.0.1"
+# bind = "127.0.0.1"
 # responder 503 en el acto a los canales que no están en el índice de Ace
-require_listed = false
+# require_listed = false
 # segundos que un canal sigue descargando después de que se vaya su último
 # espectador
-idle_close = 30.0
+# idle_close = 30.0
 # IPs de los proxies inversos (SWAG, nginx, Caddy...) por los que llegan las
 # peticiones: de ellos se cree la IP del cliente (X-Forwarded-For) y si es
 # https (X-Forwarded-Proto). De cualquier otro se ignoran: cualquiera puede
 # mandar esas cabeceras.
-trusted_proxies = []
+# trusted_proxies = []
 
 [stream]
 # reproductor que se abre cuando la salida es un terminal (como --player); lee
 # el stream de su entrada estándar, normalmente con "-". "": el primero de mpv,
 # vlc y ffplay que esté instalado.
 # Por ejemplo "vlc --fullscreen -" o, en Windows, '"C:\Program Files\mpv\mpv.exe" -'
-player = ""
+# player = ""
 # a cuántos segundos por detrás de la pieza más nueva se empieza a reproducir:
 # el colchón con el que se aguantan las pausas del propio emisor. Una pausa
 # más corta que el colchón no cuenta como parón (docs/parones.md)
-start_behind = 30.0
+# start_behind = 30.0
 # si no llega vídeo en estos segundos desde que se abre, se abandona (503)
-start_deadline = 20.0
+# start_deadline = 20.0
 # si deja de llegar vídeo durante estos segundos, el canal está muerto
-dead_after = 60.0
+# dead_after = 60.0
 # segundos de vídeo que un espectador puede tener pendientes antes de que se le
 # corte (también se corta al que no lee nada durante dead_after segundos)
-viewer_backlog = 120.0
+# viewer_backlog = 120.0
 # quitar los tramos que el emisor vuelve a mandar: el reproductor sigue con lo
 # nuevo (si el emisor aún no lo ha mandado y el colchón no llega, espera en vez
 # de mostrar lo ya visto); false: pasarlos tal cual, solo anotarlos en el log
-skip_repeats = true
+# skip_repeats = true
 # las piezas que la fuente generó hace más de estos segundos (según su reloj y
 # el nuestro) no son directo y no se reproducen (0: sin límite, también permite
 # reproducir si solo hay peers en time shift). Se fía del reloj del emisor: el
 # que se midió iba a menos de 0,1 s del nuestro
-max_age = 600.0
+# max_age = 600.0
 
 [peers]
 # ["host:puerto", ...] que se prueban en todos los canales
-extra = []
+# extra = []
 # conexiones establecidas
-max_peers = 20
+# max_peers = 20
 
 [trackers]
 # URLs de trackers a los que se anuncia cada canal, además de los del propio
 # canal
-extra = []
+# extra = []
 
 [vpn]
 # dirección local desde la que sale todo el tráfico (peers, trackers,
 # resolución de content ids, índice de Ace), por ejemplo "10.2.0.2" para una
 # interfaz WireGuard; "" para la ruta por defecto. Ver docs/vpn.md.
-source = ""
+# source = ""
 # pedir a la VPN un puerto redirigido (NAT-PMP, ProtonVPN) y aceptar en él
 # peers entrantes, en `source`. Ver docs/vpn.md.
-port_forwarding = false
+# port_forwarding = false
 # la pasarela NAT-PMP de la VPN (ProtonVPN: 10.2.0.1)
-gateway = "10.2.0.1"
+# gateway = "10.2.0.1"
 # puerto local al que se redirigen los peers entrantes; 0: cualquiera libre. Uno
 # fijo permite que el firewall abra solo ese puerto en el túnel (ver
 # docs/vpn.md)
-listen_port = 0
+# listen_port = 0
 # conectar también con los peers a través de `source`; false: directamente
 # (solo los trackers, la resolución, el índice y los peers entrantes usan la
 # VPN)
-peers = true
+# peers = true
 
 [playlists]
 # true: solo los canales que están en el índice de canales en directo de Ace.
 # Desactivado por defecto: el índice deja fuera algunos canales en directo, y el
 # filtro los quitaría
-filter = false
+# filter = false
 # true: quita canales duplicados con el mismo infohash (dentro de cada lista y
 # entre listas, por orden alfabético del nombre de lista); funciona aunque
 # filter sea false
-deduplicate = false
+# deduplicate = false
 # fichero donde se guardan los ids resueltos entre reinicios; "" usa
-# $STATE_DIRECTORY (StateDirectory= de systemd) si existe, y si no, se
-# guardan solo en memoria
-cache_file = ""
+# infohashes.json en el directorio de estado ($STATE_DIRECTORY o el del usuario)
+# cache_file = ""
 # segundos entre los repasos de las listas en segundo plano
-refresh_every = 600.0
+# refresh_every = 600.0
 # descargar el fichero de transporte de cada id de las listas (no solo de los
-# canales que se abren), de uno en uno, y guardarlo en
-# $STATE_DIRECTORY/transports
-keep_transports = true
+# canales que se abren), de uno en uno, y guardarlo en transports/ del
+# directorio de estado
+# keep_transports = true
 
 # listas que no están en [playlists.sources]: una URL http(s) con {name} donde
 # va el nombre; /ace/playlist/canal.m3u descarga "http://127.0.0.1:10000/canal.m3u".
 # Solo se aceptan nombres de letras, dígitos, "_" y "-" (hasta 64)
-pattern = ""
+# pattern = ""
 
 # nombre = "URL o fichero de una M3U con canales de Ace"; cada una se sirve en
 # /ace/playlist/<nombre>.m3u solo con los canales que están en directo
@@ -112,43 +112,43 @@ pattern = ""
 
 [upload]
 # servir a otros peers las piezas que tenemos (así nos sirven mejor)
-enabled = true
+# enabled = true
 # segundos de las últimas piezas que se guardan para servir; memoria: esto por
 # el bitrate (30 s de un canal de 8 Mbit/s: 30 MB)
-keep = 30.0
+# keep = 30.0
 # peers que pueden descargar de nosotros a la vez
-slots = 4
+# slots = 4
 # KB/s para todos los canales juntos; 0: sin límite
-max_rate = 0.0
+# max_rate = 0.0
 
 [log]
 # warning, info o debug (-v / -vv mandan sobre esto)
-level = "warning"
+# level = "warning"
 # canales que se graban para depurar, todo lo que hacen: sus mensajes con cada
 # peer, las piezas, el vídeo que salió y su log, también las líneas de debug
 # (docs/parones.md). Content ids o su principio (como los muestra /status:
 # ["e8cd9088"]), o ["all"]; se lee al abrir un canal. Ocupa mucho disco: más o
 # menos el doble del bitrate del canal, durante record_minutes
-record = []
-# dónde: "" es una carpeta "records" en el directorio de estado (el del
-# servicio), o "aceclient-records" en el directorio actual si no lo hay
-record_dir = ""
+# record = []
+# dónde: "" es una carpeta "records" en el directorio de estado, o
+# "aceclient-records" en el directorio actual si está desactivado
+# record_dir = ""
 # cada grabación guarda sus últimos minutos; las partes más viejas se borran
 # sobre la marcha
-record_minutes = 10.0
+# record_minutes = 10.0
 
 [collect]
 # recoger datos de todos los canales de las listas, para aprender a distinguir
 # los vivos de los muertos sin el índice de Ace (docs/servidor.md). Solo en
 # modo servidor
-enabled = false
+# enabled = false
 # segundos entre scrapes: se pregunta a cada tracker cuántos peers tiene cada
 # canal, muchos canales por petición (solo cuentas)
-scrape_every = 1800.0
+# scrape_every = 1800.0
 # segundos que dura una ronda de sondas: cada canal por turno, repartidos por
 # igual, abierto como para un espectador hasta que da una pieza de vídeo, o
 # durante lo que esperaría un espectador (stream.start_deadline)
-every = 14400.0
-# el fichero SQLite: "" es collect.sqlite en el directorio de estado (el del
-# servicio), o aceclient-collect.sqlite en el directorio actual si no lo hay
-db = ""
+# every = 14400.0
+# el fichero SQLite: "" es collect.sqlite en el directorio de estado, o
+# aceclient-collect.sqlite en el directorio actual si está desactivado
+# db = ""

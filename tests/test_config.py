@@ -1,4 +1,5 @@
 import dataclasses
+import re
 import tomllib
 from pathlib import Path
 
@@ -8,10 +9,26 @@ from aceclient import config
 from aceclient.config import Settings, parse
 
 EXAMPLES = ["config.example.toml", "config.example.en.toml"]  # Spanish, English
+COMMENTED_KEY = re.compile(r"^#\s*([a-z][a-z0-9_]*\s*=\s*.+)$")
 
 
-def example(name):
-    return tomllib.loads((Path(__file__).parent.parent / name).read_text("utf-8"))
+def example(name, uncomment=True):
+    raw = (Path(__file__).parent.parent / name).read_text("utf-8")
+    if not uncomment:
+        return tomllib.loads(raw)
+    out, section = [], ""
+    for line in raw.splitlines():
+        s = line.strip()
+        if s.startswith("[") and s.endswith("]"):
+            section = s[1:-1]
+        elif section != "playlists.sources" and (m := COMMENTED_KEY.match(line)):
+            try:
+                tomllib.loads(m[1])
+                line = m[1]
+            except tomllib.TOMLDecodeError:
+                pass
+        out.append(line)
+    return tomllib.loads("\n".join(out))
 
 
 def keys(table):
@@ -21,14 +38,19 @@ def keys(table):
 
 @pytest.mark.parametrize("name", EXAMPLES)
 def test_example_config_is_every_default(name):
-    # a missing key would just be its default: each must be there, once
+    # copied as-is, every key stays commented out so users inherit future defaults
+    raw = example(name, uncomment=False)
+    assert keys(raw) == ["playlists.sources"]
+    assert parse(raw) == Settings()
+    # uncommented, every default in Settings appears once with its exact default
     every = [
         f"{s.name}.{k.name}"
         for s in dataclasses.fields(Settings)
         for k in dataclasses.fields(getattr(Settings(), s.name))
     ]
-    assert sorted(keys(example(name))) == sorted(every)
-    assert parse(example(name)) == Settings()
+    uncommented = example(name, uncomment=True)
+    assert sorted(keys(uncommented)) == sorted(every)
+    assert parse(uncommented) == Settings()
 
 
 def test_example_configs_go_in_the_same_order():
