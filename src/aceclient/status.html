@@ -110,7 +110,9 @@ table { border-collapse: separate; border-spacing: 0; font-size: 12px; line-heig
 th { color: var(--muted); font-weight: 500; text-align: left; position: sticky; top: 0;
   background: var(--card); z-index: 1; border-bottom: 1px solid var(--line); }
 th.addr { font-family: inherit; }
-td, th { padding: 3px 8px 3px 0; vertical-align: baseline; }
+/* top, not baseline: a baseline-aligned inline-grid (.both) pokes 1 px below the
+   last row, and that pixel is enough for a scrollbar on .peers */
+td, th { padding: 3px 8px 3px 0; vertical-align: top; }
 tbody tr:not(:first-child) td { border-top: 1px solid var(--line); }
 tr.gone { opacity: .5; }
 .num { text-align: right; white-space: nowrap; }
