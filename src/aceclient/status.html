@@ -87,7 +87,7 @@ h2 { font-size: 16px; font-weight: 600; margin: 0; min-width: 0; line-height: 1.
 .playing { color: var(--ok); } .stalled { color: var(--bad); }
 .starting, .buffering, .closed { color: var(--muted); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.sr { position: absolute; width: 1px; height: 1px; overflow: hidden;
+.sr { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden;
   clip-path: inset(50%); white-space: nowrap; }  /* for screen readers only */
 .facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
   gap: 6px 12px; margin: 10px 0 6px; }
@@ -104,12 +104,14 @@ h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 8px 0 2px; 
 .earlier:hover { color: var(--fg); }
 /* fixed widths (set by colWidths): what a cell says (a peer leaving, a figure
    growing a digit) never moves the columns; several tags wrap */
-.peers { overflow-x: auto; overflow-y: hidden; }
-table { border-collapse: collapse; font-size: 12px; width: 100%; table-layout: fixed; }
-th { color: var(--muted); font-weight: 500; text-align: left; }
+.peers { max-height: 20em; overflow-y: auto; }
+table { border-collapse: separate; border-spacing: 0; font-size: 12px; line-height: 18px;
+  width: 100%; table-layout: fixed; }
+th { color: var(--muted); font-weight: 500; text-align: left; position: sticky; top: 0;
+  background: var(--card); z-index: 1; border-bottom: 1px solid var(--line); }
 th.addr { font-family: inherit; }
 td, th { padding: 3px 8px 3px 0; vertical-align: baseline; }
-td { border-top: 1px solid var(--line); }
+tbody tr:not(:first-child) td { border-top: 1px solid var(--line); }
 tr.gone { opacity: .5; }
 .num { text-align: right; white-space: nowrap; }
 .both { display: inline-grid; }
@@ -120,7 +122,6 @@ tr.gone { opacity: .5; }
 /* narrow screens: each peer becomes a small block, figures labelled in a grid */
 @media (max-width: 960px) {
   table, tbody, tr, td { display: block; }
-  table { min-width: 0 !important; }
   thead { display: none; }
   tr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 8px;
     padding: 6px 0; border-top: 1px solid var(--line); }
@@ -246,7 +247,7 @@ function colWidths(cols) {
       .map((text, j) => j ? wide(td, cls, text) : wide(th, "", text))))));
   t.remove();
   const sum = need.reduce((a, w) => a + w, 0);
-  colWidthsDone = { share: need.map(w => w / sum * 100), minWidth: sum };
+  colWidthsDone = need.map(w => w / sum * 100);
   return colWidthsDone;
 }
 // a text in every language, stacked in one place and only the current one
@@ -328,6 +329,7 @@ function card(c) {
     delete gone[c.id];
     delete listed[c.id];
     delete scrolled[c.id];
+    if (cards[c.id]) cards[c.id].peers.scrollTop = 0;
   }
   const was = cards[c.id];
   const head = el("div", "head");
@@ -406,10 +408,11 @@ function card(c) {
 
   kids.push(el("h3", "", T("peers")));
   const peers = live ? rows(c) : [];
-  const slot = el("div", "peers");
+  const slot = was ? was.peers : el("div", "peers");
+  const peersTop = was ? slot.scrollTop : 0;
   kids.push(slot);
   if (!peers.length) {
-    slot.append(el("p", "empty", live ? T("noPeer") : DASH));
+    slot.replaceChildren(el("p", "empty", live ? T("noPeer") : DASH));
   } else {
     // [heading, class, value, reasonable widest value(s)] in the language of t;
     // units go in the heading, not in every cell
@@ -436,7 +439,7 @@ function card(c) {
     const thead = el("thead"), hr = el("tr");
     cols(null, T).forEach(([, cls], i) => {
       const th = el("th", cls === "tags" ? "" : cls);
-      th.style.width = widths.share[i] + "%";
+      th.style.width = widths[i] + "%";
       th.append(both(t => cols(null, t)[i][0]));
       // the tags have no heading to see (it would only take room), but one to hear
       if (cls === "tags") {
@@ -460,10 +463,10 @@ function card(c) {
       }
       tbody.append(r);
     }
-    t.style.minWidth = widths.minWidth + "px";
     t.append(thead, tbody);
-    slot.append(t);
+    slot.replaceChildren(t);
   }
+  if (was) slot.scrollTop = peersTop;
 
   kids.push(el("h3", "", T("events")));
   const ul = el("ul");
@@ -490,12 +493,12 @@ function card(c) {
     const box = el("section");
     body.append(...kids);
     box.append(head, body);
-    Object.assign(box, {head, body, events});
+    Object.assign(box, {head, body, peers: slot, events});
     return cards[c.id] = box;
   }
   was.head.replaceWith(head);
   was.head = head;
-  [...body.children].forEach((old, i) => old !== events && old.replaceWith(kids[i]));
+  [...body.children].forEach((old, i) => old !== events && old !== was.peers && old.replaceWith(kids[i]));
   return was;
 }
 
