@@ -256,7 +256,7 @@ def test_index_playlist_filters_and_deduplicates_last(monkeypatch):
         lambda: {
             ih_es: {
                 "infohash": ih_es,
-                "name": "M. LaLiga",
+                "name": "Sports One",
                 "availability": 1.0,
                 "bitrate": 800_000,
                 "country": ["es"],
@@ -265,7 +265,7 @@ def test_index_playlist_filters_and_deduplicates_last(monkeypatch):
             },
             ih_dup: {
                 "infohash": ih_dup,
-                "name": "DAZN LaLiga",
+                "name": "Sports Two",
                 "availability": 1.0,
                 "country": ["es"],
                 "language": ["spa"],
@@ -302,7 +302,7 @@ def test_index_playlist_filters_and_deduplicates_last(monkeypatch):
         )
         assert m3u.startswith("#EXTM3U\n")
         assert f"http://127.0.0.1:6878/ace/getstream?infohash={ih_es}" in m3u
-        assert 'group-title="sport",M. LaLiga' in m3u
+        assert 'group-title="sport",Sports One' in m3u
         assert ih_dup not in m3u  # deduplicated against z-list
         assert ih_ru not in m3u
         assert ih_low not in m3u

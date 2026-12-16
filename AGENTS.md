@@ -27,7 +27,7 @@ Peers, trackers, the `torrentstream` resolution servers, `.acelive` files, M3U l
 
 - Never block or loop on the event loop with their data. Bound every size and count they control.
 - A malformed input is a `ValueError` (or closes that one connection), never a crash and never a hang.
-- The HTTP server only accepts content ids: it must never open a URL or a local file on a client's behalf.
+- The HTTP server only accepts content ids and infohashes (40 hex characters): it must never open a URL or a local file on a client's behalf.
 - Outgoing traffic leaves from `vpn.source` when it is set, through `net.py`; nothing may bypass it.
 
 ## Evidence, not assumptions
