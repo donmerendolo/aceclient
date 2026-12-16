@@ -4,6 +4,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
 ### Añadido
 
 - `server.trusted_proxies`: las IPs de los proxies inversos (SWAG, nginx...) de los que se cree la IP real del cliente (`X-Forwarded-For`) para el log, y si la petición llegó por https (`X-Forwarded-Proto`) para las URLs que da la API de sesiones.
