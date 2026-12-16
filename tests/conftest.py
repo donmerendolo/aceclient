@@ -23,6 +23,7 @@ settings.load_profile("default")
 def fresh_resolver(monkeypatch):
     """Each test its own resolver and isolated state/warnings (no touching user disk)."""
     monkeypatch.setenv("STATE_DIRECTORY", "")
+    monkeypatch.delenv("CONFIGURATION_DIRECTORY", raising=False)
     monkeypatch.setattr(config, "warnings", [])
     monkeypatch.setattr(config, "reload_error", None)
     r = res.Resolver()

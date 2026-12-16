@@ -5,6 +5,7 @@ La imagen es `ghcr.io/donmerendolo/aceclient` (`:latest` o una versión, como `:
 ```bash
 docker run -d --name aceclient -p 127.0.0.1:6878:6878 \
   --read-only --cap-drop ALL --security-opt no-new-privileges \
+  -v ./config:/etc/aceclient:ro \
   -v aceclient-state:/var/lib/aceclient \
   ghcr.io/donmerendolo/aceclient
 # http://127.0.0.1:6878/ace/getstream?id=<content_id>
@@ -14,7 +15,7 @@ Así, sin VPN, todo el tráfico de aceclient sale por tu conexión de casa y tu 
 
 ## Configuración y estado
 
-- La configuración es opcional. Para usar un `config.toml`, móntalo y pásale `-c` junto con el resto de la orden: `-c /etc/aceclient/config.toml --http 6878 --bind 0.0.0.0`.
+- La configuración es opcional. Si la carpeta montada en `/etc/aceclient` tiene un `config.toml`, aceclient lo lee sin pasarle nada más: `-v ./config:/etc/aceclient:ro`. Monta la **carpeta**, no el fichero suelto: Docker fija un fichero montado al que había al arrancar, y muchos editores y herramientas guardan escribiendo uno nuevo encima, así que el contenedor no vería los cambios y aceclient no lo recargaría. Las claves obsoletas o un error al recargarlo salen en el log y arriba en `/status`.
 - `/var/lib/aceclient` guarda lo que aceclient aprende entre reinicios: los transport files, los ids ya resueltos y los peers buenos. Con un volumen con nombre no hay que hacer nada. Con una carpeta del host, tiene que ser del uid 10001: `sudo chown 10001:10001 carpeta`.
 - `docker logs aceclient` muestra el log, y la imagen comprueba su propia salud pidiendo `/status.json`.
 
@@ -46,9 +47,8 @@ services:
     image: ghcr.io/donmerendolo/aceclient:latest
     network_mode: service:gluetun
     depends_on: [gluetun]
-    command: [-c, /etc/aceclient/config.toml, --http, "6878", --bind, 0.0.0.0]
     volumes:
-      - ./config.toml:/etc/aceclient/config.toml:ro
+      - ./config:/etc/aceclient:ro  # la carpeta con config.toml, no el fichero
       - aceclient-state:/var/lib/aceclient
     read_only: true
     cap_drop: [ALL]
@@ -59,7 +59,7 @@ volumes:
   aceclient-state:
 ```
 
-Y en `config.toml`:
+Y en `config/config.toml`:
 
 ```toml
 [vpn]
@@ -72,7 +72,7 @@ listen_port = 8621         # el mismo que FIREWALL_VPN_INPUT_PORTS
 - La clave de WireGuard es la de una configuración generada en la web de Proton con **NAT-PMP (Port Forwarding)** activado (ver [VPN y servicio](vpn.md#peers-entrantes-por-la-vpn-port-forwarding-de-protonvpn)). Ponla en un fichero `.env` junto al `compose.yaml` (`WIREGUARD_PRIVATE_KEY=...`), con permisos `600`.
 - gluetun no deja salir nada a tu LAN. Si tus listas M3U están en otra máquina de la LAN, añade su red a gluetun: `FIREWALL_OUTBOUND_SUBNETS: 192.168.1.0/24`. `127.0.0.1` es el propio contenedor, no el host.
 - Dispatcharr llega a aceclient por el puerto publicado en gluetun. Si va en el mismo `compose.yaml` o en la misma red de Docker, usa `http://gluetun:6878` y no publiques el puerto.
-- Si tu VPN no es ProtonVPN, la [documentación de gluetun](https://github.com/qdm12/gluetun-wiki) dice qué variables usar. Sin port forwarding, quita `vpn.port_forwarding` y `vpn.gateway` del `config.toml`.
+- Si tu VPN no es ProtonVPN, la [documentación de gluetun](https://github.com/qdm12/gluetun-wiki) dice qué variables usar. Sin port forwarding, quita `vpn.port_forwarding` y `vpn.gateway` del `config/config.toml`.
 
 **Cuidado con los puertos publicados:** Docker los abre saltándose ufw. `-p 6878:6878` deja aceclient accesible desde cualquier red que llegue a la máquina, aunque ufw diga lo contrario. Publícalo siempre en una IP concreta (`127.0.0.1:6878:6878`, o la IP de la máquina en tu LAN).
 

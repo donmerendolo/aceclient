@@ -28,7 +28,7 @@ from .config import (
     Settings,
     apply,
     cfg,
-    default_config_path,
+    config_candidates,
     validate,
 )
 from .index import describe, live_index
@@ -227,9 +227,9 @@ def main():
     override = overrides(args)
     cfg_path = args.config
     auto_config = False
-    if not cfg_path and (default := default_config_path()) and os.path.isfile(default):
-        cfg_path = default
-        auto_config = True
+    if not cfg_path:
+        cfg_path = next((p for p in config_candidates() if os.path.isfile(p)), None)
+        auto_config = bool(cfg_path)
     config = ConfigFile(cfg_path, override) if cfg_path else None
     try:
         if config:

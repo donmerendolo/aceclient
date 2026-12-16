@@ -1,4 +1,5 @@
 import dataclasses
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -163,6 +164,22 @@ def test_default_state_and_config_paths_by_platform(monkeypatch, tmp_path):
         config.default_config_path().replace("\\", "/")
         == "/tmp/cfg/aceclient/config.toml"
     )
+
+
+def test_configuration_directory_comes_before_the_per_user_config(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "user"))
+    monkeypatch.setattr(config.os, "name", "posix")
+    monkeypatch.setattr(config.sys, "platform", "linux")
+    user = str(tmp_path / "user" / "aceclient" / "config.toml")
+    assert config.config_candidates() == [user]
+    # systemd joins several directories with os.pathsep: the first one counts
+    etc = tmp_path / "etc"
+    monkeypatch.setenv("CONFIGURATION_DIRECTORY", str(etc) + os.pathsep + "/other")
+    assert config.config_candidates() == [str(etc / "config.toml"), user]
+    monkeypatch.setenv("CONFIGURATION_DIRECTORY", "")
+    assert config.config_candidates() == [user]
 
 
 def test_config_warnings_track_removed_keys_and_reload_errors(monkeypatch, tmp_path):

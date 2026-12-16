@@ -14,6 +14,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - En `/status` y en el log del canal se marcan ahora también los nodos de soporte (`nt=3`) y de arranque (`nt=4`), igual que el emisor (`nt=2`).
 - `playlists.deduplicate`: elimina de las listas M3U las entradas duplicadas que apuntan al mismo `infohash` (dentro de cada lista y entre listas, por orden alfabético del nombre de lista), aunque `playlists.filter` esté desactivado. Además, al abrir un canal se suman los trackers de todos los `.acelive` guardados con el mismo `infohash`.
 - En `/status` aparece ahora un aviso arriba si el `config.toml` tiene claves retiradas/renombradas o si una recarga en caliente falla, para detectarlo sin mirar los logs del contenedor o servicio.
+- Si no se pasa `-c`, aceclient lee el `config.toml` de `$CONFIGURATION_DIRECTORY` (la de `ConfigurationDirectory=` de systemd) si existe. La imagen de Docker la pone en `/etc/aceclient`: basta montar ahí la carpeta con el `config.toml` (`-v ./config:/etc/aceclient:ro`), sin reescribir la orden con `-c`, `--http` y `--bind`.
 
 ### Cambiado
 
@@ -26,6 +27,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Corregido
 
+- En Docker, el ejemplo montaba el `config.toml` como fichero suelto, y entonces los cambios guardados con un editor o herramienta que escribe un fichero nuevo encima (`vim`, `sed -i`, `git`, `contrib/prune_config.py`...) no llegaban al contenedor y no se recargaban, sin ningún aviso. [Docker](docs/docker.md) monta ahora la carpeta.
 - Una grabación podía pararse a los pocos segundos de abrir el canal (`recording stopped: the disk can't keep up`) aunque el disco fuera de sobra para el directo: al abrir se descarga de golpe todo el colchón inicial, y lo que podía esperar al disco se quedaba corto para esa ráfaga.
 - El `out.ts` de las grabaciones empezaba con lo que había antes del primer fotograma clave, que ningún reproductor llega a ver. Ahora empieza donde empieza el reproductor.
 - Una repetición del emisor que empezaba antes del primer fotograma enviado (al abrir el canal justo en el trozo que reenvía) salía entera: se veía vídeo ya visto. Ahora se deja fuera desde el primer fotograma que coincide byte a byte con uno enviado.

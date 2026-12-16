@@ -96,8 +96,9 @@ class Playlists:
     # true: drop duplicate streams with the same infohash (within each list and
     # across lists, in alphabetical order by list name); works with filter = false
     deduplicate: bool = False
-    # where resolved ids are kept across restarts; "" uses $STATE_DIRECTORY (set by
-    # systemd's StateDirectory=) if there is one, else they live in memory only
+    # where resolved ids are kept across restarts; "" is infohashes.json in the
+    # state directory ($STATE_DIRECTORY or the per-user one), or memory only when
+    # disk state is disabled
     cache_file: str = ""
     refresh_every: float = (
         600.0  # seconds between passes over the lists in the background
@@ -184,9 +185,22 @@ def default_state_dir():
     return os.path.join(base, "aceclient")
 
 
+def config_candidates():
+    """The config.toml files tried, in order, when -c/--config is omitted: the
+    one in $CONFIGURATION_DIRECTORY (set by systemd's ConfigurationDirectory=,
+    and by the Docker image to /etc/aceclient), then the per-user one. The first
+    that exists is read; none is ever created."""
+    found = []
+    if conf := os.environ.get("CONFIGURATION_DIRECTORY", "").split(os.pathsep)[0]:
+        found.append(os.path.join(conf, "config.toml"))
+    if user := default_config_path():
+        found.append(user)
+    return found
+
+
 def default_config_path():
     """Per-user config.toml checked when -c/--config is omitted (read only if it
-    already exists; never created automatically, and never /etc/aceclient)."""
+    already exists; never created automatically)."""
     if os.name == "nt":
         base = os.environ.get("APPDATA")
         return os.path.join(base, "aceclient", "config.toml") if base else None

@@ -20,6 +20,7 @@ RUN rm -rf /usr/local/lib/python3.*/site-packages/pip* /usr/local/bin/pip* \
 COPY --from=build /opt/aceclient /opt/aceclient
 ENV PATH=/opt/aceclient/bin:$PATH \
     STATE_DIRECTORY=/var/lib/aceclient \
+    CONFIGURATION_DIRECTORY=/etc/aceclient \
     PYTHONUNBUFFERED=1
 USER aceclient
 VOLUME /var/lib/aceclient
