@@ -15,9 +15,10 @@ import urllib.parse
 from . import status
 from .channel import Channel
 from .config import cfg
+from .metadata import valid_infohash
 from .net import hostport
 from .pace import rate
-from .playlist import playlist
+from .playlist import index_playlist, playlist
 from .swarm import ChannelDead, Phase
 from .transport import CID_RE, content_id
 
@@ -208,8 +209,27 @@ class Server:
 
     async def playlist(self, r, method, url):
         name = url.path.removeprefix("/ace/playlist/").removesuffix(".m3u")
+        idx_name = cfg.playlists.index_name.removesuffix(".m3u")
         try:
-            body = await asyncio.to_thread(playlist, name)
+            if idx_name and name == idx_name and name not in cfg.playlists.sources:
+                base = (
+                    cfg.playlists.index_base_url.rstrip("/")
+                    if cfg.playlists.index_base_url
+                    else f"{r.scheme}://{r.host or f'127.0.0.1:{cfg.server.port}'}"
+                )
+                q = urllib.parse.parse_qs(url.query)
+                body = await asyncio.to_thread(
+                    index_playlist, base, q, deduplicate=cfg.playlists.deduplicate
+                )
+                if body is None:
+                    return await r.status(
+                        b"502 Bad Gateway",
+                        f"502, playlist {name}: Ace's index unavailable",
+                    )
+            else:
+                body = await asyncio.to_thread(playlist, name)
+        except ValueError as e:
+            return await r.status(b"400 Bad Request", f"400, playlist {name}: {e}")
         except urllib.error.HTTPError as e:
             if e.code == 404:  # a name the pattern made, and the source lacks
                 body = None
@@ -246,35 +266,44 @@ class Server:
         )
 
     async def getstream(self, r, url):
-        """/ace/getstream?id=<content_id>[&pid=...][&format=json]: a playback
-        session on that channel, opened if need be, given as a redirect to its
-        stream or, with format=json, as the engine's URLs for it."""
+        """/ace/getstream?id=<content_id>[&pid=...][&format=json] or
+        ?infohash=<infohash>: a playback session on that channel, opened if need
+        be, given as a redirect to its stream or, with format=json, as the
+        engine's URLs for it."""
         q = urllib.parse.parse_qs(url.query)
         as_json = q.get("format", [""])[0] == "json"
+        ih_given = (q.get("infohash") or [None])[0]
         given = (q.get("id") or q.get("content_id") or [None])[0] or (
             m.group(0) if (m := CID_RE.search(url.path)) else None
         )
         pid = q.get("pid", q.get("sid", [""]))[0]
-        if not given:
+        if not given and ih_given is None:
             if as_json:
                 return await r.json(None, "missing content descriptor")
             return await r.status(b"404 Not Found", "404, no content id in the URL")
-        # only content ids: anything else would be fetched or opened as a URL or a
-        # local file on behalf of whoever can reach this server
-        cid = r.cid = content_id(given)
-        if not cid or len(pid) > MAX_PID:
+        # only content ids or 40-hex infohashes: anything else would be fetched
+        # or opened as a URL or a local file on behalf of whoever can reach this server
+        if given:
+            key = content_id(given)
+            bad_what = f"not a content id: {given[:60]!r}"
+        else:
+            ih = valid_infohash(ih_given)
+            key = f"infohash:{ih}" if ih else None
+            bad_what = f"not an infohash: {ih_given[:60]!r}"
+        r.cid = key
+        if not key or len(pid) > MAX_PID:
             if as_json:
                 return await r.json(None, "failed to load content")
-            what = f"not a content id: {given[:60]!r}" if not cid else "pid too long"
+            what = bad_what if not key else "pid too long"
             return await r.status(b"400 Bad Request", f"400, {what}")
         try:
-            chan = await self.channel(cid)
+            chan = await self.channel(key)
         except Exception as e:  # noqa: BLE001 - reported to the HTTP client
             if as_json:
-                log.warning("cannot open %s: %s", cid, e)
+                log.warning("cannot open %s: %s", key, e)
                 return await r.json(None, "failed to load content")
-            return await cannot_open(r, cid, e)
-        s = self.session_for(cid, chan.t.infohash.hex(), pid)
+            return await cannot_open(r, key, e)
+        s = self.session_for(key, chan.t.infohash.hex(), pid)
         bind = f"[{cfg.server.bind}]" if ":" in cfg.server.bind else cfg.server.bind
         base = f"{r.scheme}://{r.host or f'{bind}:{cfg.server.port}'}/ace"
         where = f"{s.infohash}/{s.id}"

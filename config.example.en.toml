@@ -91,6 +91,13 @@
 # fetch the transport file of every id in the lists (not only of the channels
 # opened), one at a time, kept in transports/ of the state directory
 # keep_transports = true
+# name of the built-in M3U generated from Ace's public live index, served at
+# /ace/playlist/<index_name>.m3u ("" disables it); with deduplicate = true it
+# deduplicates last
+# index_name = "ace-index"
+# base URL for stream links in the index M3U ("" uses the request's Host, or
+# http://127.0.0.1:<port>)
+# index_base_url = ""
 
 # lists not in [playlists.sources]: an http(s) URL with {name} where the name
 # goes; /ace/playlist/canal.m3u fetches "http://127.0.0.1:10000/canal.m3u".
@@ -142,3 +149,6 @@
 # the SQLite file: "" is collect.sqlite in the state directory, or
 # aceclient-collect.sqlite in the current one when disk state is disabled
 # db = ""
+# true: also scrape and probe channels from Ace's public index not in your
+# lists (resolved via ut_metadata)
+# include_index = false

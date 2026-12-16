@@ -156,3 +156,18 @@ def test_probe_fetch_ignores_duplicate_chunks_and_heard_ignores_repeat_extend():
     h.take(msg(20, b"\x00" + bencode({b"nt": 2, b"v": 123})))
     h.take(msg(20, b"\x00" + bencode({b"nt": 1, b"v": 999})))  # repeated EXTEND
     assert h.handshake == {"nt": 2, "v": 123}
+
+
+def test_probe_targets_include_index_only_when_enabled(monkeypatch):
+    from aceclient import probe
+    from aceclient.config import cfg
+
+    ih = "d" * 40
+    monkeypatch.setattr(probe, "listed", list)
+    monkeypatch.setattr(probe, "live_index", lambda: {ih: {"infohash": ih}})
+
+    monkeypatch.setattr(cfg.collect, "include_index", False)
+    assert probe.probe_targets() == []
+
+    monkeypatch.setattr(cfg.collect, "include_index", True)
+    assert probe.probe_targets() == [(f"infohash:{ih}", ())]

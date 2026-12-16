@@ -15,12 +15,13 @@ from .collect import MAX_TEXT, row
 from .config import cfg
 from .index import live_index
 from .listen import swarms
+from .metadata import BOOTSTRAP_TRACKERS, infohash_of, resolve_infohash, valid_infohash
 from .net import hostport
 from .peer import Peer
 from .resolver import resolver
 from .swarm import ChannelDead, Swarm
 from .trackers import SCRAPE_BATCH, scrape
-from .transport import have_transport, load_source
+from .transport import ResolveFailed, have_transport, load_source
 from .wire import (
     BITFIELD,
     BROADCAST_V2,
@@ -278,13 +279,30 @@ async def probe(cid, trackers=None):
     """One channel, opened as for a viewer, until its first piece comes or it
     gets the verdict a viewer would."""
     collect.probing.set(True)
-    t = await asyncio.to_thread(load_source, cid)  # kept: no request (see collect)
+    start = time.monotonic()
+    if ih := infohash_of(cid):
+        if bytes.fromhex(ih) in swarms:
+            return
+        try:
+            t = await resolve_infohash(ih)
+        except (ResolveFailed, ValueError) as e:
+            row(
+                "verdicts",
+                time.time(),
+                ih,
+                round(time.monotonic() - start, 3),
+                str(e)[:MAX_TEXT],
+            )
+            return
+    else:
+        t = await asyncio.to_thread(load_source, cid)  # kept: no request (see collect)
     if t.infohash in swarms:  # open for a viewer: what it sees is kept already
         return
     collect.transport(t)
     if trackers:
         t.trackers = list(dict.fromkeys([*t.trackers, *trackers]))
-    sw, start = ProbeSwarm(t), time.monotonic()
+    sw = ProbeSwarm(t)
+    verdict = "got its piece"
     try:
         await sw.run()
     except ChannelDead as e:
@@ -321,7 +339,14 @@ def probe_targets():
         else:
             for url in t.trackers:
                 entry[1].setdefault(url, None)
-    return [(cid, tuple(urls)) for cid, urls in by_ih.values()]
+    targets = [(cid, tuple(urls)) for cid, urls in by_ih.values()]
+    if cfg.collect.include_index and (idx := live_index()):
+        for raw_ih in idx:
+            if (ih_hex := valid_infohash(raw_ih)) and bytes.fromhex(
+                ih_hex
+            ) not in by_ih:
+                targets.append((f"infohash:{ih_hex}", ()))
+    return targets
 
 
 async def run():
@@ -346,6 +371,15 @@ async def scrapes():
                 continue
             for url in t.all_trackers(cfg.trackers.extra):
                 by.setdefault(url, {})[t.infohash] = None
+        if cfg.collect.include_index and (idx := live_index()):
+            idx_trackers = list(
+                dict.fromkeys([*BOOTSTRAP_TRACKERS, *cfg.trackers.extra])
+            )
+            for raw_ih in idx:
+                if ih_hex := valid_infohash(raw_ih):
+                    ih_b = bytes.fromhex(ih_hex)
+                    for url in idx_trackers:
+                        by.setdefault(url, {})[ih_b] = None
         return by
 
     async def one(url, infohashes):
@@ -400,7 +434,11 @@ async def probes():
                 await asyncio.sleep(60)
                 continue
             # not before the lists are loaded: a round has the channels it starts with
-            targets = await asyncio.to_thread(probe_targets) if playlist.loaded else []
+            targets = (
+                await asyncio.to_thread(probe_targets)
+                if playlist.loaded or cfg.collect.include_index
+                else []
+            )
             if not targets:
                 await asyncio.sleep(60)
                 continue

@@ -542,3 +542,67 @@ def test_cancelling_serve_http_closes_active_streams_without_hanging(monkeypatch
         await writer.wait_closed()
 
     asyncio.run(run())
+
+
+def test_getstream_infohash_and_ace_index_playlist(monkeypatch):
+    from aceclient import playlist as pl
+
+    ih = "c" * 40
+    opened = []
+
+    async def fake_open(source, require_listed=False, open_one=None):
+        opened.append(source)
+        return SimpleNamespace(
+            t=SimpleNamespace(infohash=bytes.fromhex(ih)),
+            out=Output(),
+            task=asyncio.create_task(asyncio.sleep(0)),
+            record=SimpleNamespace(swarm=None),
+        )
+
+    monkeypatch.setattr(server.Channel, "open", staticmethod(fake_open))
+    monkeypatch.setattr(
+        pl,
+        "live_index",
+        lambda: {
+            ih: {
+                "infohash": ih,
+                "name": "Index Channel",
+                "availability": 1.0,
+                "country": ["es"],
+                "categories": ["sport"],
+            }
+        },
+    )
+    monkeypatch.setattr(cfg.server, "port", free_port())
+    monkeypatch.setattr(cfg.server, "bind", "127.0.0.1")
+
+    async def get(target, host="127.0.0.1:6878"):
+        r, w = await connect(cfg.server.port)
+        w.write(f"GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+        await w.drain()
+        data = await r.read()
+        w.close()
+        return data
+
+    async def main():
+        task = asyncio.create_task(server.serve_http())
+        try:
+            bad = await get("/ace/getstream?infohash=not-valid")
+            ok = await get(f"/ace/getstream?infohash={ih}&format=json")
+            m3u = await get(
+                "/ace/playlist/ace-index.m3u?country=es", host="tv.lan:6878"
+            )
+            bad_q = await get("/ace/playlist/ace-index.m3u?min_bitrate=nope")
+            return bad, ok, m3u, bad_q
+        finally:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await task
+
+    import contextlib
+
+    bad, ok, m3u, bad_q = asyncio.run(main())
+    assert bad.startswith(b"HTTP/1.1 400 Bad Request")
+    assert ok.startswith(b"HTTP/1.1 200 OK") and opened == [f"infohash:{ih}"]
+    assert b"http://tv.lan:6878/ace/getstream?infohash=" + ih.encode() in m3u
+    assert bad_q.startswith(b"HTTP/1.1 400 Bad Request")

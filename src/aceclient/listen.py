@@ -28,6 +28,7 @@ MAX_INCOMING_HANDSHAKES = 64  # incoming connections still handshaking
 NATPMP_PORT = 5351
 
 swarms = {}  # infohash -> Swarm, for routing incoming connections
+pending_metadata = {}  # infohash -> callback(reader, writer, addr, hs) for ut_metadata
 
 
 def natpmp(gateway, source, request, reply_len, what):
@@ -172,12 +173,15 @@ class Listener:
         if hs[1 : 1 + len(PROTOCOL)] != PROTOCOL:
             log.debug("incoming %s: not the Ace Stream protocol", addr)
             writer.close()
-        elif (swarm := swarms.get(hs[26:46])) is None:
+        elif (swarm := swarms.get(hs[26:46])) is not None:
+            if not swarm.peers.accept(reader, writer, hs):
+                log.debug("incoming %s: refused (already connected or full)", addr)
+                writer.close()
+        elif (on_meta := pending_metadata.get(hs[26:46])) is not None:
+            on_meta(reader, writer, addr, hs)
+        else:
             # peers keep trying channels we had open a while ago: routine, not news
             log.debug("incoming %s: for a channel we don't have open", addr)
-            writer.close()
-        elif not swarm.peers.accept(reader, writer, hs):
-            log.debug("incoming %s: refused (already connected or full)", addr)
             writer.close()
 
 

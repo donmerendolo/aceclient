@@ -290,6 +290,35 @@ class Resolver:
                         out.add(entry[0])
             return out
 
+    def all_list_infohashes(self):
+        """Infohashes present in any configured list (used so the built-in
+        ace-index list deduplicates last)."""
+        with self.lock:
+            out = set()
+            for name, ids in self.lists.items():
+                out.update(self.list_infohashes.get(name, ()))
+                for cid in ids:
+                    if (entry := self.infohashes.get(cid)) and entry[0]:
+                        out.add(entry[0])
+            return out
+
+    def transport_for_infohash(self, infohash_hex):
+        """Any kept transport file bytes whose infohash matches (local only)."""
+        with self.lock:
+            cids = sorted(
+                cid for cid, (ih, _) in self.infohashes.items() if ih == infohash_hex
+            )
+        for cid in cids:
+            if not have_transport(cid):
+                continue
+            try:
+                raw = transport_for(cid)
+                if Transport(raw).infohash.hex() == infohash_hex:
+                    return raw
+            except (ValueError, OSError):
+                continue
+        return None
+
     def trackers_for(self, infohash_hex):
         """Union of tracker URLs from all kept transport files sharing this
         infohash (local disk/memory only: never makes network requests)."""

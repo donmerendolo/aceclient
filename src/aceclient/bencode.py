@@ -19,7 +19,8 @@ MAX_DEPTH = 64  # container nesting depth at most
 MAX_ITEMS = 100_000  # decoded values at most (a 2 MB list of i0e holds ~600k)
 
 
-def bdecode(data):
+def bdecode_prefix(data):
+    """Decode one bencoded value from the start of `data`, returning (value, end)."""
     items = 0
 
     def dec(i, depth=0):
@@ -52,6 +53,10 @@ def bdecode(data):
     # any malformed input is a ValueError: lists nested past the limit, or a
     # list as a dict key, would otherwise raise something else
     try:
-        return dec(0)[0]
+        return dec(0)
     except (RecursionError, TypeError) as e:
         raise ValueError(f"malformed bencode: {e!r}") from e
+
+
+def bdecode(data):
+    return bdecode_prefix(data)[0]

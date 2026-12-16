@@ -99,6 +99,13 @@
 # canales que se abren), de uno en uno, y guardarlo en transports/ del
 # directorio de estado
 # keep_transports = true
+# nombre de la lista M3U generada con el índice público de Ace, servida en
+# /ace/playlist/<index_name>.m3u ("" la desactiva); con deduplicate = true
+# participa en último lugar
+# index_name = "ace-index"
+# URL base para los enlaces de la lista del índice ("" usa el Host de la
+# petición, o http://127.0.0.1:<puerto>)
+# index_base_url = ""
 
 # listas que no están en [playlists.sources]: una URL http(s) con {name} donde
 # va el nombre; /ace/playlist/canal.m3u descarga "http://127.0.0.1:10000/canal.m3u".
@@ -152,3 +159,6 @@
 # el fichero SQLite: "" es collect.sqlite en el directorio de estado, o
 # aceclient-collect.sqlite en el directorio actual si está desactivado
 # db = ""
+# true: incluir también en los scrapes y sondas los canales del índice público
+# de Ace que no están en tus listas (resueltos por ut_metadata)
+# include_index = false

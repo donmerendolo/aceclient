@@ -105,6 +105,12 @@ class Playlists:
     )
     # fetch the transport file of every listed id, not only of the channels opened
     keep_transports: bool = True
+    # built-in M3U built from Ace's public live index, served at
+    # /ace/playlist/<index_name>.m3u ("" disables it); deduplicates last
+    index_name: str = "ace-index"
+    # base URL for stream links in the index M3U ("" uses the request's host,
+    # or http://127.0.0.1:<port>)
+    index_base_url: str = ""
 
 
 @dataclass
@@ -137,6 +143,8 @@ class Collect:
     # for a viewer until it gives one piece or the viewer would be turned away
     every: float = 14400.0
     db: str = ""  # "": collect.sqlite in the state directory, else this file
+    # true: also scrape and probe channels from Ace's public index not in lists
+    include_index: bool = False
 
 
 @dataclass
@@ -420,6 +428,10 @@ def validate(s):
             "playlists.pattern must be an http(s) URL with {name} once, "
             "outside the host"
         )
+    if s.playlists.index_base_url and not s.playlists.index_base_url.startswith(
+        ("http://", "https://")
+    ):
+        raise ValueError("playlists.index_base_url must be an http(s) URL")
     c = s.collect
     if min(c.every, c.scrape_every) <= 0:
         raise ValueError("collect.every and scrape_every must be > 0")

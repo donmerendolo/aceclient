@@ -8,6 +8,7 @@ as they are.
 
 import asyncio
 import logging
+import math
 import re
 import threading
 
@@ -201,3 +202,97 @@ def playlist(name):
             deduplicate=cfg.playlists.deduplicate,
         )
     return text
+
+
+def _csv_set(query, key):
+    vals = set()
+    for raw in query.get(key, ()):
+        for part in raw.split(","):
+            if s := part.strip().lower():
+                vals.add(s)
+    return vals
+
+
+def _float_param(query, key):
+    raw = (query.get(key) or [""])[0].strip()
+    if not raw:
+        return None
+    try:
+        val = float(raw)
+    except ValueError as e:
+        raise ValueError(f"invalid {key}: {raw!r}") from e
+    if not math.isfinite(val) or val < 0:
+        raise ValueError(f"invalid {key}: {raw!r}")
+    return val
+
+
+def index_playlist(base_url, query=None, *, deduplicate=False):
+    """Build an M3U playlist from Ace's public live index, or None if unavailable.
+
+    Optional query filters (AND across parameters, OR across comma-separated
+    values): country, lang, category, min_availability, min_bitrate (declared
+    KB/s; note that many live channels omit bitrate and declared bitrates may
+    not match the real stream), and name (case-insensitive substring).
+    When deduplicate is True, infohashes already in any configured list are
+    dropped so this list always deduplicates last.
+    """
+    q = query or {}
+    countries = _csv_set(q, "country")
+    langs = _csv_set(q, "lang")
+    cats = _csv_set(q, "category")
+    min_avail = _float_param(q, "min_availability")
+    min_br = _float_param(q, "min_bitrate")
+    name_sub = (q.get("name") or [""])[0].strip().lower()
+
+    idx = live_index()
+    if idx is None:
+        return None
+    skip = resolver.all_list_infohashes() if deduplicate else set()
+    base = base_url.rstrip("/")
+
+    items = []
+    for ih, e in idx.items():
+        if not isinstance(e, dict):
+            continue
+        ih_low = ih.lower()
+        if ih_low in skip:
+            continue
+        if countries and not (
+            countries & {str(c).lower() for c in (e.get("country") or ())}
+        ):
+            continue
+        if langs and not (langs & {str(x).lower() for x in (e.get("language") or ())}):
+            continue
+        if cats and not (cats & {str(c).lower() for c in (e.get("categories") or ())}):
+            continue
+        avail = e.get("availability")
+        avail_v = float(avail) if isinstance(avail, int | float) else 0.0
+        if min_avail is not None and avail_v < min_avail:
+            continue
+        br = e.get("bitrate")
+        br_kb = float(br) / 1000.0 if isinstance(br, int | float) else 0.0
+        if min_br is not None and br_kb < min_br:
+            continue
+        raw_name = str(e.get("name") or ih_low).replace("\r", " ").replace("\n", " ")
+        clean_name = raw_name.strip() or ih_low
+        if name_sub and name_sub not in clean_name.lower():
+            continue
+        cat_list = e.get("categories")
+        group = (
+            str(cat_list[0]).replace('"', "").replace("\r", "").replace("\n", "")
+            if isinstance(cat_list, list) and cat_list
+            else ""
+        )
+        items.append((clean_name, group, ih_low))
+
+    items.sort(key=lambda x: (x[0].lower(), x[2]))
+    lines = ["#EXTM3U"]
+    seen = set()
+    for clean_name, group, ih_low in items:
+        if ih_low in seen:
+            continue
+        seen.add(ih_low)
+        attr = f' group-title="{group}"' if group else ""
+        lines.append(f"#EXTINF:-1{attr},{clean_name}")
+        lines.append(f"{base}/ace/getstream?infohash={ih_low}")
+    return "\n".join(lines) + "\n"

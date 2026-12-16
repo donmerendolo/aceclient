@@ -15,6 +15,9 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - `playlists.deduplicate`: elimina de las listas M3U las entradas duplicadas que apuntan al mismo `infohash` (dentro de cada lista y entre listas, por orden alfabético del nombre de lista), aunque `playlists.filter` esté desactivado. Además, al abrir un canal se suman los trackers de todos los `.acelive` guardados con el mismo `infohash`.
 - En `/status` aparece ahora un aviso arriba si el `config.toml` tiene claves retiradas/renombradas o si una recarga en caliente falla, para detectarlo sin mirar los logs del contenedor o servicio.
 - Si no se pasa `-c`, aceclient lee el `config.toml` de `$CONFIGURATION_DIRECTORY` (la de `ConfigurationDirectory=` de systemd) si existe. La imagen de Docker la pone en `/etc/aceclient`: basta montar ahí la carpeta con el `config.toml` (`-v ./config:/etc/aceclient:ro`), sin reescribir la orden con `-c`, `--http` y `--bind`.
+- Abrir canales directamente por `infohash` (`/ace/getstream?infohash=<hex>`, `aceclient infohash:<hex>` o `aceclient acestream:?infohash=<hex>`): resuelve el `.acelive` por P2P (`ut_metadata`) con verificación criptográfica del `infohash` y lo guarda en `transports/ih-<infohash>.acelive`.
+- Lista M3U integrada del índice público de Ace en `/ace/playlist/ace-index.m3u` (`playlists.index_name` y `playlists.index_base_url`), con filtros por query (`country`, `lang`, `category`, `min_availability`, `min_bitrate`, `name`) y deduplicación por `infohash` en último lugar.
+- `[collect] include_index = false`: opción para incluir también los canales del índice público de Ace que no están en tus listas en los scrapes y sondas.
 
 ### Cambiado
 

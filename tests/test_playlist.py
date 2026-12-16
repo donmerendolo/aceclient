@@ -236,3 +236,82 @@ def test_deduplicate_drops_same_infohash_within_and_across_lists_alphabetically(
     # list "a" still keeps ih_shared even after "b" ran (order is alphabetical, not fetch order)
     assert A in playlist.playlist("a")
     playlist.resolver.keep_lists({})
+
+
+def test_index_playlist_filters_and_deduplicates_last(monkeypatch):
+    import pytest
+
+    ih_es = "1" * 40
+    ih_dup = "2" * 40
+    ih_ru = "3" * 40
+    ih_low = "4" * 40
+    monkeypatch.setattr(
+        playlist,
+        "live_index",
+        lambda: {
+            ih_es: {
+                "infohash": ih_es,
+                "name": "M. LaLiga",
+                "availability": 1.0,
+                "bitrate": 800_000,
+                "country": ["es"],
+                "language": ["spa"],
+                "categories": ["sport"],
+            },
+            ih_dup: {
+                "infohash": ih_dup,
+                "name": "DAZN LaLiga",
+                "availability": 1.0,
+                "country": ["es"],
+                "language": ["spa"],
+                "categories": ["sport"],
+            },
+            ih_ru: {
+                "infohash": ih_ru,
+                "name": "Match TV",
+                "availability": 1.0,
+                "bitrate": 600_000,
+                "country": ["ru"],
+                "language": ["rus"],
+                "categories": ["sport"],
+            },
+            ih_low: {
+                "infohash": ih_low,
+                "name": "Low Avail ES",
+                "availability": 0.75,
+                "bitrate": 200_000,
+                "country": ["es"],
+                "language": ["spa"],
+                "categories": ["movies"],
+            },
+        },
+    )
+    # Mark ih_dup as already present in a configured list ("z-list" sorts after "ace-index",
+    # yet ace-index must still deduplicate LAST)
+    playlist.resolver.set_list("z-list", {}, {ih_dup})
+    try:
+        m3u = playlist.index_playlist(
+            "http://127.0.0.1:6878/",
+            {"country": ["es"], "min_availability": ["0.9"]},
+            deduplicate=True,
+        )
+        assert m3u.startswith("#EXTM3U\n")
+        assert f"http://127.0.0.1:6878/ace/getstream?infohash={ih_es}" in m3u
+        assert 'group-title="sport",M. LaLiga' in m3u
+        assert ih_dup not in m3u  # deduplicated against z-list
+        assert ih_ru not in m3u
+        assert ih_low not in m3u
+
+        # min_bitrate (in KB/s) and name substring
+        m3u_br = playlist.index_playlist(
+            "http://127.0.0.1:6878",
+            {"min_bitrate": ["500"], "name": ["match"]},
+        )
+        assert ih_ru in m3u_br and ih_es not in m3u_br
+
+        with pytest.raises(ValueError):
+            playlist.index_playlist(
+                "http://127.0.0.1:6878", {"min_availability": ["bad"]}
+            )
+    finally:
+        playlist.resolver.keep_lists({})

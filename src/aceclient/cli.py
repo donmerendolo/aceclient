@@ -171,8 +171,9 @@ def main():
     ap.add_argument(
         "source",
         nargs="?",
-        help="content id, acestream://id, .acelive path or URL "
-        "(omit with --http to serve any channel via /ace/getstream?id=...)",
+        help="content id, acestream://id, infohash:<hex>, acestream:?infohash=<hex>, "
+        ".acelive path or URL (omit with --http to serve any channel via "
+        "/ace/getstream?id=... or ?infohash=...)",
     )
     ap.add_argument(
         "-c",
