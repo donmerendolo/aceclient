@@ -3,8 +3,8 @@
 Pruebas de extremo a extremo de aceclient contra el engine oficial de Ace Stream, todo en esta máquina (`127.0.0.1`). Los tests (`tests/`) prueban las piezas por separado; esto prueba el conjunto contra un emisor real.
 
 ```bash
-lab/run.sh            # los cinco escenarios
-lab/run.sh plain      # o uno: plain, freeze, upload, full, repeat
+lab/run.sh            # los seis escenarios
+lab/run.sh plain      # o uno: plain, freeze, upload, full, repeat, remux
 ```
 
 Cada escenario termina con `PASS` o `FAIL`, y el script sale con 1 si falla alguno. Los registros y los vídeos quedan en `lab/work/<escenario>/` (ignorado por git).
@@ -18,6 +18,7 @@ Cada escenario termina con `PASS` o `FAIL`, y el script sale con 1 si falla algu
 | `upload` | Un cliente oficial pide el canal, pero el tracker le oculta el emisor: solo puede recibirlo a través de aceclient. | El cliente oficial recibe el vídeo íntegro (al menos 2 MB) y nunca contactó al emisor. |
 | `full` | El emisor solo admite un peer (`max_peers = 1`, por su interfaz HTTP local) y lo ocupa un cliente oficial. aceclient llega después. | El emisor le manda su lista de peers y `CLOSE` (`hung up (CLOSE), full: it passed on its peers`), y aceclient reproduce el vídeo íntegro a través del cliente oficial (al menos 1,5 MB). Es lo que hace un emisor lleno, con aceclient igual que con un cliente oficial (medido en los dos órdenes). |
 | `repeat` | El emisor recibe su fuente a ráfagas de 6 s y de vez en cuando le llegan otra vez, de golpe, los últimos 15-27 s, byte a byte, como al emisor de un canal real (`repeats.json`, sacado de dos grabaciones suyas). | aceclient salta las piezas de cada repetición sin descargarlas, ninguna pasa tal cual, y el vídeo que sale es el emitido sin repeticiones ni saltos (al menos 3 MB). |
+| `remux` | Como `repeat`, pero cada repetición llega remultiplexada con marcas de tiempo desplazadas o reiniciadas y distintos *continuity counters*, conservando el flujo elemental de vídeo (`repeats_remux.json`). | aceclient detecta las repeticiones por hash del flujo elemental, salta sus piezas, marca la discontinuidad MPEG-TS y saca el vídeo sin repeticiones ni saltos (al menos 3 MB). |
 
 ## Cómo funciona
 
@@ -35,6 +36,6 @@ Cada escenario termina con `PASS` o `FAIL`, y el script sale con 1 si falla algu
 | `ENGINE_URL` | el engine 3.2.11 para Ubuntu 22.04 de `download.acestream.media` |
 | `ENGINE_SHA256` | `9b6bbd76a55e5a434641afae3b9cf8e6154ce1cf392152ec3aed5ac265432b2e` |
 
-Necesita `uv`, `curl`, `python3`, `sha256sum`, `tar` y `setsid`, y los puertos 8090, 8097, 8098, 7764, 8621, 6878 y 62062 libres en `127.0.0.1`, y los mismos más 100, 200, 300 y 400 (cada escenario usa los suyos). Los escenarios corren a la vez, así que tarda lo que el más largo, unos 3 minutos; la salida de cada uno sale cuando acaba. Varios miden tiempos (`freeze` espera un parón concreto), así que en una máquina pequeña la carga podría hacer fallar alguno: `LAB_SERIAL=1 lab/run.sh` los pasa uno tras otro, como antes, en unos 10 minutos. La primera vez, además, descarga el engine (77 MB) y los paquetes de Python que necesita.
+Necesita `uv`, `curl`, `python3`, `sha256sum`, `tar` y `setsid`, y los puertos 8090, 8097, 8098, 7764, 8621, 6878 y 62062 libres en `127.0.0.1`, y los mismos más 100, 200, 300, 400 y 500 (cada escenario usa los suyos). Los escenarios corren a la vez, así que tarda lo que el más largo, unos 3 minutos; la salida de cada uno sale cuando acaba. Varios miden tiempos (`freeze` espera un parón concreto), así que en una máquina pequeña la carga podría hacer fallar alguno: `LAB_SERIAL=1 lab/run.sh` los pasa uno tras otro, como antes, en unos 10 minutos. La primera vez, además, descarga el engine (77 MB) y los paquetes de Python que necesita.
 
 Ejecuta el engine oficial: hazlo en una máquina de pruebas, no donde corre tu aceclient de verdad. Nada de esto lo usa `contrib/update.sh`.

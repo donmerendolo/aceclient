@@ -2,7 +2,7 @@
 # The lab: aceclient against the official Ace Stream engine, all on this machine
 # (127.0.0.1), with a test stream that is checked byte for byte at the end.
 #
-#   lab/run.sh [plain|freeze|upload|full|repeat|all]      (default: all)
+#   lab/run.sh [plain|freeze|upload|full|repeat|remux|all]  (default: all)
 #
 #   plain   the official engine broadcasts; aceclient plays it for 60 s
 #   freeze  the same, with the emitter frozen 22 s halfway (SIGSTOP): a stall
@@ -15,6 +15,9 @@
 #   repeat  the stream in bursts, re-sending stretches of it as a real emitter
 #           does (repeats.json): the repeats skipped, never downloaded, and the
 #           video going on without them
+#   remux   like repeat, but each repeat is remuxed with shifted PTS/DTS and
+#           changed continuity counters (repeats_remux.json): caught by video
+#           ES hash, pieces skipped, discontinuity marked, no repeated video
 #
 # The engine is downloaded from Ace's site once and checked against its
 # SHA-256 (it is not ours to ship in this repository). It runs with a Python
@@ -129,7 +132,7 @@ main()" "$@" "$ACELIVE" -o "$out" -v >"$RUN/aceclient.log" 2>&1)
 
 # check a TS file against the test stream: at least MIN bytes, none off, no jump
 verify() {
-	python3 "$HERE/tsgen.py" check "$1" "$2"
+	python3 "$HERE/tsgen.py" check "$@"
 }
 
 clean_log() {  # nothing went wrong inside aceclient
@@ -212,6 +215,18 @@ scenario_repeat() {
 	verify "$RUN/out.ts" 3000000 && clean_log
 }
 
+scenario_remux() {
+	PROFILE=$HERE/repeats_remux.json start_emitter || return 1
+	printf '[log]\nrecord = ["all"]\nrecord_dir = "%s"\nrecord_minutes = 5.0\n' "$RUN/rec" >"$RUN/aceclient.toml"
+	aceclient 160 "$RUN/out.ts" -c "$RUN/aceclient.toml"
+	grep "re-sent\|skipping pieces" "$RUN/aceclient.log" | cut -c1-200
+	if grep -q "passed on" "$RUN/aceclient.log" || ! grep -q "skipping pieces" "$RUN/aceclient.log"; then
+		say "a remux repeat went out, or none was skipped: see $RUN/aceclient.log"
+		return 1
+	fi
+	verify --remux "$RUN/out.ts" 3000000 && clean_log
+}
+
 scenario_full() {
 	start_emitter || return 1
 	# room for one peer, taken by an official client: aceclient, coming next,
@@ -251,9 +266,9 @@ run() {
 
 what=${1:-all}
 case "$what" in
-plain | freeze | upload | full | repeat) list=("$what") ;;
-all) list=(plain freeze upload full repeat) ;;
-*) sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+plain | freeze | upload | full | repeat | remux) list=("$what") ;;
+all) list=(plain freeze upload full repeat remux) ;;
+*) sed -n '2,23p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
 
 fetch_engine

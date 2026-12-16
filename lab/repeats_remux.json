@@ -1,0 +1,10 @@
+{
+  "about": "Remuxed repeats (same coded video elementary stream, shifted PTS/DTS and changed continuity counters, as seen in recording 20261213-150116): segments of 6 s, with repeats re-sent at once on a shifted or reset clock.",
+  "segment": 6.0,
+  "steps": [
+    ["live", 36], ["remux", 24.0, -30.0],
+    ["live", 24], ["remux", 20.0, 2.0],
+    ["live", 30], ["remux", 15.0, -50.0],
+    ["live", 30]
+  ]
+}
