@@ -41,10 +41,10 @@ STALL_SKIP = 6.0  # a piece nobody has is skipped after this long
 STATUS_EVERY = 30.0  # seconds between a channel's status lines (info)
 NO_PEERS_ROUNDS = 1  # tracker rounds after which, with no peer ever, give up
 
-# startup buffer calibration (percentage of stream.start_behind: 2/3..1.5 gives
-# 20..45 s for the default 30 s cushion)
-START_MIN_RATIO = 2 / 3
-START_MAX_RATIO = 1.5
+# startup buffer calibration (percentage of stream.start_behind: 4/5..6/5 gives
+# 24..36 s for the default 30 s cushion, 8..12 s for 10 s)
+START_MIN_RATIO = 4 / 5
+START_MAX_RATIO = 6 / 5
 # retarget immediately if the live-edge probe differs from the estimate by >1.8x
 PROBE_RETARGET_RATIO = 1.8
 # 2-piece DTS span rate must fall within this band of the endpoint piece
@@ -717,6 +717,7 @@ class Swarm:
         lo, hi = target * START_MIN_RATIO, target * START_MAX_RATIO
         if (
             lo <= est_buf <= hi
+            or abs(est_buf - target) <= rate / 2
             or st.hops >= MAX_START_HOPS
             or (est_buf < lo and a <= oldest)
         ):

@@ -575,7 +575,7 @@ def test_startup_calibration_moves_forward_when_declared_bitrate_is_too_high(
     assert 1069 not in p.pending
     assert kept == []  # intermediate 1-piece retarget does not report "first" yet
 
-    # retargeted start arrives -> 2-piece span confirms 30 s (in 20..45 s) -> emits!
+    # retargeted start arrives -> 2-piece span confirms 30 s (in 24..36 s) -> emits!
     _deliver(s, 1093, _video_piece(1093 * 5.0, 5.0))
     s.schedule()
     assert s.phase is Phase.PLAYING and len(out) == 1
@@ -646,7 +646,7 @@ def test_startup_calibration_drops_probe_immediately_on_audio_only():
 
 def test_startup_calibration_buffer_matches_newest_minus_behind_for_slow_pieces():
     # 16 s/piece with target 30 s: 2 pieces behind (1097..1098 = 32 s) must land
-    # directly inside 20..45 s without off-by-one overshoot
+    # directly inside 24..36 s without off-by-one overshoot
     s, _, out = _calibrating_swarm(16.0, range(1000, 1100))
     s.schedule()
     assert s.pieces.next == 1097 and s.startup.probe == 1098
@@ -658,13 +658,13 @@ def test_startup_calibration_buffer_matches_newest_minus_behind_for_slow_pieces(
 
 
 def test_startup_calibration_scales_band_proportionally_to_start_behind(monkeypatch):
-    # target 15 s -> band is 10..22.5 s; a 25 s landing must hop forward
+    # target 15 s -> band is 12..18 s; a 26 s landing must hop forward
     monkeypatch.setattr(cfg.stream, "start_behind", 15.0)
     s, _, out = _calibrating_swarm(0.6, range(1000, 1100))
     s.schedule()
     assert s.pieces.next == 1074  # 25 pieces back
 
-    # real is 1.0 s/piece -> 26 s buffer > 22.5 s -> hops to 1099 - 15 = 1084
+    # real is 1.0 s/piece -> 26 s buffer > 18 s -> hops to 1099 - 15 = 1084
     _deliver(s, 1074, _video_piece(1074.0, 1.0))
     _deliver(s, 1098, _video_piece(1098.0, 1.0))
     s.schedule()
@@ -673,6 +673,27 @@ def test_startup_calibration_scales_band_proportionally_to_start_behind(monkeypa
     _deliver(s, 1084, _video_piece(1084.0, 1.0))
     s.schedule()
     assert s.phase is Phase.PLAYING and s.start_piece == 1084 and len(out) == 1
+
+
+def test_startup_calibration_tight_band_and_closest_piece_tolerance(monkeypatch):
+    # 1. With target 30 s (band 24..36 s), 45 s behind (like 030127) now hops to 30 s
+    s, _, out = _calibrating_swarm(0.75, range(1000, 1100))
+    s.schedule()
+    assert s.pieces.next == 1059  # 40 pieces back
+    _deliver(s, 1059, _video_piece(1059 * 1.12, 1.12))
+    _deliver(s, 1098, _video_piece(1098 * 1.12, 1.12))
+    s.schedule()
+    assert s.phase is Phase.BUFFERING and s.pieces.next == 1072 and not out
+
+    # 2. On coarse pieces (7 s/piece) with target 10 s (band 8..12 s), 1 piece
+    # (7 s) is already within rate/2 (3.5 s) of 10 s -> emits without hopping
+    monkeypatch.setattr(cfg.stream, "start_behind", 10.0)
+    s2, _, out2 = _calibrating_swarm(7.0, range(1000, 1100))
+    s2.schedule()
+    assert s2.pieces.next == 1098  # 1 piece back (newest=1099)
+    _deliver(s2, 1098, _video_piece(1098 * 7.0, 7.0, step=0.08))
+    s2.schedule()
+    assert s2.phase is Phase.PLAYING and s2.start_piece == 1098 and len(out2) == 1
 
 
 def test_startup_calibration_uses_remembered_pace_and_corrects_on_shift(
