@@ -725,6 +725,27 @@ def test_startup_calibration_falls_back_on_timeout_or_no_video_dts():
     assert s.phase is Phase.PLAYING and s.startup is None and len(out) == 1
 
 
+def test_startup_calibration_steps_past_start_piece_with_internal_jump():
+    # Regression for 20261216-025714: if the candidate start piece itself
+    # contains an internal backward DTS jump (cut of an emitter repeat), step
+    # to a + 1 instead of opening right before the discontinuity.
+    s, _, out = _calibrating_swarm(2.0, range(1000, 1100))
+    s.schedule()
+    assert s.pieces.next == 1084 and s.startup.probe == 1098
+
+    # piece 1084 jumps backwards -23 s mid-piece (jmps=1); probe 1098 is clean
+    cut_piece = _video_piece(592.0, 1.0) + _video_piece(570.0, 1.0)
+    _deliver(s, 1084, cut_piece)
+    _deliver(s, 1098, _video_piece(596.0, 2.0))
+    s.schedule()
+    assert s.phase is Phase.BUFFERING and s.pieces.next == 1085 and not out
+
+    # clean piece 1085 arrives -> starts cleanly at 1085 without the cut
+    _deliver(s, 1085, _video_piece(571.0, 2.0))
+    s.schedule()
+    assert s.phase is Phase.PLAYING and s.start_piece == 1085 and len(out) == 1
+
+
 def test_slow_channel_scales_stall_skip_and_resync_with_piece_secs():
     s, p, _ = playing_swarm(range(1000, 1100))
     s.pace.piece_secs = 9.0  # slow channel: 9 s/piece -> skip >13.5s, resync >27s

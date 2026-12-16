@@ -537,6 +537,7 @@ class Swarm:
         self.upload.drop()
         self.pace.reset()
         self.pieces.next = None
+        self.pieces.urgent = None
         self.jumped = self.written > 0  # the new start won't follow what went out
 
     def not_live(self, peers):
@@ -719,6 +720,24 @@ class Swarm:
             or st.hops >= MAX_START_HOPS
             or (est_buf < lo and a <= oldest)
         ):
+            # avoid opening directly on a piece containing an internal timestamp
+            # jump (e.g. the cut of an emitter repeat): step to the clean piece
+            # right after it while hops remain
+            if va and info_a[4] > 0 and st.hops < MAX_START_HOPS and a + 1 < newest:
+                log.info(
+                    "%s: start piece %d has an internal timestamp jump: "
+                    "moving start %d -> %d",
+                    self.t.content_id[:8],
+                    a,
+                    a,
+                    a + 1,
+                )
+                self._move_start(a + 1)
+                self.pace.set_dts(rate)
+                st.hops += 1
+                if a + 1 in self.pieces.done:
+                    self._place_start(peers, newest, now)
+                return
             if (
                 st.hops
                 or abs(rate - self.pace.declared) / max(self.pace.declared, 0.05) > 0.25
