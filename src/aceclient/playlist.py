@@ -11,6 +11,7 @@ import logging
 import math
 import re
 import threading
+import urllib.error
 
 from . import collect
 from .config import cfg
@@ -186,7 +187,16 @@ def playlist(name):
     source = source_of(name)
     if source is None:
         return None
-    text = read_source(source)
+    try:
+        text = read_source(source)
+    except urllib.error.HTTPError as e:
+        if e.code == 404 and name not in cfg.playlists.sources:
+            # a name the pattern made that the source no longer has (renamed):
+            # kept, it would go on deduplicating the lists after it, for ever
+            with _patterned_lock:
+                patterned.discard(name)
+            resolver.drop_list(name)
+        raise
     collect.playlist(name, text)
     if name not in cfg.playlists.sources:  # through the pattern, and it exists
         with _patterned_lock:

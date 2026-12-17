@@ -8,6 +8,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - `contrib/same_stream.py`: qué entradas de tus listas son el mismo stream, por tener el mismo content id o el mismo infohash ([servidor](docs/servidor.md)).
 
+### Corregido
+
+- Una lista pedida con `playlists.pattern` que se renombraba en su origen seguía contando, con el nombre viejo, para quitar repetidos de las demás hasta reiniciar aceclient: si al renombrarla cambiaba de sitio en el orden, sus canales desaparecían de todas las listas, también de la suya con el nombre nuevo. Ahora, cuando el origen contesta 404 por ese nombre, se olvida.
+
 ## [0.7.0] - 2026-12-16
 
 ### Añadido

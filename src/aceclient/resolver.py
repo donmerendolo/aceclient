@@ -359,8 +359,13 @@ class Resolver:
         """Forget the lists no longer configured."""
         with self.lock:
             for name in [n for n in self.lists if n not in names]:
-                del self.lists[name]
-                self.list_infohashes.pop(name, None)
+                self.drop_list(name)
+
+    def drop_list(self, name):
+        """Forget a list: its ids no longer count as listed, nor deduplicate others."""
+        with self.lock:
+            self.lists.pop(name, None)
+            self.list_infohashes.pop(name, None)
 
     def listed(self):
         """Every content id in the lists (a copy: safe to go through)."""

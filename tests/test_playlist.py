@@ -320,3 +320,34 @@ def test_index_playlist_filters_and_deduplicates_last(monkeypatch):
             )
     finally:
         playlist.resolver.keep_lists({})
+
+
+def test_a_patterned_list_the_source_no_longer_has_stops_deduplicating(monkeypatch):
+    import urllib.error
+
+    from aceclient.config import cfg
+
+    monkeypatch.setattr(cfg.playlists, "pattern", "http://127.0.0.1:10000/{name}.m3u")
+    monkeypatch.setattr(cfg.playlists, "filter", False)
+    monkeypatch.setattr(cfg.playlists, "deduplicate", True)
+    monkeypatch.setattr(playlist, "patterned", set())
+    monkeypatch.setattr(playlist.resolver, "lists", {})
+    monkeypatch.setattr(playlist.resolver, "list_infohashes", {})
+    monkeypatch.setattr(playlist.resolver, "infohash_of", {A: "1" * 40}.get)
+    one = f"#EXTM3U\n#EXTINF:-1,Same\nacestream://{A}\n"
+    served = {"01-old": one, "02-new": one}
+
+    def get(url, *a, **k):
+        name = url.rsplit("/", 1)[1].removesuffix(".m3u")
+        if name not in served:
+            raise urllib.error.HTTPError(url, 404, "Not Found", None, None)
+        return served[name].encode()
+
+    monkeypatch.setattr(playlist, "http_get", get)
+    playlist.playlist("01-old")
+    assert A not in playlist.playlist("02-new")  # the earlier list has it
+    del served["01-old"]  # renamed at the source
+    with pytest.raises(urllib.error.HTTPError):
+        playlist.playlist("01-old")
+    assert "01-old" not in playlist.patterned
+    assert A in playlist.playlist("02-new")
