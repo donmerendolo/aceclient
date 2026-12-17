@@ -233,11 +233,6 @@ class Swarm:
         self.written = 0  # bytes of video written out
         self.held = None  # why the video is held back (not live), or None
         self.made_out = None  # when the source made the last piece that went out
-        # when the source made each piece got and not yet out: pace.made keeps
-        # only the last minute of the source's clock, so with a source that makes
-        # a piece now and then, an old piece's stamp would be gone before max_age
-        # looked at it, and hours-old video went out
-        self.made = {}
         self.stats_at, self.stats_from = self.opened_at, (None, 0)  # (edge, written)
         self._schedule_handle = None
 
@@ -376,8 +371,6 @@ class Swarm:
             return
         if self.recorder:
             self.recorder.piece(idx, ts, piece)
-        if math.isfinite(ts):
-            self.made[idx] = ts
         self.upload.keep(idx, piece, ts)
         info = piece_duration(piece[: self.t.content_len])
         if (st := self.startup) is not None and not st.ready:
@@ -539,7 +532,6 @@ class Swarm:
                 p.forget(i)
         self.pieces.chunks.clear()
         self.pieces.done.clear()
-        self.made.clear()
         self.pieces.extra.clear()
         self.startup = None
         self.landing = self.skip_to = None
@@ -556,7 +548,12 @@ class Swarm:
         stream.max_age = 0 disables both checks."""
         if not cfg.stream.max_age:
             return None
-        made = self.made.get(self.pieces.next)
+        # the newest stamp seen, not the stamp of this piece: stamps aren't
+        # signed, and a peer can't make the newest one older by lying (nor newer
+        # by more than pace.note allows). A source making a piece now and then
+        # has pieces hours apart in the window, and this piece's own stamp would
+        # be gone from pace.made, but the newest is always there
+        made = max(self.pace.made.values(), default=None)
         age = time.time() - made if made is not None else None
         old = age is not None and age > cfg.stream.max_age
         why = []
@@ -811,8 +808,7 @@ class Swarm:
                 self.hold(why)
                 break
             self.hold(None)
-            self.made_out = self.made.get(self.pieces.next)
-            self.made = {i: t for i, t in self.made.items() if i > self.pieces.next}
+            self.made_out = self.pace.made.get(self.pieces.next)
             self.stalls.emitted(now, newest)  # ends a stall: back to PLAYING
             if self.phase is Phase.BUFFERING:
                 self.startup = None
@@ -1007,7 +1003,7 @@ class Swarm:
         secs, wall = self.pace.secs(), time.time()
         made = self.made_out
         if made is None and self.pieces.next is not None:
-            made = self.made.get(self.pieces.next)
+            made = self.pace.made.get(self.pieces.next)
         stall = self.stalls.current
         behind = None
         if self.newest is not None and self.pieces.next is not None:
