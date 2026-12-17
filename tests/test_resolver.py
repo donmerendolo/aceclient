@@ -388,3 +388,18 @@ def test_trackers_for_merges_kept_transports_sharing_an_infohash(monkeypatch):
     monkeypatch.setattr(res, "transport_for", lambda cid: cid)
     monkeypatch.setattr(res, "Transport", lambda cid: fake_files[cid])
     assert r.trackers_for(ih) == ["udp://t1:1", "udp://t2:1", "udp://t3:1"]
+
+
+def test_which_lists_have_an_infohash_follows_each_list_as_last_read():
+    r = res.Resolver()
+    r.set_list("a", {}, {"1" * 40, "2" * 40})
+    r.set_list("c", {}, {"1" * 40})
+    assert r.in_earlier_list("1" * 40, "b")
+    assert not r.in_earlier_list("1" * 40, "a")  # not before itself
+    r.set_list_infohashes("a", {"2" * 40})  # read again: "1" is gone from it
+    assert not r.in_earlier_list("1" * 40, "b")
+    assert r.in_earlier_list("1" * 40, "d")
+    r.drop_list("c")
+    assert r.all_list_infohashes() == {"2" * 40}
+    r.keep_lists([])
+    assert r.in_lists == {} and r.list_infohashes == {}

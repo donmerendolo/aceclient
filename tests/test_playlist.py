@@ -333,6 +333,7 @@ def test_a_patterned_list_the_source_no_longer_has_stops_deduplicating(monkeypat
     monkeypatch.setattr(playlist, "patterned", set())
     monkeypatch.setattr(playlist.resolver, "lists", {})
     monkeypatch.setattr(playlist.resolver, "list_infohashes", {})
+    monkeypatch.setattr(playlist.resolver, "in_lists", {})
     monkeypatch.setattr(playlist.resolver, "infohash_of", {A: "1" * 40}.get)
     one = f"#EXTM3U\n#EXTINF:-1,Same\nacestream://{A}\n"
     served = {"01-old": one, "02-new": one}

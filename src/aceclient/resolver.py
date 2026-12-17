@@ -61,6 +61,7 @@ class Resolver:
         # replaced whole, so ids taken out of a list are gone from here too
         self.lists = {}
         self.list_infohashes = {}  # list name -> set of infohash hexes in it
+        self.in_lists = {}  # the same the other way: infohash -> names of its lists
         # content ids no server knew, or that aren't a live stream: id -> [times
         # in a row, Unix time to ask again]. Kept in a file next to the cache, so
         # a restart doesn't ask about all of them again
@@ -266,41 +267,38 @@ class Resolver:
         infohashes it carries."""
         with self.lock:
             self.lists[name] = ids
-            if infohashes is not None:
-                self.list_infohashes[name] = set(infohashes)
-            else:
-                self.list_infohashes.pop(name, None)
+            self._set_infohashes(name, infohashes)
 
     def set_list_infohashes(self, name, infohashes):
         """Record the resolved infohashes of a tracked list, for deduplication."""
         with self.lock:
             if name in self.lists:
-                self.list_infohashes[name] = set(infohashes)
+                self._set_infohashes(name, infohashes)
 
-    def earlier_infohashes(self, name):
-        """Infohashes present in lists alphabetically before `name`."""
+    def _set_infohashes(self, name, infohashes):
+        """A list's infohashes (None: none known), in both directions. Under the
+        lock; costs the size of the list, whatever the number of lists."""
+        for ih in self.list_infohashes.pop(name, ()):
+            names = self.in_lists[ih]
+            names.discard(name)
+            if not names:
+                del self.in_lists[ih]
+        if infohashes is not None:
+            self.list_infohashes[name] = set(infohashes)
+            for ih in self.list_infohashes[name]:
+                self.in_lists.setdefault(ih, set()).add(name)
+
+    def in_earlier_list(self, infohash, name):
+        """Whether a list alphabetically before `name` has this infohash, as
+        that list was last read."""
         with self.lock:
-            out = set()
-            for other, ids in self.lists.items():
-                if other >= name:
-                    continue
-                out.update(self.list_infohashes.get(other, ()))
-                for cid in ids:
-                    if (entry := self.infohashes.get(cid)) and entry[0]:
-                        out.add(entry[0])
-            return out
+            return any(other < name for other in self.in_lists.get(infohash, ()))
 
     def all_list_infohashes(self):
         """Infohashes present in any configured list (used so the built-in
-        built-in index list deduplicates last)."""
+        index list deduplicates last)."""
         with self.lock:
-            out = set()
-            for name, ids in self.lists.items():
-                out.update(self.list_infohashes.get(name, ()))
-                for cid in ids:
-                    if (entry := self.infohashes.get(cid)) and entry[0]:
-                        out.add(entry[0])
-            return out
+            return set(self.in_lists)
 
     def transport_for_infohash(self, infohash_hex):
         """Any kept transport file bytes whose infohash matches (local only)."""
@@ -365,7 +363,7 @@ class Resolver:
         """Forget a list: its ids no longer count as listed, nor deduplicate others."""
         with self.lock:
             self.lists.pop(name, None)
-            self.list_infohashes.pop(name, None)
+            self._set_infohashes(name, None)
 
     def listed(self):
         """Every content id in the lists (a copy: safe to go through)."""

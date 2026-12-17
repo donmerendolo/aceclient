@@ -77,7 +77,7 @@ def filter_list(text, name, *, live=True, deduplicate=False):
     resolver.load_cache()
     resolved = resolver.resolve_all(cids)
     resolver.save_cache()
-    seen = resolver.earlier_infohashes(name) if deduplicate else None
+    seen = set()  # infohashes kept from this list so far
     list_ihs = set()
     out, kept, ace, unknown, dupes = list(header), 0, 0, 0, 0
     for lines, url in blocks:
@@ -95,7 +95,7 @@ def filter_list(text, name, *, live=True, deduplicate=False):
         if infohash is not None:
             list_ihs.add(infohash)
         if deduplicate and infohash is not None:
-            if infohash in seen:
+            if infohash in seen or resolver.in_earlier_list(infohash, name):
                 dupes += 1
                 continue
             seen.add(infohash)
