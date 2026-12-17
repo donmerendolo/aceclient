@@ -112,4 +112,5 @@ def main():
 if __name__ == "__main__":
     if hasattr(signal, "SIGPIPE"):
         signal.signal(signal.SIGPIPE, signal.SIG_DFL)  # `| less`, quit: no traceback
+    signal.signal(signal.SIGINT, signal.SIG_DFL)  # Ctrl+C: stop, no traceback
     main()
