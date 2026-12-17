@@ -41,6 +41,7 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 | 0x05 | BITFIELD | `u64 primera_pieza, u32 n, bits (MSB primero)`. Existe otra forma con dos `f64` de hora tras `n`, que el engine no usa con estos canales (medido: el emisor y el cliente oficiales mandan y aceptan la corta) |
 | 0x04 | HAVE | `u64 pieza` |
 | 0x06 | REQUEST | `u64 pieza, u16 chunk` |
+| 0x0e | HP_REQUEST | igual que REQUEST. Visto en el código del engine y medido en el laboratorio: cada segundo el engine mira lo que tiene pedido a cada peer; si una petición lleva más de 5 s sin respuesta, manda CANCEL a ese peer y pide la pieza entera, con HP_REQUEST, al peer más rápido que la tenga. aceclient la atiende como un REQUEST |
 | 0x07 | PIECE | `u64 pieza, f64 timestamp, u16 chunk, datos` |
 | 0x0d | CLOSE | — (vacío): quien lo manda va a colgar. Un emisor lleno (sin sitio en `max_peers`) se lo manda al que llega, justo después del handshake y de su lista de peers (PEERS), y cuelga a los 10 s; medido en el laboratorio, igual con aceclient que con un cliente oficial: echa al que llega, no a uno por ser quien es. aceclient cuelga en el acto y vuelve a intentarlo cada vez más tarde (30 s, 60 s, 2 min…) |
 | 0x22 / 0x23 | PING / PONG | `u32 seq, u32 n`; el PONG repite esos 8 bytes y añade `n` bytes de relleno (medida de ancho de banda) |

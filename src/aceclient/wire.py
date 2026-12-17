@@ -27,6 +27,7 @@ CHOKE, UNCHOKE, INTERESTED, HAVE, BITFIELD, REQUEST, PIECE, EXTEND, PING, PONG =
 NOT_INTERESTED, CANCEL = 3, 8
 CLOSE = 0x0D  # peer is hanging up (no payload)
 MYINFO = 0x0B  # bencoded stats, sent about once a second
+HP_REQUEST = 0x0E  # a REQUEST from a peer whose other source was over 5 s late
 LOST = 0x0A  # peer hasn't (or no longer has) a piece: asked or announced before
 PEERS = 0x0C  # the peers it is connected to (PEX), about once a minute
 BROADCAST_V2 = 0x24  # a notice passed on through the swarm, with who originated it
@@ -42,6 +43,7 @@ MSG_NAMES = {
     HAVE: "HAVE",
     BITFIELD: "BITFIELD",
     REQUEST: "REQUEST",
+    HP_REQUEST: "HP_REQUEST",
     PIECE: "PIECE",
     CANCEL: "CANCEL",
     LOST: "LOST",

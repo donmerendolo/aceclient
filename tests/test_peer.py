@@ -129,6 +129,16 @@ def test_requests_are_served_only_when_unchoked_and_valid():
     assert p.sent == [(LOST, struct.pack(">Q", 8))]
 
 
+def test_a_high_priority_request_is_served_as_a_request():
+    from aceclient.peer import HP_REQUEST
+
+    p = peer()
+    p.am_choking = False
+    p.swarm.upload = SimpleNamespace(chunk=lambda idx, chunk: (1.0, b"data"))
+    p.on_message(bytes([HP_REQUEST]) + struct.pack(">QH", 7, 0))
+    assert list(p.uploads) == [(7, 0)]
+
+
 def real_peer():
     from aceclient.peer import Peer
 

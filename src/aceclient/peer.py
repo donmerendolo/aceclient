@@ -24,6 +24,7 @@ from .wire import (
     GET_PEERS,
     HANDSHAKE_LEN,
     HAVE,
+    HP_REQUEST,
     INTERESTED,
     LOST,
     MAX_BITFIELD,
@@ -507,7 +508,7 @@ class Peer:
         elif k in (INTERESTED, NOT_INTERESTED):
             self.wants = k == INTERESTED
             self.swarm.upload.rechoke()
-        elif k == REQUEST and len(m) >= 11:
+        elif k in (REQUEST, HP_REQUEST) and len(m) >= 11:
             idx, chunk = struct.unpack(">QH", m[1:11])
             if self.am_choking:
                 pass
