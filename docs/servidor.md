@@ -50,6 +50,8 @@ Con eso, `/ace/playlist/ipfs.m3u` sirve `http://127.0.0.1:10000/ipfs.m3u`, filtr
     /opt/aceclient/.venv/bin/python /opt/aceclient/contrib/same_stream.py /etc/aceclient/config.toml
   ```
 
+  Lee las listas de `sources`. Las que pides con `pattern` no las conoce: pon sus nombres después del fichero de configuración (`… config.toml futbol cine`).
+
 - **Lista del índice público de Ace:** aceclient sirve en `/ace/playlist/index.m3u` (configurable en `[playlists] index_name`; `""` la desactiva, y una fuente explícita con el mismo nombre en `[playlists.sources]` tiene prioridad) una M3U generada a partir del índice en directo de Ace, con URLs `<base>/ace/getstream?infohash=<infohash>` (`base` sale de `[playlists] index_base_url` o, si está vacío, del `Host` de la petición / `http://127.0.0.1:<puerto>`). Admite filtros opcionales en la query (AND entre parámetros, OR separados por coma dentro de cada uno): `country` (p. ej. `country=es,gb`), `lang` (`lang=spa`), `category` (`category=sport`), `min_availability` (`min_availability=0.9`), `min_bitrate` (en KB/s; **aviso:** muchas entradas vivas del índice no traen bitrate y el bitrate declarado puede no coincidir con el real) y `name` (subcadena sin distinguir mayúsculas).
 - Cada entrada se identifica por su content id (`acestream://<id>`, `...getstream?id=<id>` o `content_id=<id>`) o por su infohash (`infohash=<infohash>`).
 - El índice solo trae infohashes, así que cada content id se resuelve una vez a su infohash (la misma petición que al abrir el canal). No hay forma de evitarlo: los dos son SHA-1 del transport file, así que uno no se puede sacar del otro sin el fichero, y la API pública de Ace no da content ids.

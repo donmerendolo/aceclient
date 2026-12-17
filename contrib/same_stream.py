@@ -1,12 +1,13 @@
 """Which entries of the configured lists are the same stream: the same content id,
 or different ones (or a bare infohash) that come to the same infohash. Reads the
-lists in [playlists] sources and works the ids out from what aceclient already
+lists in [playlists] sources, and the ones named after the config file (for
+lists reached through [playlists] pattern), and works the ids out from what aceclient already
 keeps (transport files, infohashes.json): it asks no server, so an id aceclient
 hasn't resolved yet shows as such.
 
     sudo -u aceclient env STATE_DIRECTORY=/var/lib/aceclient \\
       /opt/aceclient/.venv/bin/python /opt/aceclient/contrib/same_stream.py \\
-      /etc/aceclient/config.toml
+      /etc/aceclient/config.toml [LIST NAME ...]
 """
 
 import collections
@@ -14,7 +15,14 @@ import signal
 import sys
 
 from aceclient.config import ConfigFile, apply, cfg
-from aceclient.playlist import CONTENT_ID, INFOHASH, entries, read_source, title
+from aceclient.playlist import (
+    CONTENT_ID,
+    INFOHASH,
+    entries,
+    read_source,
+    source_of,
+    title,
+)
 from aceclient.resolver import resolver
 from aceclient.transport import Transport, have_transport, transport_for
 
@@ -53,16 +61,24 @@ def groups(lists, infohash_of):
 
 
 def main():
-    if len(sys.argv) != 2:
+    if len(sys.argv) < 2:
         sys.exit(__doc__)
     apply(ConfigFile(sys.argv[1]).read(), started=False)
     resolver.load_cache()
     lists = []
-    for name in sorted(cfg.playlists.sources):
+    for name in sorted(set(cfg.playlists.sources) | set(sys.argv[2:])):
+        if (source := source_of(name)) is None:
+            print(
+                f"skipping {name}: not in sources, nor a name the pattern takes",
+                file=sys.stderr,
+            )
+            continue
         try:
-            lists.append((name, read_source(cfg.playlists.sources[name])))
+            lists.append((name, read_source(source)))
         except (OSError, ValueError) as e:
             print(f"skipping {name}: {e!r}", file=sys.stderr)
+    if not lists:
+        sys.exit("no lists read: name the ones you use through the pattern")
     same, unresolved = groups(lists, known_infohash)
     for infohash, found in sorted(same.items(), key=lambda kv: -len(kv[1])):
         ids = {cid for _, _, cid in found}
