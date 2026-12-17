@@ -169,19 +169,24 @@ def source_of(name):
     return None
 
 
+def read_source(source):
+    """The text of a list: an http(s) URL or a local file."""
+    if source.startswith(("http://", "https://")):
+        return http_get(source, 30, lan_direct=True).decode("utf-8", errors="replace")
+    with open(source, encoding="utf-8", errors="replace") as f:
+        text = f.read(MAX_BODY + 1)
+    if len(text) > MAX_BODY:
+        raise ValueError(f"playlist over {MAX_BODY} bytes: {source!r}")
+    return text
+
+
 def playlist(name):
     """The live-only version of a configured playlist (unchanged with filter = false),
     or None if there's no such name."""
     source = source_of(name)
     if source is None:
         return None
-    if source.startswith(("http://", "https://")):
-        text = http_get(source, 30, lan_direct=True).decode("utf-8", errors="replace")
-    else:
-        with open(source, encoding="utf-8", errors="replace") as f:
-            text = f.read(MAX_BODY + 1)
-        if len(text) > MAX_BODY:
-            raise ValueError(f"playlist over {MAX_BODY} bytes: {source!r}")
+    text = read_source(source)
     collect.playlist(name, text)
     if name not in cfg.playlists.sources:  # through the pattern, and it exists
         with _patterned_lock:

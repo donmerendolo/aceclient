@@ -4,6 +4,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+### Añadido
+
+- `contrib/same_stream.py`: qué entradas de tus listas son el mismo stream, por tener el mismo content id o el mismo infohash ([servidor](docs/servidor.md)).
+
 ## [0.7.0] - 2026-12-16
 
 ### Añadido
