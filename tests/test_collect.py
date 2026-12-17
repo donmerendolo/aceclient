@@ -84,8 +84,14 @@ def test_what_peers_and_trackers_say_is_kept_as_given(db):
     assert db("SELECT peer, nt, v, platform FROM nodes") == [
         ("5.6.7.8:9", 2, 3021100, 2)
     ]
-    assert db("SELECT sender, origin, origin_id, kind, ttl FROM broadcasts") == [
-        ("5.6.7.8:9", "10.0.0.1:8621", "ab" * 20, 4, 63)
+    assert db(
+        "SELECT sender, origin, origin_id, kind, ttl, payload FROM broadcasts"
+    ) == [("5.6.7.8:9", "10.0.0.1:8621", "ab" * 20, 4, 63, fake.BROADCAST.hex())]
+    collect.unknown(
+        SimpleNamespace(t=SimpleNamespace(infohash=ih)), ("5.6.7.8", 9), b"\x12abc"
+    )
+    assert db("SELECT peer, id, len, payload FROM unknown_msgs") == [
+        ("5.6.7.8:9", 0x12, 4, b"abc".hex())
     ]
     assert db("SELECT video_after, end_ FROM channels") == [
         (1.5, "closed: no viewers left")

@@ -28,6 +28,7 @@ from .wire import (
     INTERESTED,
     LOST,
     MAX_BITFIELD,
+    MSG_NAMES,
     MYINFO,
     NOT_INTERESTED,
     PEERS,
@@ -444,9 +445,10 @@ class Peer:
             return False
         if k == BROADCAST_V2:
             # nothing uses them: [collect] keeps who originated each kind, the first
-            # time this peer passes it on (the emitter's come with every piece)
-            key = m[9:35] + m[43:44]  # originator's address and peer id, kind
-            if len(m) >= 44 and key not in self.origins and len(self.origins) < 8:
+            # time this peer passes it on (the emitter's LAST_PIECE_V2 come with
+            # every piece); of the other kinds, each different one
+            key = m[9:35] + (m[43:44] if m[43:44] == b"\x04" else m[43:])
+            if len(m) >= 44 and key not in self.origins and len(self.origins) < 16:
                 self.origins.add(key)
                 collect.broadcast(self.swarm, self.addr, m)
             return False
@@ -547,6 +549,8 @@ class Peer:
             self.last_ping = now
             self.send(PONG, m[1:9] + bytes(size))
             return False
+        elif k not in MSG_NAMES and self.seen[k] <= 4:
+            collect.unknown(self.swarm, self.addr, m)  # its first few, to learn it
         return k in (HAVE, LOST, BITFIELD, CHOKE, UNCHOKE)
 
     def request(self, idx, chunks=None, first=False):

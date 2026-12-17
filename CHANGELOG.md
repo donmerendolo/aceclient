@@ -6,6 +6,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Añadido
 
+- `[collect]` guarda también los mensajes de los peers que aceclient no entiende, y el contenido de los avisos que se reenvían por el swarm que no usa, para saber qué dicen ([servidor](docs/servidor.md)).
 - `contrib/same_stream.py`: qué entradas de tus listas son el mismo stream, por tener el mismo content id o el mismo infohash ([servidor](docs/servidor.md)).
 
 ### Corregido

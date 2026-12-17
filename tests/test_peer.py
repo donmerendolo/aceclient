@@ -272,9 +272,22 @@ def test_a_broadcast_is_kept_once_per_originator_and_kind(monkeypatch):
     m = fake.BROADCAST
     p.on_message(m)
     p.on_message(m)  # the emitter's next piece: the same originator
+    p.on_message(m[:-3] + b"7ee")  # the emitter's next piece, another number
     p.on_message(m[:43] + bytes([7]) + m[44:])  # another kind
+    p.on_message(m[:43] + bytes([7]) + m[44:])  # the same notice again
+    p.on_message(m[:43] + bytes([7]) + m[44:-3] + b"7ee")  # what it says changed
     p.on_message(m[:30])  # too short to say who: ignored
-    assert len(kept) == 2
+    assert len(kept) == 3
+
+
+def test_the_first_few_of_a_message_aceclient_does_not_handle_are_kept(monkeypatch):
+    kept = []
+    monkeypatch.setattr(collect, "unknown", lambda sw, sender, m: kept.append(m))
+    p = peer()
+    for _ in range(10):
+        p.on_message(bytes([0x12]) + bytes(12))  # CHANGEPOS
+    p.on_message(bytes([0x0F]))  # BROADCAST (version 1)
+    assert [m[0] for m in kept] == [0x12] * 4 + [0x0F]
 
 
 def test_the_engine_version_and_platform_are_kept_for_collect(monkeypatch):

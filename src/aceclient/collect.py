@@ -83,6 +83,9 @@ CREATE TABLE IF NOT EXISTS pieces (
     at REAL, infohash TEXT, peer TEXT, idx INTEGER, made REAL, good INTEGER,
     secs REAL, bytes INTEGER, ended TEXT);
 CREATE TABLE IF NOT EXISTS settings (at REAL, version TEXT, settings TEXT);
+CREATE TABLE IF NOT EXISTS unknown_msgs (
+    at REAL, infohash TEXT, source TEXT, peer TEXT, id INTEGER, len INTEGER,
+    payload TEXT);
 CREATE TABLE IF NOT EXISTS verdicts (at REAL, infohash TEXT, secs REAL, verdict TEXT);
 CREATE TABLE IF NOT EXISTS probes (
     at REAL, infohash TEXT, peer TEXT, secs REAL, ended TEXT, handshake TEXT,
@@ -97,9 +100,11 @@ ADDED = [
     ("settings", "git_commit TEXT"),
     ("probes", "source TEXT"),
     ("probes", "timings TEXT"),
+    ("broadcasts", "payload TEXT"),
 ]
 
 MAX_TEXT = 300  # an error, a LAST_PIECE_V2 in hex: no more than this kept
+MAX_PAYLOAD = 1024  # bytes of a message kept (in hex) to learn what it says
 
 
 class Store:
@@ -359,7 +364,8 @@ def resolve(cid, host, secs, status, retry_after, outcome):
 
 def broadcast(swarm, sender, m):
     """A BROADCAST_V2 (docs/protocolo.md) a peer passed on: who originated it (the
-    emitter, for LAST_PIECE_V2, kind 4), of what kind, and how many hops it has left."""
+    emitter, for LAST_PIECE_V2, kind 4), of what kind, how many hops it has left,
+    and the whole message, to learn what the kinds aceclient doesn't use say."""
     if (decoded := decode_broadcast(m)) is None:
         return
     origin, origin_id, kind, ttl = decoded
@@ -373,6 +379,22 @@ def broadcast(swarm, sender, m):
         origin_id,
         kind,
         ttl,
+        m[:MAX_PAYLOAD].hex(),
+    )
+
+
+def unknown(swarm, sender, m):
+    """A message of a kind aceclient doesn't handle (docs/protocolo.md): its id,
+    its length and its start, to learn when engines send it and what it says."""
+    row(
+        "unknown_msgs",
+        time.time(),
+        swarm.t.infohash.hex(),
+        source(),
+        hostport(sender),
+        m[0],
+        len(m),
+        m[1 : 1 + MAX_PAYLOAD].hex(),
     )
 
 
