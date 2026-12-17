@@ -183,7 +183,7 @@ def test_only_peers_in_time_shift_are_not_played(monkeypatch, caplog):
     s, _ = swarm_with(range(1000, 1100), range(1050, 1095), lag=86400)  # a day back
     s.schedule()
     assert s.phase is Phase.BUFFERING  # read, in case a live one shows up
-    s.pace.made[s.pieces.next] = time.time() - 86400
+    s.made[s.pieces.next] = time.time() - 86400
     s.pieces.done[s.pieces.next] = b"v" * T.content_len
     s.schedule()
     assert s.phase is Phase.BUFFERING and not s.written  # nothing went out
@@ -215,21 +215,35 @@ def test_video_made_long_ago_is_not_played(monkeypatch):
     monkeypatch.setattr(cfg.stream, "max_age", 600.0)
     s, _ = swarm_with(range(1000, 1100))  # no time shift by their account
     s.schedule()
-    s.pace.made[s.pieces.next] = time.time() - 3 * 3600
+    s.made[s.pieces.next] = time.time() - 3 * 3600
     s.pieces.done[s.pieces.next] = b"v" * T.content_len
     s.schedule()
     assert not s.written and s.held == "video made 3 h ago"
-    s.pace.made[s.pieces.next] = time.time() - 5  # live after all
+    s.made[s.pieces.next] = time.time() - 5  # live after all
     s.schedule()
     assert s.written and s.held is None
     assert 4 < s.status(time.monotonic())["video_age"] < 7
+
+
+def test_an_old_piece_is_held_even_when_a_much_newer_one_came_first(monkeypatch):
+    # a source that makes a piece now and then: the stamps of the pieces in
+    # the window lie hours apart, further than the pace keeps them
+    monkeypatch.setattr(cfg.stream, "max_age", 600.0)
+    s, _ = swarm_with(range(1000, 1100))
+    s.schedule()
+    now, data = time.time(), b"v" * T.content_len
+    s.got_piece(1099, data, now - 24 * 60)
+    s.got_piece(s.pieces.next, data, now - 8 * 3600)
+    s.pieces.done[s.pieces.next] = data
+    s.schedule()
+    assert not s.written and s.held == "video made 8 h ago"
 
 
 def test_max_age_zero_allows_time_shifted_and_old_video(monkeypatch):
     monkeypatch.setattr(cfg.stream, "max_age", 0.0)
     s, _ = swarm_with(range(1000, 1100), lag=86400)
     s.schedule()
-    s.pace.made[s.pieces.next] = time.time() - 3 * 3600
+    s.made[s.pieces.next] = time.time() - 3 * 3600
     s.pieces.done[s.pieces.next] = b"v" * T.content_len
     s.schedule()
     assert s.phase is Phase.PLAYING and s.written and s.held is None

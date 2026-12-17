@@ -53,6 +53,7 @@ class Output:
         s = cfg.stream
         self.fresh, self.fresh_at = 0, None  # timeline.fresh, when it last grew
         self.repeating = False  # data arrived since fresh_at with no new frames
+        self.stale_at = None  # when that data last arrived
         # told of each repeat as it starts: whether the swarm skips the rest of it
         self.on_repeat = on_repeat
         self.timeline = Timeline(
@@ -84,7 +85,7 @@ class Output:
                 False,
             )
         elif self.fresh_at is not None:
-            self.repeating = True
+            self.repeating, self.stale_at = True, time.monotonic()
         repeats = iter(self.timeline.last_repeats)
         for event, secs in events:
             if self.infohash:
@@ -174,8 +175,10 @@ class Output:
         self.queues.pop(q, None)
 
     def repeating_for(self, now):
-        """Seconds the stream has gone out with only frames already sent."""
-        return now - self.fresh_at if self.repeating else 0.0
+        """Seconds the stream has gone out with only frames already sent: up to
+        when that data last came, so a stream that just stops (the tail of a
+        frame was its last data) is no video, not a repeat."""
+        return self.stale_at - self.fresh_at if self.repeating else 0.0
 
     def drop(self, q, why):
         self.leave(q)

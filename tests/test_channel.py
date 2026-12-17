@@ -61,8 +61,8 @@ def test_a_viewer_behind_is_kept_until_it_stops_reading(monkeypatch):
 
 def test_a_stream_looping_over_itself_is_noticed(monkeypatch):
     out = Output()  # before the clock: only the frames below read it
-    clock = iter([10.0, 20.0, 30.0, 40.0])
-    monkeypatch.setattr(channel.time, "monotonic", lambda: next(clock))
+    now = [10.0]
+    monkeypatch.setattr(channel.time, "monotonic", lambda: now[0])
     loop = b"".join(
         pes_with_pts(100 + i / 25) + packet(VIDEO_PID, b"f%d" % i, False)
         for i in range(75)
@@ -70,9 +70,13 @@ def test_a_stream_looping_over_itself_is_noticed(monkeypatch):
     out(PAT + PMT + loop)  # new frames, at 10
     # silence (no data arriving at all) is a pause/stall, not repeating
     assert out.repeating_for(19.0) == 0.0
+    now[0] = 20.0
     out(loop)  # the same 3 s again (not skipped: passed on), at 20
+    now[0] = 30.0
     out(loop)  # and again, at 30
-    assert out.repeating_for(40.0) == 30.0  # nothing new since 10
+    # nothing new from 10 to the last repeated data, at 30; then silence,
+    # which is no video, not more repeat
+    assert out.repeating_for(40.0) == out.repeating_for(90.0) == 20.0
 
 
 def test_repeat_log_distinguishes_shifted_clock_and_prelude(caplog):

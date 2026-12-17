@@ -11,6 +11,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 ### Corregido
 
 - Una lista pedida con `playlists.pattern` que se renombraba en su origen seguía contando, con el nombre viejo, para quitar repetidos de las demás hasta reiniciar aceclient: si al renombrarla cambiaba de sitio en el orden, sus canales desaparecían de todas las listas, también de la suya con el nombre nuevo. Ahora, cuando el origen contesta 404 por ese nombre, se olvida.
+- Con un emisor que solo hace una pieza de vez en cuando (muerto en la práctica), aceclient mandaba al reproductor vídeo de hace horas: `stream.max_age` no lo paraba, porque la hora de esas piezas se olvidaba antes de comprobarla. Ahora no sale (`not playing: video made 8 h ago`) y el canal se cierra a los `stream.start_deadline` segundos, así que Dispatcharr puede pasar a otra fuente antes.
+- Un canal cuyo emisor se paraba podía cerrarse con `the stream has only repeated itself`, sin haberse repetido nada. Ahora se cierra con `no video for 60s`.
 
 ## [0.7.0] - 2026-12-16
 
