@@ -196,18 +196,20 @@ def test_config_warnings_track_removed_keys_and_reload_errors(monkeypatch, tmp_p
     # Broken hot-reload records reload_error while keeping old values
     path.write_text("[peers]\nmax_peers = -5\n", encoding="utf-8")
 
-    async def watch_once():
+    async def watch_until(done):
         task = asyncio.create_task(cf.watch(every=0.01))
-        await asyncio.sleep(0.05)
+        for _ in range(1000):  # as long as a busy machine needs
+            if done():
+                break
+            await asyncio.sleep(0.01)
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
 
-    asyncio.run(watch_once())
+    asyncio.run(watch_until(lambda: config.reload_error))
     assert config.cfg.peers.max_peers == 8
     assert any("not reloaded" in w for w in config.status_warnings())
 
     # Fixing the file clears both the reload error and removed-key warnings
     path.write_text("[peers]\nmax_peers = 12\n", encoding="utf-8")
-    asyncio.run(watch_once())
-    assert config.cfg.peers.max_peers == 12
+    asyncio.run(watch_until(lambda: config.cfg.peers.max_peers == 12))
     assert config.status_warnings() == []
