@@ -13,5 +13,5 @@ shift
 LD_LIBRARY_PATH="$ENGINE/lib" exec uv run -q --no-project --python 3.10 \
 	--with-requirements "$ENGINE/requirements.txt" \
 	--with "setuptools<70" --with "pycryptodome<3.21" \
-	python "$HERE/boot.py" "$ENGINE" --disable-sentry \
+	python "$HERE/${BOOT:-boot.py}" "$ENGINE" --disable-sentry \
 	--log-stderr --log-stderr-level debug "$@"

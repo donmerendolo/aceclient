@@ -29,6 +29,28 @@ Cada escenario termina con `PASS` o `FAIL`, y el script sale con 1 si falla algu
 - **El engine** no está en este repositorio: es software de Ace y no es nuestro para redistribuirlo. `run.sh` lo descarga una vez de la web de Ace a `lab/work/engine` y comprueba su SHA-256; si no coincide, no lo usa. Se ejecuta con un Python 3.10 que pone uv (`engine.sh`, `boot.py`), sin instalar nada en el sistema. Lleva dos fijaciones de versión: `setuptools<70` (el engine usa `pkg_resources`) y `pycryptodome<3.21` (las versiones nuevas rechazan una resta que hace al empezar a emitir).
 - **aceclient** se ejecuta desde este checkout (`uv run aceclient`), con la configuración por defecto; en `upload`, anunciándose cada 5 s para encontrar pronto al cliente oficial.
 
+## Lo que se dicen los engines
+
+`lab/run.sh` prueba aceclient. `lab/protocol.sh` mide otra cosa: qué mensajes se mandan los engines oficiales en situaciones que aceclient no provoca. Es de donde sale lo que cuenta [el protocolo](../docs/protocolo.md#mensajes-que-aceclient-no-usa) de los mensajes que no usa. Todos los mensajes los mandan los engines; se comprueban en su propio registro del protocolo, que `boot_debug.py` activa.
+
+```bash
+lab/run.sh plain          # una vez, para descargar el engine
+lab/protocol.sh           # todos, unos 4 minutos
+lab/protocol.sh range     # o uno
+```
+
+| Escenario | Qué hace | Pasa si |
+|---|---|---|
+| `seek` | Un cliente retrocede 60 s y vuelve al directo. | El emisor contesta con lo que tiene y recibe CHANGEPOS; aceclient, conectado a los dos, no reenvía el aviso. |
+| `seek_none` | Pide una hora que nadie tiene. | Le llega un SEEKRESP vacío y a los 5 s vuelve al directo. |
+| `relay` | Solo el emisor tiene esa hora, y el cliente no está conectado a él. | La respuesta le llega por otro cliente (UNICAST_V2) y se conecta con el emisor. |
+| `range` | Un cliente lejos del directo, con el emisor congelado. | Su búsqueda por número de pieza sale como si fuera por hora, y el emisor, al volver, no la contesta. |
+| `versions` | aceclient se presenta como 3.0.3, 3.1.0 y 3.2.11. Ninguno manda MYINFO ni REQUEST: al 3.0.3 le cortarían la conexión. | El primero no recibe avisos, el segundo BROADCAST y el tercero BROADCAST_V2. |
+| `hls` | Dos clientes ven el mismo canal HLS. | Se avisan de lo que bajan, y del servidor sale menos de lo que ven entre los dos. |
+| `hls_old` | Un cliente HLS pide un segmento que ya no está en la lista. | Lo consigue del otro con SEEKPOS. |
+
+Los dos de HLS necesitan `ffmpeg`. Usan los puertos de 11000 a 11633 de `127.0.0.1`. En una máquina pequeña, `LAB_SERIAL=1`.
+
 ## Variables
 
 | Variable | Por defecto |

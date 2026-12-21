@@ -19,7 +19,7 @@ from .listen import listener
 from .net import addr_of, hostport
 from .peer import Closed, Duplicate
 from .trackers import announce, usable
-from .wire import MSG_NAMES
+from .wire import MSG_NAMES, UNUSED_NAMES
 from .writer import keep
 
 log = logging.getLogger("ace")
@@ -249,7 +249,7 @@ class Connections:
                 log.debug("peer %s:%d: %r", *addr, e)
             else:  # it did talk: say what it sent before leaving
                 msgs = ", ".join(
-                    f"{MSG_NAMES.get(k, f'{k:#04x}')} {n}"
+                    f"{(MSG_NAMES | UNUSED_NAMES).get(k, f'{k:#04x}')} {n}"
                     for k, n in sorted(peer.seen.items())
                 )
                 # closing the connection mid-read or resetting it is how peers

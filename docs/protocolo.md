@@ -56,11 +56,38 @@ Son trackers BitTorrent normales (HTTP compact o UDP BEP 15) y se consultan con 
 - BROADCAST_V2, visto en el código del engine y medido en el laboratorio: un sobre para avisos que recorren el swarm. Contando desde el byte del id: `[1:3]` versión (2), `[3:5]` dónde empieza el aviso (52), `[5:7]` TTL, que baja en 1 en cada reenvío, `[7:9]` el TTL inicial (64), `[9:13]` y `[13:15]` la IPv4 y el puerto de quien lo originó, `[15:35]` su peer id, `[35:43]` un número de secuencia (su hora en ms), `[43]` el tipo de aviso y `[44:52]` su hora en µs. El que se ve, de 75 bytes, es el tipo 4, LAST_PIECE_V2: un bencode `{a: última pieza, b: su hora}` que el emisor manda con cada pieza nueva a sus vecinos, y que el engine reenvía a los suyos (en el laboratorio, el cliente oficial lo pasa con el TTL en 63 y el emisor como origen). Hay otros avisos (buscar quién tiene un trozo del pasado, pedir peers, abrir o cerrar conexiones). Ninguno lleva firma. aceclient no reenvía ninguno ni los usa para nada; con [`[collect]`](servidor.md#recoger-datos-de-los-canales-collect) activado, guarda quién originó cada uno.
 - Pieza = `piece_length` bytes, que son `contenido TS (piece_length - 96)` + firma RSA-768 PKCS#1 v1.5 de `sha1(contenido)`. Concatenando los contenidos en orden sale el MPEG-TS continuo; la salida arranca en el primer paquete TS alineado.
 
+### Mensajes que aceclient no usa
+
+El engine 3.2.11 define 34 mensajes. aceclient trata o ignora a propósito los de la tabla de arriba; estos son los demás. No le hacen falta para ver un directo. La columna de la derecha dice dónde se ha visto cada uno: «laboratorio» es entre engines oficiales, mandado por ellos ([`lab/protocol.sh`](../lab/README.md#lo-que-se-dicen-los-engines)); «código» es solo leído en `live.so`, sin confirmar.
+
+| id | mensaje | qué es | visto en |
+|---|---|---|---|
+| 0x09 | PORT | un resto de BitTorrent: tiene nombre, pero en `live.so` no se ve quién lo mande ni lo atienda | código |
+| 0x0f | BROADCAST | la forma antigua de BROADCAST_V2, sin versión, TTL inicial ni hora: `u16 TTL, IPv4, u16 puerto, peer id, u64 secuencia, u8 tipo` y el aviso | laboratorio, peers reales |
+| 0x10 / 0x25 | UNICAST / UNICAST_V2 | un aviso con destinatario, que pasa de peer en peer hasta él | laboratorio (solo V2) |
+| 0x12 | CHANGEPOS | `u64 pieza, u32 ventana`: a dónde ha saltado la reproducción de quien lo manda, y cuántas piezas abarca | laboratorio, peers reales |
+| 0x13 | SEEK | `u32 hora, u32 segundos`: ¿tienes el directo de esa hora? | laboratorio |
+| 0x15 | SEEKRESP | `u32 hora, u64 primera pieza, u32 su hora, u32 n, bits`: la respuesta | laboratorio |
+| 0x18 / 0x19 | SEEKPOS / SEEKPOSRESP | lo mismo por stream y número de pieza, en los canales HLS | laboratorio |
+| 0x16 | HLS_METADATA_STREAMS | la lista de streams de un canal HLS | código |
+| 0x20 | HLS_METADATA_PIECE_LIST | la lista de segmentos de un stream HLS | laboratorio |
+| 0x21 | HLS_STARTED_DOWNLOAD | `u32 stream, u64 pieza`: ya estoy bajando yo ese segmento del servidor | laboratorio |
+| 0x27 | LOG_DATA | datos de log | código |
+
+- **Retroceder en el directo.** El cliente manda SEEK a cada peer y además lo difunde por el swarm (aviso de tipo 1). Quien tiene esa hora contesta con SEEKRESP, y a la difusión con un UNICAST; entonces el cliente se conecta con quien ha contestado. En el laboratorio, un cliente sin conexión con el emisor recibió su respuesta a través de otro cliente. Si un peer no tiene esa hora, contesta con un SEEKRESP vacío, y a los 5 s sin nada el cliente vuelve al directo.
+- **CHANGEPOS** sale al retroceder y al volver al directo. El engine que lo recibe guarda la posición y, si le faltaba por anunciar algo de esa zona, manda un BITFIELD con ello. aceclient no contesta.
+- **Un fallo del engine 3.2.11.** Hay otra difusión, RANGE (tipo 2), que busca por número de pieza en vez de por hora. El engine la manda cuando lleva unos 60 s parado lejos del directo, pero la etiqueta como tipo 1, el de la hora: quien la recibe toma el número de pieza por una hora y no contesta, aunque tenga la pieza (medido en el laboratorio). Los avisos de tipo 1 que se ven en los canales reales con un número de pieza son estos.
+- **Según la versión.** A un peer que se presenta como 3.0.3 el engine no le manda avisos; a un 3.1.0, BROADCAST, y a un 3.2.11, BROADCAST_V2. El aviso de la última pieza lleva en BROADCAST una lista, `[pieza, hora]`, en vez de `{a, b}`. A quien dice ser 3.0.3 le exige además los formatos de entonces: corta la conexión si le llega un MYINFO, un REQUEST o un CANCEL con la longitud de ahora.
+- **HLS.** Dos clientes que ven el mismo canal HLS se pasan la lista de segmentos y se avisan de los que ya están bajando, para no pedirlos dos veces al servidor. Si los dos empiezan el mismo segmento a la vez, el aviso llega tarde y lo bajan ambos: de unos 20 segmentos vistos, entre 11 y 18 bajados según la prueba. aceclient no admite estos canales.
+- **Lo que puede llevar un UNICAST.** Además de respuestas, en el código hay una lista de peers, una petición de logs y peticiones de abrir o cerrar una conexión con otro peer. No se han visto en el laboratorio ni en canales reales. aceclient no atiende ningún UNICAST.
+
 ### Sin comprobar
 
-Hasta diciembre de 2026 todo esto salía de mirar lo que pasa por la red en el laboratorio, con un solo engine, el 3.2.11. Desde entonces también se ha leído el código de directo del engine (`live.so`, decompilado y sin ejecutarlo), y eso ha aclarado LOST, PEERS, BROADCAST_V2 y CLOSE (arriba). Lo que se dice de él sin haberlo medido se marca como tal donde aparece, como el reparto de plazas y los cortes en [Subida](subida.md#por-qué-importa-subir). Falta:
+Hasta diciembre de 2026 todo esto salía de mirar lo que pasa por la red en el laboratorio, con un solo engine, el 3.2.11. Desde entonces también se ha leído el código de directo del engine (`live.so`, decompilado y sin ejecutarlo), y eso ha aclarado LOST, PEERS, BROADCAST_V2 y CLOSE, y los mensajes que aceclient no usa (arriba). Lo que se dice de él sin haberlo medido se marca como tal donde aparece, como el reparto de plazas y los cortes en [Subida](subida.md#por-qué-importa-subir). Falta:
 
 - **Versiones nuevas:** aceclient se presenta como un 3.2.11 (`v` del EXTEND, peer id `R30`). Es la última versión para Linux en la web de Ace; las posteriores (como la 3.2.17) parecen ser para otros sistemas. No se sabe si los engines más nuevos lo tratan distinto. Un usuario sin puertos abiertos vio que los emisores lo cortaban a los 10 s (`choked=True`) mientras un engine en la misma red bajaba sin problemas.
+- **Mensajes sin ver:** los marcados «código» en la tabla de arriba, el UNICAST antiguo (`0x10`) y los usos de UNICAST que no son respuestas a una búsqueda.
+- **CHANGEPOS al empezar:** dos peers reales lo mandaron menos de medio segundo después de pedirles aceclient esa misma pieza. No se sabe por qué.
 
 ## La API HTTP del engine
 

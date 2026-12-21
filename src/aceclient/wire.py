@@ -56,6 +56,8 @@ MSG_NAMES = {
     BROADCAST_V2: "BROADCAST_V2",
     GET_PEERS: "GET_PEERS",
 }
+# seen from real peers and not used: apart, as [collect] keeps what MSG_NAMES lacks
+UNUSED_NAMES = {0x0F: "BROADCAST", 0x12: "CHANGEPOS"}
 
 
 def decode_have(m):
