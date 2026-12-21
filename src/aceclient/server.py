@@ -254,7 +254,13 @@ class Server:
         """/status: a page with what the open channels are doing; /status.json:
         the same, as data (the page asks for it every few seconds)."""
         if url.path.endswith(".json"):
-            data, kind = json.dumps(status.view()).encode(), b"application/json"
+            q = dict(urllib.parse.parse_qsl(url.query))
+            try:
+                after = int(q.get("after", ""))
+            except ValueError:
+                after = None
+            data = json.dumps(status.view(after, q.get("boot"))).encode()
+            kind = b"application/json"
         else:
             data, kind = status.page().encode(), b"text/html; charset=utf-8"
         r.sent, r.outcome = len(data), "status"

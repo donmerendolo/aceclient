@@ -145,6 +145,7 @@ time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: 
   padding: 8px 12px; margin-bottom: 16px; font-size: 12px; color: var(--warn); }
 .notice h3 { margin: 0 0 4px; color: var(--warn); }
 .notice li { border-top-color: color-mix(in srgb, var(--warn) 25%, transparent); }
+[hidden] { display: none !important; }
 </style>
 </head>
 <body>
@@ -156,18 +157,24 @@ time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: 
 <div id="channels"><p class="empty"></p></div>
 </main>
 <script>
+const MAX_EVENTS = 200;
 const el = (tag, cls, text) => {
   const e = document.createElement(tag);
   if (cls) e.className = cls;
   if (text !== undefined) e.textContent = text;
   return e;
 };
+const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
+const setClass = (node, cls) => { if (node.className !== cls) node.className = cls; };
+const setAttr = (node, k, v) => { if (node.getAttribute(k) !== v) node.setAttribute(k, v); };
+
 // every text the page writes itself; what comes from aceclient (stall causes,
 // why a channel ended, its log lines) stays in English, like its log
 const TEXT = {
   en: {
     loading: "loading...", copied: "copied",
     copyId: id => "copy the content id: " + id, copyIdLabel: id => id.slice(0, 8) + ": copy the whole content id",
+    copyIh: id => "copy the infohash: " + id, copyIhLabel: id => id.slice(0, 8) + ": copy the whole infohash",
     playing: "playing", stalled: "stalled", starting: "starting", buffering: "buffering",
     closed: "closed", opened: "opened", viewers: "viewers", behind: "behind live",
     down: "down", up: "up", gotTotal: "received", sentTotal: "sent", pace: "pace", declared: "declared pace", peers: "peers",
@@ -193,6 +200,7 @@ const TEXT = {
   es: {
     loading: "cargando...", copied: "copiado",
     copyId: id => "copiar el content id: " + id, copyIdLabel: id => id.slice(0, 8) + ": copiar el content id entero",
+    copyIh: id => "copiar el infohash: " + id, copyIhLabel: id => id.slice(0, 8) + ": copiar el infohash entero",
     playing: "reproduciendo", stalled: "parado", starting: "abriendo", buffering: "cargando",
     closed: "cerrado", opened: "abierto", viewers: "espectadores", behind: "retraso",
     down: "bajada", up: "subida", gotTotal: "recibido", sentTotal: "enviado", pace: "ritmo", declared: "ritmo declarado", peers: "peers",
@@ -217,52 +225,13 @@ const TEXT = {
     configWarn: "configuración",
   },
 };
+const LANGS = Object.keys(TEXT);
 const In = l => (key, ...args) => {
   const v = TEXT[l][key];
   return typeof v === "function" ? v(...args) : v;
 };
 const T = (...a) => In(lang)(...a);
-// the peers table's column widths, measured once with the page's fonts: each
-// column needs its heading in any language or its reasonable widest value,
-// whichever is wider, and gets that share of the table's width (as an automatic
-// layout would, but never changing). Rarer, wider values wrap (an IPv6 address,
-// several tags) or spill over, rather than move every column
-let colWidthsDone;
-function colWidths(cols) {
-  if (colWidthsDone) return colWidthsDone;
-  const t = el("table"), r = el("tr"), th = el("th"), td = el("td");
-  t.style.cssText = "position: absolute; visibility: hidden; table-layout: auto; width: auto";
-  r.append(th, td);
-  t.append(r);
-  document.body.append(t);
-  // with the cell's padding: a fixed layout's widths include it
-  const wide = (cell, cls, text) => {
-    const s = el("span", cls, text), css = getComputedStyle(cell);
-    s.style.whiteSpace = "nowrap";
-    cell.append(s);
-    const w = s.getBoundingClientRect().width;
-    s.remove();
-    return w + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight);
-  };
-  const need = cols(null, T).map(([, cls], i) => Math.ceil(Math.max(...Object.keys(TEXT)
-    .flatMap(l => [cols(null, In(l))[i][0], ...[].concat(cols(null, In(l))[i][3])]
-      .map((text, j) => j ? wide(td, cls, text) : wide(th, "", text))))));
-  t.remove();
-  const sum = need.reduce((a, w) => a + w, 0);
-  colWidthsDone = need.map(w => w / sum * 100);
-  return colWidthsDone;
-}
-// a text in every language, stacked in one place and only the current one
-// shown: as wide as the longest, so switching language moves nothing
-function both(text) {
-  const s = el("span", "both");
-  for (const l in TEXT) {
-    const x = el("span", l === lang ? "" : "off", text(In(l)));
-    if (l !== lang) x.setAttribute("aria-hidden", "true");
-    s.append(x);
-  }
-  return s;
-}
+
 // each state's shape, in its color (currentColor), 12x12
 const SHAPE = {
   playing: '<path d="M3 1.5v9l7.5-4.5z" fill="currentColor"/>',
@@ -294,16 +263,95 @@ const fmt = (v, digits) => {
 };
 const unit = (v, digits, u) => v == null ? DASH : fmt(v, digits) + " " + u;
 const kb = b => b == null ? null : b / 1000;
-// each channel's event box across refreshes: where it was scrolled to, and
-// whether it was at the bottom (then it keeps following the newest events)
-const scrolled = {};
+
+function peerTags(p, t) {
+  if (p.gone != null) return t("left", ago(p.gone));
+  const out = [];
+  if (p.emitter) out.push(t("emitter"));
+  if (p.support) out.push(t("support"));
+  if (p.bootstrap) out.push(t("bootstrap"));
+  if (p.incoming) out.push(t("incoming"));
+  if (p.choked) out.push(t("choked"));
+  if (p.lagging) out.push(t("lagging"));
+  return out.join(", ");
+}
+
+// column definitions: [heading (units go there, not in every cell), class,
+// reasonable widest values in the language of t]
+const PEER_COLS = [
+  ["peer", "addr", () => ["255.255.255.255:65535"]],
+  [null, "tags", t => [t("emitter"), t("support"), t("bootstrap"), t("incoming"),
+    t("choked"), t("lagging"), t("left", ago(59 * 60))]],
+  ["downCol", "num", () => [fmt(99999, 0)]],
+  ["upCol", "num", () => [fmt(99999, 0)]],
+  ["got", "num", () => [fmt(99999.9, 1)]],
+  ["sent", "num", () => [fmt(99999.9, 1)]],
+  ["pieces", "num", () => [fmt(9999, 0)]],
+  ["pending", "num", () => [fmt(999, 0)]],
+  ["age", "num", () => [ago(59 * 60)]],
+];
+
+// the peers table's column widths, measured once with the page's fonts: each
+// column needs its heading in any language or its reasonable widest value,
+// whichever is wider, and gets that share of the table's width (as an automatic
+// layout would, but never changing). Rarer, wider values wrap (an IPv6 address,
+// several tags) or spill over, rather than move every column
+let colWidthsDone;
+function colWidths() {
+  if (colWidthsDone) return colWidthsDone;
+  const t = el("table"), r = el("tr"), th = el("th"), td = el("td");
+  t.style.cssText = "position: absolute; visibility: hidden; table-layout: auto; width: auto";
+  r.append(th, td);
+  t.append(r);
+  document.body.append(t);
+  const wide = (cell, cls, text) => {
+    const s = el("span", cls, text), css = getComputedStyle(cell);
+    s.style.whiteSpace = "nowrap";
+    cell.append(s);
+    const w = s.getBoundingClientRect().width;
+    s.remove();
+    return w + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight);
+  };
+  const need = PEER_COLS.map(([hKey, cls, widest]) => Math.ceil(Math.max(...LANGS.flatMap(l => {
+    const fn = In(l);
+    const items = [hKey ? fn(hKey) : "", ...widest(fn)];
+    return items.map((text, j) => j ? wide(td, cls, text) : wide(th, "", text));
+  }))));
+  t.remove();
+  const sum = need.reduce((a, w) => a + w, 0);
+  colWidthsDone = need.map(w => w / sum * 100);
+  return colWidthsDone;
+}
+
+// a text in every language, stacked in one place and only the current one
+// shown: as wide as the longest, so switching language moves nothing
+function makeBoth(textFn) {
+  const s = el("span", "both");
+  const spans = {};
+  for (const l of LANGS) {
+    const x = el("span", l === lang ? "" : "off", textFn ? textFn(In(l)) : "");
+    if (l !== lang) x.setAttribute("aria-hidden", "true");
+    spans[l] = x;
+    s.append(x);
+  }
+  return {el: s, spans};
+}
+function syncBothLang(both) {
+  for (const l of LANGS) {
+    const on = l === lang;
+    setClass(both.spans[l], on ? "" : "off");
+    if (on) both.spans[l].removeAttribute("aria-hidden");
+    else setAttr(both.spans[l], "aria-hidden", "true");
+  }
+}
 
 function copy(text, button) {
   // navigator.clipboard only works over https or on localhost; this page is
   // usually opened over plain http on the LAN, where execCommand still does
   const done = () => {
     button.textContent = T("copied");
-    setTimeout(() => { button.textContent = text.slice(0, 8); }, 1200);
+    clearTimeout(button._copyTimer);
+    button._copyTimer = setTimeout(() => { button.textContent = text.slice(0, 8); }, 1200);
   };
   if (navigator.clipboard && window.isSecureContext) {
     navigator.clipboard.writeText(text).then(done);
@@ -318,222 +366,394 @@ function copy(text, button) {
   area.remove();
 }
 
-// each channel's card in the page, kept across refreshes (content id -> card):
-// a refresh changes what's in it, but its body and event box stay the same
-// elements. One taken out of the page, even for a moment, loses a middle-click
-// autoscroll, and the browser can't keep the reader's place on the page.
-const cards = {};
-
-function card(c) {
-  if (openedAt[c.id] !== c.opened) {
-    openedAt[c.id] = c.opened;
-    delete seen[c.id];
-    delete gone[c.id];
-    delete listed[c.id];
-    delete scrolled[c.id];
-    if (cards[c.id]) cards[c.id].peers.scrollTop = 0;
+// persistent peer table row: mutated in place so refreshes never rebuild the table
+class PeerRow {
+  constructor(addr) {
+    this.addr = addr;
+    this.tr = el("tr");
+    this.tds = PEER_COLS.map(([hKey, cls]) => {
+      const td = el("td", cls);
+      if (hKey) td.dataset.label = T(hKey);
+      this.tr.append(td);
+      return td;
+    });
+    setText(this.tds[0], addr);
+    this.tagsBoth = makeBoth(null);
+    this.tds[1].append(this.tagsBoth.el);
+    this.tagsKey = null;
   }
-  const was = cards[c.id];
-  const head = el("div", "head");
-  const state = c.closed ? "closed" : c.state;
-  // every content id of it: other ids of the same stream share the channel
-  const ids = (c.ids || [c.id]).map(cid => {
-    const id = el("button", "id", cid.slice(0, 8));
-    id.type = "button";
-    id.title = T("copyId", cid);
-    id.setAttribute("aria-label", T("copyIdLabel", cid));
-    id.onclick = e => { e.stopPropagation(); copy(cid, id); };  // doesn't fold
-    return id;
-  });
-  // a hyphen is a place to break a line: keep arrows like "-->" whole
-  const name = c.name.replace(/-(?=[->])/g, "-\u2060");
-  // folded: as you left it for this open/closed session, else once closed
-  const foldKey = c.opened + ":" + (c.closed ? 1 : 0);
-  const savedFold = folds[c.id];
-  const folded = savedFold && savedFold.key === foldKey ? savedFold.folded : !!c.closed;
-  const toggle = el("button", "toggle");
-  toggle.type = "button";
-  toggle.setAttribute("aria-expanded", String(!folded));
-  toggle.innerHTML = '<svg class="chevron" viewBox="0 0 24 24" fill="none" ' +
-    'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
-    'stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
-  toggle.append(el("h2", "", name));
-  const body = was ? was.body : el("div", "body");
-  body.hidden = folded;
-  const flip = () => {
-    const next = !body.hidden;
-    folds[c.id] = {key: foldKey, folded: next};
-    body.hidden = next;
-    toggle.setAttribute("aria-expanded", String(!next));
-    if (!next && cards[c.id]) place(c, cards[c.id]);
-  };
-  head.onclick = flip;  // anywhere on the header
-  toggle.onclick = e => { e.stopPropagation(); flip(); };
-  const badge = el("span", "badge " + state);
-  badge.innerHTML = '<svg viewBox="0 0 12 12" aria-hidden="true">' + SHAPE[state] + "</svg>";
-  badge.append(T(state));
-  head.append(toggle, ...ids, badge);
-  const kids = [];  // the body's, always these six, in this order
 
-  const facts = el("div", "facts");
-  const fact = (k, v) => {
-    const f = el("div", "fact");
-    f.append(el("span", "", k), el("b", "", v));
-    facts.append(f);
-  };
-  const live = !c.closed;
-  // a closed one keeps its last figures, greyed out; a dash if it never had any
-  const has = c.state != null;
-  if (!live) facts.classList.add("old");
-  fact(T("opened"), clock(c.opened));
-  fact(T(live ? "viewers" : "closed"), live ? fmt(c.viewers ?? 0, 0) : clock(c.closed));
-  fact(T("behind"), has ? unit(c.behind_live, 0, "s") : DASH);
-  fact(T("down"), has ? unit(kb(c.down), 0, "KB/s") : DASH);
-  fact(T("up"), has ? unit(kb(c.up), 0, "KB/s") : DASH);
-  fact(T("gotTotal"), has ? unit(c.got / 1e6, 1, "MB") : DASH);
-  fact(T("sentTotal"), has ? unit(c.sent / 1e6, 1, "MB") : DASH);
-  fact(T("pace"), has ? unit(c.pace, 2, "s") : DASH);
-  fact(T("declared"), has ? unit(c.declared_pace, 2, "s") : DASH);
-  fact(T("peers"), has ? fmt(c.peers.length, 0) : DASH);
-  fact(T("connecting"), has ? fmt(c.connecting, 0) : DASH);
-  fact(T("known"), has ? fmt(c.known, 0) : DASH);
-  fact(T("repeating"), has && c.repeating_for > 5 ? unit(c.repeating_for, 0, "s") : DASH);
-  fact(T("age"), has ? ago(c.video_age) : DASH);
-  kids.push(facts);
+  update(p) {
+    const isGone = p.gone != null;
+    setClass(this.tr, isGone ? "gone" : "");
+    const tagsKey = isGone
+      ? "g:" + ago(p.gone)
+      : (p.emitter ? 1 : 0) | (p.support ? 2 : 0) | (p.bootstrap ? 4 : 0) |
+        (p.incoming ? 8 : 0) | (p.choked ? 16 : 0) | (p.lagging ? 32 : 0);
+    if (tagsKey !== this.tagsKey) {
+      this.tagsKey = tagsKey;
+      for (const l of LANGS) setText(this.tagsBoth.spans[l], peerTags(p, In(l)));
+    }
+    setText(this.tds[2], isGone ? DASH : fmt(kb(p.rate), 0));
+    setText(this.tds[3], isGone ? DASH : fmt(kb(p.up), 0));
+    setText(this.tds[4], fmt(p.got / 1e6, 1));
+    setText(this.tds[5], fmt(p.sent / 1e6, 1));
+    setText(this.tds[6], isGone ? DASH : fmt(p.pieces, 0));
+    setText(this.tds[7], isGone ? DASH : fmt(p.pending, 0));
+    setText(this.tds[8], isGone ? DASH : ago(p.age));
+  }
 
-  // always there, at least two lines: a stall or an end doesn't push the rest
-  let text = live ? T("noStall") : "", bad = false;
-  if (c.end) { text = c.end; bad = true; }
-  else if (c.stall) { text = T("stopped") + " " + fmt(c.stall.for, 0) + " s: " + c.stall.cause; bad = true; }
-  else if (c.held) { text = T("notPlaying") + ": " + c.held; bad = true; }
-  kids.push(el("div", "line" + (bad ? " bad" : ""), text));
+  setLang() {
+    PEER_COLS.forEach(([hKey], i) => {
+      if (hKey) this.tds[i].dataset.label = T(hKey);
+    });
+    syncBothLang(this.tagsBoth);
+  }
+}
 
-  kids.push(el("h3", "", T("peers")));
-  const peers = live ? rows(c) : [];
-  const slot = was ? was.peers : el("div", "peers");
-  const peersTop = was ? slot.scrollTop : 0;
-  kids.push(slot);
-  if (!peers.length) {
-    slot.replaceChildren(el("p", "empty", live ? T("noPeer") : DASH));
-  } else {
-    // [heading, class, value, reasonable widest value(s)] in the language of t;
-    // units go in the heading, not in every cell
-    const cols = (p, t) => [
-      [t("peer"), "addr", p && p.addr, "255.255.255.255:65535"],
-      ["", "tags", p && (p.gone != null ? t("left", ago(p.gone))
-                       : [p.emitter && t("emitter"), p.support && t("support"),
-                          p.bootstrap && t("bootstrap"), p.incoming && t("incoming"),
-                          p.choked && t("choked"), p.lagging && t("lagging")]
-                         .filter(Boolean).join(", ")),
-       // any one tag, or having left: several wrap, one per line if they must
-       [t("emitter"), t("support"), t("bootstrap"), t("incoming"), t("choked"),
-        t("lagging"), t("left", ago(59 * 60))]],
-      [t("downCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.rate), 0)), fmt(99999, 0)],
-      [t("upCol"), "num", p && (p.gone != null ? DASH : fmt(kb(p.up), 0)), fmt(99999, 0)],
-      [t("got"), "num", p && fmt(p.got / 1e6, 1), fmt(99999.9, 1)],
-      [t("sent"), "num", p && fmt(p.sent / 1e6, 1), fmt(99999.9, 1)],
-      [t("pieces"), "num", p && (p.gone != null ? DASH : fmt(p.pieces, 0)), fmt(9999, 0)],
-      [t("pending"), "num", p && (p.gone != null ? DASH : fmt(p.pending, 0)), fmt(999, 0)],
-      [t("age"), "num", p && (p.gone != null ? DASH : ago(p.age)), ago(59 * 60)],
-    ];
-    const widths = colWidths(cols);
-    const t = el("table");
+const FACT_KEYS = [
+  "opened", "viewers", "behind", "down", "up", "gotTotal", "sentTotal",
+  "pace", "declared", "peers", "connecting", "known", "repeating", "age",
+];
+
+let serverNow = 0, goneFor = 30;
+
+// a channel's card: its elements are created once and a refresh only changes the
+// texts that differ. Rebuilding them every second is what made a page left open
+// grow, and an element taken out, even for a moment, loses its scroll, a text
+// selection and a middle-click autoscroll.
+class CardView {
+  constructor(cid) {
+    this.cid = cid;
+    this.opened = null;
+    this.closed = null;
+    this.isOld = false;
+    this.foldKey = null;
+    this.state = null;
+    this.rawName = "";
+    this.idsKey = "";
+    this.idButtons = [];
+    this.seen = {};
+    this.gone = {};
+    this.listed = [];
+    this.peerRows = new Map();
+    this.atBottom = true;
+    this.savedTop = 0;
+    this.needsPlace = false;
+    this.lastSeq = -1;
+    this.lineState = null;  // {live, end, stallFor, stallCause, held}
+
+    this.el = el("section");
+    this.head = el("div", "head");
+    this.toggle = el("button", "toggle");
+    this.toggle.type = "button";
+    this.toggle.innerHTML = '<svg class="chevron" viewBox="0 0 24 24" fill="none" ' +
+      'stroke="currentColor" stroke-width="2" stroke-linecap="round" ' +
+      'stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+    this.titleEl = el("h2");
+    this.toggle.append(this.titleEl);
+
+    this.badge = el("span", "badge");
+    this.badgeSvg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    this.badgeSvg.setAttribute("viewBox", "0 0 12 12");
+    this.badgeSvg.setAttribute("aria-hidden", "true");
+    this.badgeText = document.createTextNode("");
+    this.badge.append(this.badgeSvg, this.badgeText);
+    this.head.append(this.toggle, this.badge);
+
+    this.body = el("div", "body");
+    this.factsEl = el("div", "facts");
+    this.facts = FACT_KEYS.map(key => {
+      const f = el("div", "fact");
+      const labelEl = el("span", "", T(key));
+      const valueEl = el("b", "", DASH);
+      f.append(labelEl, valueEl);
+      this.factsEl.append(f);
+      return {key, labelEl, valueEl};
+    });
+
+    this.lineEl = el("div", "line");
+    this.peersHeading = el("h3", "", T("peers"));
+    this.peersSlot = el("div", "peers");
+    this.peersEmpty = el("p", "empty", T("noPeer"));
+    this.peersTable = el("table");
+    this.peersTable.hidden = true;
     const thead = el("thead"), hr = el("tr");
-    cols(null, T).forEach(([, cls], i) => {
+    const widths = colWidths();
+    this.headBoths = [];
+    PEER_COLS.forEach(([hKey, cls], i) => {
       const th = el("th", cls === "tags" ? "" : cls);
       th.style.width = widths[i] + "%";
-      th.append(both(t => cols(null, t)[i][0]));
+      th.scope = "col";
+      const b = makeBoth(t => hKey ? t(hKey) : "");
+      this.headBoths.push(b);
+      th.append(b.el);
       // the tags have no heading to see (it would only take room), but one to hear
       if (cls === "tags") {
         const sr = el("span", "sr");
-        sr.append(both(t => t("kind")));
+        const sb = makeBoth(t => t("kind"));
+        this.headBoths.push(sb);
+        sr.append(sb.el);
         th.append(sr);
       }
-      th.scope = "col";
       hr.append(th);
     });
     thead.append(hr);
-    const tbody = el("tbody");
-    for (const p of peers) {
-      const r = el("tr", p.gone != null ? "gone" : "");
-      for (const [h, cls, v] of cols(p, T)) {
-        // the tags are words: in every language, like the headings
-        const td = el("td", cls, cls === "tags" ? undefined : v);
-        if (cls === "tags") td.append(both(t => cols(p, t)[1][2]));
-        if (h) td.dataset.label = h;
-        r.append(td);
-      }
-      tbody.append(r);
-    }
-    t.append(thead, tbody);
-    slot.replaceChildren(t);
-  }
-  if (was) slot.scrollTop = peersTop;
+    this.peersTbody = el("tbody");
+    this.peersTable.append(thead, this.peersTbody);
+    this.peersSlot.append(this.peersEmpty, this.peersTable);
 
-  kids.push(el("h3", "", T("events")));
-  const ul = el("ul");
-  for (const e of c.events) {
+    this.eventsHeading = el("h3", "", T("events"));
+    this.eventsEl = el("div", "events");
+    this.eventsEl.tabIndex = 0;  // scrollable with the keyboard
+    this.eventsEmpty = el("p", "empty", T("noneYet"));
+    this.eventsUl = el("ul");
+    this.eventsUl.hidden = true;
+    this.eventsEl.append(this.eventsEmpty, this.eventsUl);
+
+    this.body.append(
+      this.factsEl, this.lineEl,
+      this.peersHeading, this.peersSlot,
+      this.eventsHeading, this.eventsEl,
+    );
+    this.el.append(this.head, this.body);
+
+    const flip = () => {
+      const next = !this.body.hidden;
+      this.body.hidden = next;
+      this.toggle.setAttribute("aria-expanded", String(!next));
+      if (!next) this.place();
+    };
+    this.head.onclick = flip;  // anywhere on the header
+    this.toggle.onclick = e => { e.stopPropagation(); flip(); };
+    this.eventsEl.onscroll = () => {
+      this.savedTop = this.eventsEl.scrollTop;
+      this.atBottom = this.eventsEl.scrollTop + this.eventsEl.clientHeight >=
+        this.eventsEl.scrollHeight - 4;
+    };
+  }
+
+  resetSession() {
+    this.seen = {};
+    this.gone = {};
+    this.listed = [];
+    this.peerRows.clear();
+    this.peersTbody.replaceChildren();
+    this.peersSlot.scrollTop = 0;
+    this.eventsUl.replaceChildren();
+    this.eventsUl.hidden = true;
+    this.eventsEmpty.hidden = false;
+    this.atBottom = true;
+    this.savedTop = 0;
+    this.needsPlace = false;
+    this.lastSeq = -1;
+  }
+
+  update(c, isOld) {
+    this.isOld = isOld;
+    if (this.opened !== c.opened) {
+      this.opened = c.opened;
+      this.resetSession();
+    }
+    this.closed = c.closed;
+    const live = !c.closed;
+    const state = c.closed ? "closed" : c.state;
+
+    // header: name, id buttons, state badge, fold
+    if (c.name !== this.rawName) {
+      this.rawName = c.name;
+      // a hyphen is a place to break a line: keep arrows like "-->" whole
+      setText(this.titleEl, c.name.replace(/-(?=[->])/g, "-\u2060"));
+      setAttr(this.eventsEl, "aria-label", T("eventsOf", c.name));
+    }
+    const ids = c.ids || [c.id];
+    const idsKey = ids.join(",");
+    if (idsKey !== this.idsKey) {
+      this.idsKey = idsKey;
+      for (const b of this.idButtons) { clearTimeout(b._copyTimer); b.remove(); }
+      this.idButtons = ids.map(cid => {
+        const b = el("button", "id", cid.slice(0, 8));
+        b.type = "button";
+        b._cid = cid;
+        b._kind = cid === c.infohash ? "copyIh" : "copyId";
+        b.title = T(b._kind, cid);
+        b.setAttribute("aria-label", T(b._kind + "Label", cid));
+        b.onclick = e => { e.stopPropagation(); copy(cid, b); };
+        this.head.insertBefore(b, this.badge);
+        return b;
+      });
+    }
+    if (state !== this.state) {
+      this.state = state;
+      setClass(this.badge, "badge " + state);
+      this.badgeSvg.innerHTML = SHAPE[state] || "";
+      setText(this.badgeText, T(state));
+    }
+    // folded: as you left it while it stays open (or closed), else once closed
+    const foldKey = c.opened + ":" + (c.closed ? 1 : 0);
+    if (foldKey !== this.foldKey) {
+      this.foldKey = foldKey;
+      this.body.hidden = !live;
+      setAttr(this.toggle, "aria-expanded", String(live));
+    }
+
+    // facts: a closed one keeps its last figures, greyed out; a dash if it never
+    // had any
+    const has = c.state != null;
+    setClass(this.factsEl, live ? "facts" : "facts old");
+    const secondKey = live ? "viewers" : "closed";
+    if (this.facts[1].key !== secondKey) {
+      this.facts[1].key = secondKey;
+      setText(this.facts[1].labelEl, T(secondKey));
+    }
+    const vals = [
+      clock(c.opened),
+      live ? fmt(c.viewers ?? 0, 0) : clock(c.closed),
+      has ? unit(c.behind_live, 0, "s") : DASH,
+      has ? unit(kb(c.down), 0, "KB/s") : DASH,
+      has ? unit(kb(c.up), 0, "KB/s") : DASH,
+      has ? unit(c.got / 1e6, 1, "MB") : DASH,
+      has ? unit(c.sent / 1e6, 1, "MB") : DASH,
+      has ? unit(c.pace, 2, "s") : DASH,
+      has ? unit(c.declared_pace, 2, "s") : DASH,
+      has ? fmt(c.peers.length, 0) : DASH,
+      has ? fmt(c.connecting, 0) : DASH,
+      has ? fmt(c.known, 0) : DASH,
+      has && c.repeating_for > 5 ? unit(c.repeating_for, 0, "s") : DASH,
+      has ? ago(c.video_age) : DASH,
+    ];
+    for (let i = 0; i < vals.length; i++) setText(this.facts[i].valueEl, vals[i]);
+
+    // always there, at least two lines: a stall or an end doesn't push the rest
+    this.lineState = {
+      live,
+      end: c.end || null,
+      stallFor: c.stall ? c.stall.for : null,
+      stallCause: c.stall ? c.stall.cause : null,
+      held: c.held || null,
+    };
+    this.renderLine();
+
+    // each peer keeps its row; rows only move when their order changes
+    const peers = live ? this.computePeers(c.peers || []) : [];
+    if (!peers.length) {
+      setText(this.peersEmpty, live ? T("noPeer") : DASH);
+      this.peersEmpty.hidden = false;
+      this.peersTable.hidden = true;
+      if (this.peerRows.size) {
+        this.peerRows.clear();
+        this.peersTbody.replaceChildren();
+      }
+    } else {
+      this.peersEmpty.hidden = true;
+      this.peersTable.hidden = false;
+      const keep = new Set();
+      for (const p of peers) keep.add(p.addr);
+      for (const [addr, row] of this.peerRows) {
+        if (!keep.has(addr)) {
+          row.tr.remove();
+          this.peerRows.delete(addr);
+        }
+      }
+      for (let i = 0; i < peers.length; i++) {
+        const p = peers[i];
+        let row = this.peerRows.get(p.addr);
+        if (!row) {
+          row = new PeerRow(p.addr);
+          this.peerRows.set(p.addr, row);
+        }
+        row.update(p);
+        const at = this.peersTbody.children[i];
+        if (at !== row.tr) this.peersTbody.insertBefore(row.tr, at || null);
+      }
+    }
+
+    this.updateEvents(c.events, c.events_delta);
+  }
+
+  renderLine() {
+    const s = this.lineState;
+    if (!s) return;
+    let text = s.live ? T("noStall") : "", bad = false;
+    if (s.end) { text = s.end; bad = true; }
+    else if (s.stallCause != null) {
+      text = T("stopped") + " " + fmt(s.stallFor, 0) + " s: " + s.stallCause;
+      bad = true;
+    } else if (s.held) { text = T("notPlaying") + ": " + s.held; bad = true; }
+    setClass(this.lineEl, bad ? "line bad" : "line");
+    setText(this.lineEl, text);
+  }
+
+  // peers that left stay a while (gone_for s, by aceclient's clock), dimmed, at
+  // their rank: you see who left. Ordered by total bytes received (descending),
+  // with first-seen order as a stable tiebreaker so 0 MB peers never jump around
+  computePeers(list) {
+    const here = Object.fromEntries(list.map(p => [p.addr, p]));
+    const was = this.seen, g = this.gone;
+    for (const a in was) if (!(a in here) && !(a in g)) g[a] = {p: was[a], left: serverNow};
+    for (const a in g) if (a in here || serverNow - g[a].left > goneFor) delete g[a];
+    this.seen = here;
+    const order = this.listed.filter(a => a in here || a in g);
+    for (const p of list) if (!order.includes(p.addr)) order.push(p.addr);
+    this.listed = order;
+    const rank = Object.fromEntries(order.map((a, i) => [a, i]));
+    return order
+      .map(a => a in here ? here[a] : {...g[a].p, gone: serverNow - g[a].left})
+      .sort((a, b) => (b.got - a.got) || (rank[a.addr] - rank[b.addr]));
+  }
+
+  appendEvent(e) {
     const li = el("li", e.level);
     const at = el("time", "", clock(e.at));
     at.dateTime = new Date(e.at * 1000).toISOString();
     li.append(at, e.text);
-    ul.append(li);
+    this.eventsUl.append(li);
+    this.lastSeq = e.seq;
   }
-  const events = was ? was.events : el("div", "events");
-  if (!was) {
-    events.tabIndex = 0;  // scrollable with the keyboard
-    events.onscroll = () => {
-      scrolled[c.id] = {top: events.scrollTop,
-        bottom: events.scrollTop + events.clientHeight >= events.scrollHeight - 4};
-    };
+
+  // delta: only the lines since the last answer; if not, all it keeps, and the
+  // ones shown are too old to continue from unless the two overlap
+  updateEvents(list, delta) {
+    if (!delta && !(list.length && list[0].seq <= this.lastSeq)) {
+      this.eventsUl.replaceChildren();
+      this.lastSeq = -1;
+    }
+    for (const e of list) {
+      if (e.seq <= this.lastSeq) continue;
+      this.appendEvent(e);
+      this.needsPlace = true;
+    }
+    while (this.eventsUl.childElementCount > MAX_EVENTS) this.eventsUl.firstChild.remove();
+    this.eventsUl.hidden = !this.eventsUl.childElementCount;
+    this.eventsEmpty.hidden = !this.eventsUl.hidden;
   }
-  events.setAttribute("aria-label", T("eventsOf", c.name));
-  events.replaceChildren(c.events.length ? ul : el("p", "empty", T("noneYet")));
-  kids.push(events);
 
-  if (!was) {
-    const box = el("section");
-    body.append(...kids);
-    box.append(head, body);
-    Object.assign(box, {head, body, peers: slot, events});
-    return cards[c.id] = box;
+  place() {  // once in the page, where it has sizes
+    if (this.body.hidden) return;
+    this.eventsEl.scrollTop = this.atBottom ? this.eventsEl.scrollHeight : this.savedTop;
   }
-  was.head.replaceWith(head);
-  was.head = head;
-  [...body.children].forEach((old, i) => old !== events && old !== was.peers && old.replaceWith(kids[i]));
-  return was;
-}
 
-// cards folded or unfolded by hand (content id -> {key, folded}), until state changes or reload
-const folds = {};
-const openedAt = {};  // content id -> c.opened last seen, to reset per-session UI state
+  setLang() {
+    for (const b of this.idButtons) {
+      b.title = T(b._kind, b._cid);
+      b.setAttribute("aria-label", T(b._kind + "Label", b._cid));
+    }
+    if (this.state) setText(this.badgeText, T(this.state));
+    for (const f of this.facts) setText(f.labelEl, T(f.key));
+    this.renderLine();
+    setText(this.peersHeading, T("peers"));
+    setText(this.peersEmpty, this.closed ? DASH : T("noPeer"));
+    for (const b of this.headBoths) syncBothLang(b);
+    for (const row of this.peerRows.values()) row.setLang();
+    setText(this.eventsHeading, T("events"));
+    setText(this.eventsEmpty, T("noneYet"));
+    setAttr(this.eventsEl, "aria-label", T("eventsOf", this.rawName));
+  }
 
-// peers that left stay a while (gone_for s, by aceclient's clock), dimmed, at
-// their rank: you see who left. Ordered by total bytes received (descending),
-// with first-seen order as a stable tiebreaker so 0 MB peers never jump around:
-const seen = {};    // addr -> the peer's figures, as last seen
-const gone = {};    // addr -> {p: its last figures, left: when it was missed}
-const listed = {};  // [addr], first-seen order for tiebreaking
-let serverNow = 0, goneFor = 30;
-function rows(c) {
-  const here = Object.fromEntries((c.peers || []).map(p => [p.addr, p]));
-  const was = seen[c.id] || {}, g = gone[c.id] || (gone[c.id] = {});
-  for (const a in was) if (!(a in here) && !(a in g)) g[a] = {p: was[a], left: serverNow};
-  for (const a in g) if (a in here || serverNow - g[a].left > goneFor) delete g[a];
-  seen[c.id] = here;
-  const order = (listed[c.id] || []).filter(a => a in here || a in g);
-  for (const p of c.peers || []) if (!order.includes(p.addr)) order.push(p.addr);
-  listed[c.id] = order;
-  const rank = Object.fromEntries(order.map((a, i) => [a, i]));
-  return order
-    .map(a => a in here ? here[a] : {...g[a].p, gone: serverNow - g[a].left})
-    .sort((a, b) => (b.got - a.got) || (rank[a.addr] - rank[b.addr]));
-}
-
-function place(c, box) {  // once in the page, where it has sizes
-  if (box.body.hidden) return;
-  const e = box.events, was = scrolled[c.id];
-  e.scrollTop = !was || was.bottom ? e.scrollHeight : was.top;
+  destroy() {
+    for (const b of this.idButtons) clearTimeout(b._copyTimer);
+    this.el.remove();
+  }
 }
 
 // the theme button: system, light, dark; remembered in this browser if it can
@@ -557,6 +777,58 @@ document.getElementById("theme").onclick = () => {
   const now = document.documentElement.dataset.theme || "system";
   theme(THEMES[(THEMES.indexOf(now) + 1) % THEMES.length]);
 };
+
+// persistent page-level elements
+const root = document.getElementById("channels");
+const emptyEl = root.querySelector(".empty");
+const earlierBtn = el("button", "earlier");
+earlierBtn.type = "button";
+earlierBtn.onclick = () => { earlier = !earlier; syncChannelList(); };
+
+const warnBox = document.getElementById("warnings");
+const warnTitle = el("h3", "", T("configWarn"));
+const warnUl = el("ul");
+warnBox.append(warnTitle, warnUl);
+let lastWarnKey = "";
+
+const cards = new Map();  // content id -> CardView
+let channelOrder = [];    // content ids, in the order they are shown
+// a (re)load starts clean: channels closed before it are left out, unless asked
+// for (aceclient's clock: the page's may differ)
+let since = null, earlier = false, shown = null;
+let openCount = 0, stalledCount = 0, oldCount = 0;
+
+function updateTitle() {
+  if (!shown) return;
+  document.title = "aceclient · " + T("open", openCount) +
+    (stalledCount ? " · " + T("stalledN", stalledCount) : "");
+}
+
+function syncChannelList() {
+  const visible = [];
+  for (const id of channelOrder) {
+    const cv = cards.get(id);
+    if (cv && (earlier || !cv.isOld)) visible.push(cv.el);
+  }
+  const desired = visible.length ? visible : [emptyEl];
+  setText(emptyEl, T("noChannels"));
+  if (oldCount) {
+    setText(earlierBtn, earlier ? T("hideEarlier") : T("showEarlier", oldCount));
+    desired.push(earlierBtn);
+  }
+  const desiredSet = new Set(desired);
+  for (const child of [...root.children])
+    if (!desiredSet.has(child)) child.remove();
+  let moved = false;
+  desired.forEach((e, i) => {
+    if (root.children[i] === e) return;
+    root.insertBefore(e, root.children[i] || null);
+    moved = true;
+  });
+  // moving a card loses its log's scroll
+  if (moved) for (const cv of cards.values()) cv.place();
+}
+
 // the language button: English and Spanish; remembered like the theme
 function language() {
   document.documentElement.lang = lang;
@@ -570,89 +842,113 @@ document.getElementById("lang").onclick = () => {
   try { localStorage.setItem("lang", lang); } catch (e) {}
   language();
   theme(document.documentElement.dataset.theme || "system");
-  if (shown) render(shown);
-  else document.querySelector("#channels .empty").textContent = T("loading");
+  setText(warnTitle, T("configWarn"));
+  if (shown) {
+    for (const cv of cards.values()) cv.setLang();
+    syncChannelList();
+    updateTitle();
+  } else {
+    setText(emptyEl, T("loading"));
+  }
   if (last) stamp();
 };
 language();
-document.querySelector("#channels .empty").textContent = T("loading");
+setText(emptyEl, T("loading"));
 let saved = "system";
 try { saved = localStorage.getItem("theme") || "system"; } catch (e) {}
 theme(THEMES.includes(saved) ? saved : "system");
 
 let last = 0;  // when the last answer came
-// a (re)load starts clean: channels closed before it are left out, unless asked
-// for (aceclient's clock: the page's may differ)
-let since = null, earlier = false, shown = null;
 function render(s) {
-  shown = s;
   if (since === null) since = s.now;
   serverNow = s.now;
   goneFor = s.gone_for;
-  const warnBox = document.getElementById("warnings");
+
   const warns = s.warnings || [];
-  warnBox.hidden = !warns.length;
-  if (warns.length) {
-    const ul = el("ul");
-    for (const w of warns) ul.append(el("li", "", w));
-    warnBox.replaceChildren(el("h3", "", T("configWarn")), ul);
-  } else {
-    warnBox.replaceChildren();
+  const warnKey = warns.join("\0");
+  if (warnKey !== lastWarnKey) {
+    lastWarnKey = warnKey;
+    warnBox.hidden = !warns.length;
+    warnUl.replaceChildren(...warns.map(w => el("li", "", w)));
   }
-  const root = document.getElementById("channels");
-  const old = s.channels.filter(c => c.closed && c.closed < since);
-  const list = earlier ? s.channels : s.channels.filter(c => !old.includes(c));
-  const allIds = new Set(s.channels.map(c => c.id));
-  for (const map of [seen, gone, listed, scrolled, openedAt, folds])
-    for (const id in map) if (!allIds.has(id)) delete map[id];
-  for (const id in cards) if (!list.some(c => c.id === id)) delete cards[id];
-  const boxes = list.map(card);
-  const shownBoxes = boxes.length ? [...boxes] : [el("p", "empty", T("noChannels"))];
-  if (old.length) {
-    const b = el("button", "earlier", earlier ? T("hideEarlier") : T("showEarlier", old.length));
-    b.type = "button";
-    b.onclick = () => { earlier = !earlier; render(shown); };
-    shownBoxes.push(b);
+
+  const allIds = new Set();
+  channelOrder = [];
+  openCount = 0;
+  stalledCount = 0;
+  oldCount = 0;
+  for (const c of s.channels) {
+    allIds.add(c.id);
+    channelOrder.push(c.id);
+    const isOld = Boolean(c.closed && c.closed < since);
+    if (isOld) oldCount++;
+    if (!c.closed) {
+      openCount++;
+      if (c.state === "stalled") stalledCount++;
+    }
+    let cv = cards.get(c.id);
+    if (!cv) {
+      cv = new CardView(c.id);
+      cards.set(c.id, cv);
+    }
+    cv.update(c, isOld);
   }
-  // the same cards in the same order: only what's around them changes
-  const now = [...root.children];
-  if (now.length === shownBoxes.length &&
-      shownBoxes.every((b, i) => b === now[i] || !b.events && !now[i].events))
-    shownBoxes.forEach((b, i) => b !== now[i] && now[i].replaceWith(b));
-  else root.replaceChildren(...shownBoxes);
-  list.forEach((c, i) => place(c, boxes[i]));
-  const open = s.channels.filter(c => !c.closed);
-  const stalled = open.filter(c => c.state === "stalled").length;
-  document.title = "aceclient · " + T("open", open.length) +
-    (stalled ? " · " + T("stalledN", stalled) : "");
+  for (const [id, cv] of cards) {
+    if (!allIds.has(id)) {
+      cv.destroy();
+      cards.delete(id);
+    }
+  }
+  syncChannelList();
+  for (const cv of cards.values()) {
+    if (cv.needsPlace) {
+      cv.needsPlace = false;
+      cv.place();
+    }
+  }
+  shown = {now: s.now};
+  updateTitle();
 }
 
 function stamp() {
   const updated = document.getElementById("updated");
-  updated.textContent = updated.className === "updated" ? T("updated", clock(last))
-    : last ? T("noAnswer", clock(last)) : T("unreachable");
+  setText(updated, updated.className === "updated" ? T("updated", clock(last))
+    : last ? T("noAnswer", clock(last)) : T("unreachable"));
 }
 
+// in a tab nobody is looking at: only so its title still says what is stalled
+const HIDDEN_REFRESH = 15;
+let timer = null, inFlight = false;
+let boot = null, seq = null;  // the last answer's: the next one brings what came after
+
 async function refresh() {
+  if (inFlight) return;
+  inFlight = true;
+  clearTimeout(timer);
   let wait = 5;
   const updated = document.getElementById("updated");
   try {
-    const r = await fetch("status.json", {cache: "no-store"});
+    const r = await fetch("status.json" + (boot ? `?after=${seq}&boot=${boot}` : ""),
+      {cache: "no-store"});
     const s = await r.json();
     wait = s.refresh;
     last = Date.now() / 1000;
-    // a redraw would undo a text selection: wait until it's gone
-    if (String(window.getSelection())) return setTimeout(refresh, wait * 1000);
     render(s);
-    updated.className = "updated";
+    ({boot, seq} = s);
+    setClass(updated, "updated");
     stamp();
   } catch (e) {
     // keep what was shown, and say it may be out of date
-    updated.className = "updated bad";
+    boot = null;
+    setClass(updated, "updated bad");
     stamp();
+  } finally {
+    inFlight = false;
   }
-  setTimeout(refresh, wait * 1000);
+  timer = setTimeout(refresh, (document.hidden ? Math.max(wait, HIDDEN_REFRESH) : wait) * 1000);
 }
+
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 refresh();
 </script>
 </body>

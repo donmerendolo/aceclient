@@ -47,7 +47,7 @@ def draw(browser, lang, scheme):
     def status(route):
         route.fulfill(json=next(answers, last))
 
-    page.route("**/status.json", status)
+    page.route("**/status.json*", status)
     page.route(URL, lambda r: r.fulfill(body=PAGE, content_type="text/html"))
     # the page's clock at the time of the first answer, then one refresh per answer
     page.clock.install(time=snapshots[0]["now"])

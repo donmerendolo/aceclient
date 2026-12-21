@@ -11,6 +11,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Corregido
 
+- La página `/status` abierta mucho rato gastaba cada vez más memoria en el navegador: cada segundo volvía a pedir y a dibujar todo, con el log entero de cada canal. Ahora solo pide las líneas nuevas del log y solo cambia lo que ha cambiado; en una pestaña en segundo plano pregunta cada 15 s.
+- Un canal abierto por infohash que fallaba y se volvía a abrir salía dos veces en `/status`: ahora es una sola tarjeta. El botón de copiar dice si lo que copia es un content id o un infohash.
 - Una lista pedida con `playlists.pattern` que se renombraba en su origen seguía contando, con el nombre viejo, para quitar repetidos de las demás hasta reiniciar aceclient: si al renombrarla cambiaba de sitio en el orden, sus canales desaparecían de todas las listas, también de la suya con el nombre nuevo. Ahora, cuando el origen contesta 404 por ese nombre, se olvida.
 - Con un emisor que solo hace una pieza de vez en cuando (muerto en la práctica), aceclient mandaba al reproductor vídeo de hace horas: `stream.max_age` no lo paraba, porque la hora de esas piezas se olvidaba antes de comprobarla. Ahora se mira la hora de la pieza más nueva que ha llegado (una hora falsa de un peer no la puede hacer más vieja): si es de hace más de `stream.max_age`, no sale nada (`not playing: video made 24 min ago`) y el canal se cierra a los `stream.start_deadline` segundos, así que Dispatcharr puede pasar a otra fuente antes.
 - aceclient no atendía las peticiones urgentes (HP_REQUEST) que un engine oficial manda al peer más rápido cuando otro tarda más de 5 s en darle una pieza: se quedaba esperando a ese otro. Ahora las sirve como cualquier petición.

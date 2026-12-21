@@ -40,7 +40,7 @@ def test_each_channel_keeps_its_own_log_lines(monkeypatch):
     finally:
         logging.getLogger().setLevel(old)
         logging.getLogger().removeHandler(status.capture)
-    a = [text for _, _, text in status.records["a" * 40].events]
+    a = [text for _, _, _, text in status.records["a" * 40].events]
     assert a == ["aaaaaaaa: hello", "peer of aaaaaaaa"]
     assert status.records["b" * 40].name == "Channel b"
 
@@ -132,3 +132,103 @@ def test_status_view_exposes_active_config_warnings(monkeypatch):
         "peers.window is no longer used",
         "config.toml not reloaded: bad value",
     ]
+
+
+def test_incremental_status_events_and_boot_resync(monkeypatch):
+    monkeypatch.setattr(status, "records", {})
+    r, _ = status.opened(transport("a" * 40))
+    r.add_event(1000.0, "INFO", "first")
+
+    full = status.view()
+    assert full["boot"] == status.BOOT
+    assert not full["channels"][0]["events_delta"]
+    assert [e["text"] for e in full["channels"][0]["events"]] == ["first"]
+    seq1 = full["seq"]
+
+    # no new events since seq1 -> empty delta
+    delta0 = status.view(after=seq1, boot=full["boot"])
+    assert delta0["channels"][0]["events_delta"] is True
+    assert delta0["channels"][0]["events"] == []
+    assert delta0["seq"] == seq1
+
+    # one new event -> only that event is returned
+    r.add_event(1001.0, "WARNING", "second")
+    delta1 = status.view(after=seq1, boot=full["boot"])
+    assert delta1["channels"][0]["events_delta"] is True
+    assert [e["text"] for e in delta1["channels"][0]["events"]] == ["second"]
+    assert delta1["seq"] > seq1
+
+    # server restart (different boot token) -> full event list returned
+    resync = status.view(after=delta1["seq"], boot="deadbeef")
+    assert not resync["channels"][0]["events_delta"]
+    assert [e["text"] for e in resync["channels"][0]["events"]] == ["first", "second"]
+
+    # reopening a channel bumps opened_seq -> full inherited events sent once
+    r.close("closed: no viewers left")
+    seq_closed = status.view(after=delta1["seq"], boot=full["boot"])["seq"]
+    r2, _ = status.opened(transport("a" * 40))
+    r2.add_event(1002.0, "INFO", "reopened")
+    after_reopen = status.view(after=seq_closed, boot=full["boot"])
+    assert not after_reopen["channels"][0]["events_delta"]
+    assert [e["text"] for e in after_reopen["channels"][0]["events"]] == [
+        "first",
+        "second",
+        "reopened",
+    ]
+
+
+def test_http_status_json_supports_after_and_boot(monkeypatch):
+    from aceclient import server
+
+    monkeypatch.setattr(status, "records", {})
+    r, _ = status.opened(transport("f" * 40))
+    r.add_event(1000.0, "INFO", "one")
+    monkeypatch.setattr(cfg.server, "port", free_port())
+    monkeypatch.setattr(cfg.server, "bind", "127.0.0.1")
+
+    async def get_json(target):
+        rd, wr = await connect(cfg.server.port)
+        wr.write(f"GET {target} HTTP/1.1\r\n\r\n".encode())
+        await wr.drain()
+        data = await rd.read()
+        wr.close()
+        return json.loads(data.split(b"\r\n\r\n", 1)[1])
+
+    async def main():
+        task = asyncio.create_task(server.serve_http())
+        try:
+            first = await get_json("/status.json")
+            empty = await get_json(
+                f"/status.json?after={first['seq']}&boot={first['boot']}"
+            )
+            r.add_event(1001.0, "INFO", "two")
+            second = await get_json(
+                f"/status.json?after={first['seq']}&boot={first['boot']}"
+            )
+            bad = await get_json("/status.json?after=notanint&boot=x")
+            return first, empty, second, bad
+        finally:
+            task.cancel()
+
+    first, empty, second, bad = asyncio.run(main())
+    assert [e["text"] for e in first["channels"][0]["events"]] == ["one"]
+    assert empty["channels"][0]["events"] == []
+    assert empty["channels"][0]["events_delta"] is True
+    assert [e["text"] for e in second["channels"][0]["events"]] == ["two"]
+    assert [e["text"] for e in bad["channels"][0]["events"]] == ["one", "two"]
+
+
+def test_a_dead_infohash_and_its_channel_share_one_card(monkeypatch):
+    monkeypatch.setattr(status, "records", {})
+    ih = "1" * 40
+    status.failed(ih, "D1", "ended: nobody gave it", [("WARNING", "no peer")])
+    (card,) = status.view()["channels"]
+    assert card["id"] == card["infohash"] == ih and card["name"] == "D1"
+
+    # asked for again, and this time a peer gives its transport file
+    t = transport("a" * 40)
+    t.infohash = bytes.fromhex(ih)
+    status.opened(t)
+    (card,) = status.view()["channels"]
+    assert card["id"] == "a" * 40 and card["closed"] is None
+    assert [e["text"] for e in card["events"]] == ["no peer"]

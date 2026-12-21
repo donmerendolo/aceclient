@@ -9,6 +9,8 @@ import collections
 import contextvars
 import functools
 import logging
+import secrets
+import threading
 import time
 import types
 from importlib import resources
@@ -23,6 +25,12 @@ CLOSED = 10
 REFRESH = 1.0
 GONE = 30.0
 
+# log lines are numbered across channels, so the page asks only for the ones after
+# the last it has; BOOT tells it the numbers started again
+BOOT = secrets.token_hex(4)
+_seq = 0
+_lock = threading.Lock()  # lines also come from worker threads
+
 current = contextvars.ContextVar("channel", default=None)
 records = {}  # content id -> Record: the open channels and the last closed ones
 
@@ -31,11 +39,20 @@ class Record:
     def __init__(self, t):
         self.cid, self.name = t.content_id, t.name.strip()
         self.ids = [t.content_id]  # and any other content id of the same stream
+        # the stream's identity: an id may be this too (opened by infohash, dead)
+        self.infohash = ih.hex() if (ih := getattr(t, "infohash", None)) else None
         self.opened, self.closed, self.end = time.time(), None, None
+        self.opened_seq = _seq  # the page has none of its lines from before this
         self.events = collections.deque(maxlen=EVENTS)
         self.swarm = self.out = None  # set once they exist
         self.recorder = None  # its recording (record.Recorder), if asked for
         self.last = {}  # its figures when it closed: still shown, greyed out
+
+    def add_event(self, at, level, text):
+        global _seq
+        with _lock:  # numbered and kept at once: view() can't see one without the other
+            _seq += 1
+            self.events.append((_seq, at, level, text))
 
     def close(self, end):
         self.last = self.figures(time.monotonic())
@@ -49,18 +66,23 @@ class Record:
         for r in closed[: max(0, len(closed) - CLOSED)]:
             del records[r.cid]
 
-    def view(self, now):
+    def view(self, now, after=None):
+        delta = after is not None and self.opened_seq < after
+        with _lock:
+            events = [e for e in self.events if not delta or e[0] > after]
         d = {
             "id": self.cid,
             "ids": self.ids,
+            "infohash": self.infohash,
             "name": self.name,
             "opened": self.opened,
             "closed": self.closed,
             "end": self.end,
             "events": [
-                {"at": at, "level": level, "text": text}
-                for at, level, text in self.events  # oldest first
+                {"seq": seq, "at": at, "level": level, "text": text}
+                for seq, at, level, text in events  # oldest first
             ],
+            "events_delta": delta,
         }
         return d | (self.last if self.closed else self.figures(now))
 
@@ -73,12 +95,21 @@ class Record:
         return d
 
 
+def same_stream(a, b):
+    return a.cid == b.cid or (a.infohash is not None and a.infohash == b.infohash)
+
+
 def opened(t):
     """A channel opens: (its Record, a context for its tasks). What runs in that
     context, and the tasks started from it, log into the Record; whoever opened
     the channel (the HTTP server...) keeps its own context."""
-    old = records.pop(t.content_id, None)
-    record = records[t.content_id] = Record(t)
+    record = Record(t)
+    # its card from last time, maybe under another id of the same stream: a
+    # content id, or the infohash if nobody gave its transport file then
+    old = next((r for r in records.values() if same_stream(r, record)), None)
+    if old:
+        del records[old.cid]
+    records[t.content_id] = record
     if old:  # reopened: what happened last time is still worth seeing
         record.events.extend(old.events)
     context = contextvars.copy_context()
@@ -86,12 +117,14 @@ def opened(t):
     return record, context
 
 
-def failed(cid, name, end, events=()):
+def failed(ih, name, end, events=()):
     """A channel that never opened (no transport to open it with): a closed
     card that says why, with what happened, as (level, line)."""
-    record, _ = opened(types.SimpleNamespace(content_id=cid, name=name))
+    t = types.SimpleNamespace(content_id=ih, name=name, infohash=bytes.fromhex(ih))
+    record, _ = opened(t)
     now = time.time()
-    record.events.extend((now, level, text) for level, text in events)
+    for level, text in events:
+        record.add_event(now, level, text)
     record.close(end)
 
 
@@ -105,7 +138,7 @@ class Capture(logging.Handler):
         if (r := current.get()) is None:
             return
         if record.levelno >= logging.INFO:
-            r.events.append((record.created, record.levelname, record.getMessage()))
+            r.add_event(record.created, record.levelname, record.getMessage())
         if r.recorder:
             r.recorder.line(record)
 
@@ -113,7 +146,12 @@ class Capture(logging.Handler):
 capture = Capture(logging.DEBUG)
 
 
-def view():
+def view(after=None, boot=None):
+    """after, boot: `seq` and `boot` of the page's last answer, to get only the log
+    lines since then. All of them without it, or if aceclient restarted."""
+    if boot != BOOT:
+        after = None
+    seq = _seq  # before reading any channel: a line logged meanwhile comes again
     now = time.monotonic()
     # the open ones, the newest first, then the closed ones, the latest first
     rs = sorted(
@@ -124,8 +162,10 @@ def view():
         "now": time.time(),  # the page tells old from new by this clock, not its own
         "refresh": REFRESH,
         "gone_for": GONE,
+        "boot": BOOT,
+        "seq": seq,
         "warnings": config.status_warnings(),
-        "channels": [r.view(now) for r in rs],
+        "channels": [r.view(now, after) for r in rs],
     }
 
 
