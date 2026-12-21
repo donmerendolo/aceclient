@@ -237,7 +237,8 @@ def resolve_content_id(cid):
             # to the id. The <checksum> element is no proof: it's the sha1 of the file
             # (not the id), and it comes in the same unauthenticated reply. Neither is
             # the MAC against someone on the path: its key ships with every engine.
-            # The servers offer no working HTTPS (expired certificates).
+            # The servers offer no working HTTPS (expired certificates, and a 404
+            # for /gettorrent even without checking them).
             signed = (
                 bool(sig)
                 and root.get("r") == r
