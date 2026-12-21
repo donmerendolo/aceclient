@@ -1072,7 +1072,7 @@ class Swarm:
         return (
             f"{ip}:{port} ({role}"
             f"{'incoming, ' if p.incoming else ''}"
-            f"{'choked' if p.choked else 'unchoked'} for {now - p.since:.0f}s, "
+            f"connected {now - p.since:.0f}s, {'choked' if p.choked else 'unchoked'}, "
             f"has {len(p.have)} pieces{span}, asked {p.asked_chunks} chunks, "
             f"got {p.got_chunks} ({p.got_bytes / 1e3:.0f} KB), "
             f"sent {p.uploaded / 1e3:.0f} KB, "

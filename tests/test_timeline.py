@@ -132,6 +132,16 @@ def test_audio_drifting_from_the_video_is_reported():
     assert t.feed(pes_with_pts(104) + audio(104.1))[1] == [("together", 0.1)]
 
 
+def test_a_gap_inside_one_piece_does_not_report_its_audio():
+    audio = lambda seconds: pes(0x101, 0xC0, seconds)
+
+    t = Timeline()
+    t.feed(PAT + PMT + pes_with_pts(100) + audio(100.1))
+    gap = audio(106) + pes_with_pts(106) + audio(106.1)
+    assert [e for e, _ in t.feed(gap)[1]] == ["ahead"]
+    assert not t.av_apart
+
+
 def test_repeats_not_skipped_pass_through_and_memory_survives_them():
     t = Timeline(skip_ahead=lambda seconds, ends: seconds < 3)  # only short ones
     t.feed(PAT + PMT + b"".join(_vf(100 + i / 25, b"f%d" % i) for i in range(100)))

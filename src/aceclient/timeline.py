@@ -185,6 +185,7 @@ class Timeline:
                 return buf[: -2 * PACKET], []
             self.synced = True
         out, out_len, kept_from, events, hold = [], 0, i, [], None
+        was_apart = self.av_apart
         # where the frame starting now began: right after the last packet of the
         # frame before (its PAT, PMT and audio come before its video starts), so
         # a repeat is cut out whole, and what goes on starts whole
@@ -355,6 +356,12 @@ class Timeline:
             self.tail = (self.tail + sent)[-TAIL:]
         self.hash_frames(sent)
         self.offset += len(sent)
+        # apart and together again within one piece (the emitter's gap, its audio
+        # first): only what is still so at its end is news
+        av = [e for e in events if e[0] in AV_EVENTS]
+        if len(av) > 1:
+            last = av[-1:] if self.av_apart != was_apart else []
+            events = [e for e in events if e[0] not in AV_EVENTS] + last
         return sent, events
 
     def take_breaks(self):
