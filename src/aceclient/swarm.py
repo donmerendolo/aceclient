@@ -838,6 +838,11 @@ class Swarm:
             if swarms.get(self.t.infohash) is self:
                 del swarms[self.t.infohash]
             self.peers.close()
+            # its parts and peers refer to each other: until Python's cycle collector
+            # comes by, which can take many minutes, its video would stay in memory
+            self.upload.store.clear()
+            self.pieces.chunks.clear()
+            self.pieces.done.clear()
 
     async def loop(self):
         self.peers.spawn(self.peers.trackers())

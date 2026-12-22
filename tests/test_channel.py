@@ -3,6 +3,7 @@ import contextlib
 from types import SimpleNamespace
 
 import pytest
+from fake import transport
 from tsdata import IDR, P_SLICE, PAT, PMT, VIDEO_PID, packet, pes_with_pts
 
 from aceclient import channel
@@ -373,3 +374,22 @@ def test_an_infohash_no_peer_has_is_a_dead_channel_with_a_card(monkeypatch):
         asyncio.run(Channel.open(f"infohash:{ih}"))
     (card,) = status.view()["channels"]
     assert card["name"] == "Sports One"
+
+
+def test_a_closed_channel_lets_go_of_its_video_at_once():
+    # its parts refer to each other: what they hold would wait for Python's
+    # cycle collector, which can take many minutes to come by
+    async def run():
+        chan = Channel(transport(name="x", trackers=[]), None)
+        await asyncio.sleep(0)
+        pieces, upload = chan.swarm.pieces, chan.swarm.upload
+        held = upload.store, pieces.chunks, pieces.done, chan.out.recent
+        upload.store[1] = (0, b"piece")
+        pieces.chunks[2], pieces.done[3] = {0: (b"chunk", None)}, b"piece"
+        chan.out.recent.append(b"piece")
+        chan.task.cancel()
+        await asyncio.gather(chan.task, return_exceptions=True)
+        await asyncio.sleep(0)  # its done callback
+        return held
+
+    assert not any(asyncio.run(run()))

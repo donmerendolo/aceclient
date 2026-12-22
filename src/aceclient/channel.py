@@ -190,6 +190,7 @@ class Output:
         for q in list(self.queues):
             self.drop(q, "stream ended")
         self.closed = True
+        self.recent.clear()  # up to 30 s of video (see Swarm.run)
 
     @staticmethod
     async def start(get):
