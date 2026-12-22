@@ -31,6 +31,7 @@
 #   LAB_SERIAL=1   one after another instead: when a failure looks like load
 #                  (several scenarios time stalls)
 #   LAB_DIR        work folder: engine, logs, outputs (default lab/work)
+#   LAB_PORT_OFFSET shift all base ports by this (e.g. 2000 when 6878/8090 are busy)
 #   ENGINE_URL     where to get the engine
 #   ENGINE_SHA256  what it must hash to
 set -u
@@ -43,13 +44,14 @@ ENGINE_SHA256=${ENGINE_SHA256:-9b6bbd76a55e5a434641afae3b9cf8e6154ce1cf392152ec3
 ENGINE=$WORK/engine
 
 # ports on 127.0.0.1, for the first scenario: each other one adds 100
-TS_PORT=8090       # the test stream, read by the emitter
-TRACKER_PORT=8098
-SRC_PORT=7764      # the emitter's peer port
-WWW_PORT=8097      # serves the transport file to the official client
-CLI_PORT=8621      # the official client's peer port
-CLI_HTTP=6878
-CLI_API=62062
+PORT_OFFSET=${LAB_PORT_OFFSET:-0}
+TS_PORT=$((8090 + PORT_OFFSET))       # the test stream, read by the emitter
+TRACKER_PORT=$((8098 + PORT_OFFSET))
+SRC_PORT=$((7764 + PORT_OFFSET))      # the emitter's peer port
+WWW_PORT=$((8097 + PORT_OFFSET))      # serves the transport file to the official client
+CLI_PORT=$((8621 + PORT_OFFSET))      # the official client's peer port
+CLI_HTTP=$((6878 + PORT_OFFSET))
+CLI_API=$((62062 + PORT_OFFSET))
 
 PGROUPS=()  # process groups started, stopped on exit
 

@@ -56,6 +56,7 @@ Los dos de HLS necesitan `ffmpeg`. Usan los puertos de 11000 a 11633 de `127.0.0
 | Variable | Por defecto |
 |---|---|
 | `LAB_DIR` | `lab/work` |
+| `LAB_PORT_OFFSET` | `0` (desplaza todos los puertos base, p. ej. `2000` si 6878 u 8090 están ocupados) |
 | `ENGINE_URL` | el engine 3.2.11 para Ubuntu 22.04 de `download.acestream.media` |
 | `ENGINE_SHA256` | `9b6bbd76a55e5a434641afae3b9cf8e6154ce1cf392152ec3aed5ac265432b2e` |
 
