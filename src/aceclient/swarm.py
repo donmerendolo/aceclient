@@ -201,7 +201,12 @@ class Swarm:
             lambda: self.upload.rechoke(),
         )
         self.connected = self.peers.connected  # the same dict, for every part
-        self.upload = Uploads(transport, self.connected, self.pace.secs)
+        self.upload = Uploads(
+            transport,
+            self.connected,
+            self.pace.secs,
+            getattr(out, "waiting", lambda: 0),
+        )
         self.pieces = Pieces(
             transport, self.connected, self.pace.secs, self.got_piece, self.peers.ban
         )

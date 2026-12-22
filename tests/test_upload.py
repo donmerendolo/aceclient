@@ -1,3 +1,4 @@
+import asyncio
 import math
 import struct
 from types import SimpleNamespace
@@ -95,6 +96,27 @@ def test_what_viewers_have_in_memory_is_served_too(monkeypatch):
     for keep, room in ((5.0, 20), (60.0, 60), (0.0, 0)):
         monkeypatch.setattr(cfg.upload, "keep", keep)
         assert s.room() == room
+
+
+def test_what_a_viewer_behind_waits_for_is_served_until_it_has_it(monkeypatch):
+    from aceclient.channel import Output
+
+    monkeypatch.setattr(cfg.upload, "keep", 2.0)
+    monkeypatch.setattr(cfg.stream, "start_behind", 2.0)
+    out, sent, q = Output(), [], asyncio.Queue()
+    s = uploads(peer(sent))
+    s.secs, s.waiting = lambda: 1.0, out.waiting
+    out.join(q)  # paused: it reads nothing
+    for i in range(10):
+        s.keep(i, b"x" * 12, 1.0)
+        q.put_nowait((b"x",))
+    assert len(s.store) == 9 and s.chunk(1, 0)  # not yet told of the last one
+    while not q.empty():  # it caught up
+        q.get_nowait()
+    s.keep(10, b"x" * 12, 1.0)
+    assert sorted(s.store) == [9, 10]
+    lost = [struct.unpack(">Q", m)[0] for _, k, m in sent if k == LOST]
+    assert lost == list(range(9))
 
 
 def test_each_peers_upload_rate_is_sampled():

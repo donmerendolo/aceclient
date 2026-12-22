@@ -177,6 +177,10 @@ class Output:
             MAX_BACKLOG, max(2, math.ceil(cfg.stream.viewer_backlog / self.secs()))
         )
 
+    def waiting(self):
+        """Pieces the viewer furthest behind has still to be sent."""
+        return max((q.qsize() for q in self.queues), default=0)
+
     def join(self, q, cut=None):
         if self.closed:
             raise ConnectionError("stream ended")

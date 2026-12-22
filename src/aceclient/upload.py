@@ -42,7 +42,9 @@ class Uploads:
     """connected: the swarm's peers (shared, by address); secs: seconds per piece,
     as best known."""
 
-    def __init__(self, t, connected, secs):
+    def __init__(self, t, connected, secs, waiting=lambda: 0):
+        # pieces the viewer furthest behind has still to be sent (Output.waiting)
+        self.waiting = waiting
         self.t, self.connected, self.secs = t, connected, secs
         self.store = {}  # piece -> (source time, piece with signature): to upload
         self.uploaded = 0  # bytes of chunks sent to peers
@@ -68,11 +70,14 @@ class Uploads:
 
     def room(self):
         """Pieces kept to serve: upload.keep seconds of them (capped), and no less
-        than start_behind: those are in memory for viewers anyway. 0: none."""
+        than start_behind, nor than a viewer has waiting: those are in memory
+        for viewers anyway. 0: none."""
         if not (keep := cfg.upload.keep):
             return 0
         keep = max(keep, cfg.stream.start_behind)
-        return min(MAX_UPLOAD_PIECES, math.ceil(keep / self.secs()))
+        return min(
+            MAX_UPLOAD_PIECES, max(math.ceil(keep / self.secs()), self.waiting())
+        )
 
     def keep(self, idx, piece, ts):
         room = self.room()
