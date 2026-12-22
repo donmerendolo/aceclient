@@ -43,15 +43,15 @@ ENGINE_URL=${ENGINE_URL:-https://download.acestream.media/linux/acestream_3.2.11
 ENGINE_SHA256=${ENGINE_SHA256:-9b6bbd76a55e5a434641afae3b9cf8e6154ce1cf392152ec3aed5ac265432b2e}
 ENGINE=$WORK/engine
 
-# ports on 127.0.0.1, for the first scenario: each other one adds 100
+# base ports on 127.0.0.1, for the first scenario: each other one adds 100
 PORT_OFFSET=${LAB_PORT_OFFSET:-0}
-TS_PORT=$((8090 + PORT_OFFSET))       # the test stream, read by the emitter
-TRACKER_PORT=$((8098 + PORT_OFFSET))
-SRC_PORT=$((7764 + PORT_OFFSET))      # the emitter's peer port
-WWW_PORT=$((8097 + PORT_OFFSET))      # serves the transport file to the official client
-CLI_PORT=$((8621 + PORT_OFFSET))      # the official client's peer port
-CLI_HTTP=$((6878 + PORT_OFFSET))
-CLI_API=$((62062 + PORT_OFFSET))
+BASE_TS_PORT=$((8090 + PORT_OFFSET))       # the test stream, read by the emitter
+BASE_TRACKER_PORT=$((8098 + PORT_OFFSET))
+BASE_SRC_PORT=$((7764 + PORT_OFFSET))      # the emitter's peer port
+BASE_WWW_PORT=$((8097 + PORT_OFFSET))      # serves the transport file to the official client
+BASE_CLI_PORT=$((8621 + PORT_OFFSET))      # the official client's peer port
+BASE_CLI_HTTP=$((6878 + PORT_OFFSET))
+BASE_CLI_API=$((62062 - PORT_OFFSET))      # subtract so large offsets stay <= 65535
 
 PGROUPS=()  # process groups started, stopped on exit
 
@@ -278,10 +278,10 @@ scenario_full() {
 run() {
 	RUN=$WORK/$1
 	local shift=$((100 * $2))
-	TS_PORT=$((TS_PORT + shift)) TRACKER_PORT=$((TRACKER_PORT + shift))
-	SRC_PORT=$((SRC_PORT + shift)) WWW_PORT=$((WWW_PORT + shift))
-	CLI_PORT=$((CLI_PORT + shift)) CLI_HTTP=$((CLI_HTTP + shift))
-	CLI_API=$((CLI_API + shift))
+	TS_PORT=$((BASE_TS_PORT + shift)) TRACKER_PORT=$((BASE_TRACKER_PORT + shift))
+	SRC_PORT=$((BASE_SRC_PORT + shift)) WWW_PORT=$((BASE_WWW_PORT + shift))
+	CLI_PORT=$((BASE_CLI_PORT + shift)) CLI_HTTP=$((BASE_CLI_HTTP + shift))
+	CLI_API=$((BASE_CLI_API + shift))
 	rm -rf "$RUN" && mkdir -p "$RUN"
 	say "== $1 (logs in $RUN)"
 	if "scenario_$1"; then
