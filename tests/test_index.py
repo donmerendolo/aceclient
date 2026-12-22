@@ -39,3 +39,26 @@ def test_fetch_skips_malformed_items_and_rejects_non_list(monkeypatch):
     monkeypatch.setattr(index, "_next_fetch", 0.0)
     monkeypatch.setattr(index, "http_get", lambda url, timeout: b'{"error": "down"}')
     assert index.live_index() == {"aa": {"infohash": "aa"}}
+
+
+def test_a_channel_that_drops_out_of_the_index_keeps_its_name(monkeypatch):
+    from aceclient import index
+
+    monkeypatch.setattr(index, "_data", None)
+    monkeypatch.setattr(index, "_names", {})
+    monkeypatch.setattr(index, "MAX_NAMES", 2)
+    answers = [
+        b'[{"infohash": "aa", "name": " Sports One "}, {"infohash": "bb", "name": 7}]',
+        b'[{"infohash": "cc", "name": "Sports Two"}]',
+        b'[{"infohash": "dd", "name": "Sports Three"}]',
+    ]
+    monkeypatch.setattr(index, "http_get", lambda url, timeout: answers.pop(0))
+
+    def fetch():
+        monkeypatch.setattr(index, "_next_fetch", 0.0)
+        return index.live_index()
+
+    assert "aa" in fetch() and index.name_of("bb") is None
+    assert "aa" not in fetch() and index.name_of("aa") == "Sports One"
+    fetch()  # over the cap: the one not listed for longest goes
+    assert index.name_of("aa") is None and index.name_of("cc") == "Sports Two"

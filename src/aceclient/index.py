@@ -20,6 +20,10 @@ RETRY_AFTER = 60.0  # after a failed download of the index, wait this long
 
 INDEX_URL = "https://api.acestream.me/all?api_version=1&api_key=test_api_key"
 _data = None  # {infohash hex: entry dict as the API returns it}
+# {infohash hex: name}, of all listed since we started: a channel drops out of the
+# index for a while (an hour or two, measured) and it's then that it can't be opened
+_names = {}
+MAX_NAMES = 10_000
 _next_fetch = 0.0  # monotonic time after which the index is downloaded again
 _lock = threading.Lock()
 
@@ -46,6 +50,12 @@ def _fetch():
             for i in items
             if isinstance(i, dict) and isinstance(i.get("infohash"), str)
         }
+        for ih, i in _data.items():
+            if isinstance(name := i.get("name"), str) and name.strip():
+                _names.pop(ih, None)  # the last listed goes last
+                _names[ih] = name.strip()
+        while len(_names) > MAX_NAMES:
+            del _names[next(iter(_names))]
         _next_fetch = time.monotonic() + TTL
     except Exception as e:  # noqa: BLE001 - the index is only a hint
         # keep whatever we had, and don't make every channel wait on a dead API
@@ -53,6 +63,12 @@ def _fetch():
         collect.index(None, repr(e))
         _next_fetch = time.monotonic() + RETRY_AFTER
     return _data
+
+
+def name_of(ih):
+    """The name Ace's index gives an infohash (hex), or gave it when it last
+    listed it; None if it never did."""
+    return _names.get(ih)
 
 
 def describe(index, infohash):

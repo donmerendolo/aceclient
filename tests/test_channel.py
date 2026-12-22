@@ -331,8 +331,8 @@ def test_an_infohash_no_peer_has_is_a_dead_channel_with_a_card(monkeypatch):
         "not in Ace's index of live channels",
         "no peer gave its transport file: no channel",
     ]
-    # listed in Ace's index: its card has the name the index gives it
-    monkeypatch.setattr(channel, "live_index", lambda: {ih: {"name": " Sports One "}})
+    # listed in Ace's index some time: its card has the name the index gave it
+    monkeypatch.setattr(channel, "name_of", {ih: "Sports One"}.get)
     with pytest.raises(ChannelDead):
         asyncio.run(Channel.open(f"infohash:{ih}"))
     (card,) = status.view()["channels"]

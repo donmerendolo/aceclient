@@ -9,7 +9,7 @@ import time
 from . import collect, status
 from .config import cfg
 from .connections import good_peers
-from .index import describe, live_index
+from .index import describe, live_index, name_of
 from .metadata import NoPeerHasIt, infohash_of, resolve_infohash
 from .net import addr_of
 from .pace import known_paces
@@ -317,11 +317,8 @@ class Channel:
                 )
             except NoPeerHasIt as e:
                 # no transport, so no channel: its card says so, as a dead one's,
-                # under the name Ace's index gives it, if it lists it
+                # under the name Ace's index gives it, or gave it
                 index = await asyncio.to_thread(live_index)
-                entry = (index or {}).get(ih)
-                name = entry.get("name") if isinstance(entry, dict) else None
-                name = name.strip() if isinstance(name, str) else ""
                 answered, asked, listed = e.trackers
                 asked = f"trackers: {answered} of {asked} answered, {listed} peers"
                 events = [
@@ -329,7 +326,9 @@ class Channel:
                     ("WARNING", describe(index, bytes.fromhex(ih))),
                     ("WARNING", "no peer gave its transport file: no channel"),
                 ]
-                status.failed(ih, name or f"infohash:{ih}", f"ended: {e}", events)
+                status.failed(
+                    ih, name_of(ih) or f"infohash:{ih}", f"ended: {e}", events
+                )
                 raise ChannelDead(str(e)) from e
         else:
             # what the lists learnt of this id counts here too: one no server knows
