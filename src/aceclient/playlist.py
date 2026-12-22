@@ -157,7 +157,7 @@ async def keep_warm():
             except Exception as e:  # noqa: BLE001 - retried on the next pass
                 log.warning("playlist %s: %r", name, e)
         loaded = True
-        await asyncio.sleep(cfg.playlists.refresh_every)
+        await asyncio.sleep(max(1.0, cfg.playlists.refresh_every))
 
 
 def source_of(name):

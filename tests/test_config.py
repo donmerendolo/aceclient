@@ -1,13 +1,22 @@
+import asyncio
+import contextlib
 import dataclasses
+import math
 import os
 import re
+import time
 import tomllib
 from pathlib import Path
+from typing import get_origin, get_type_hints
 
+import fake
 import pytest
+from hypothesis import given
+from hypothesis import strategies as st
 
-from aceclient import config
-from aceclient.config import Settings, parse
+from aceclient import channel, cli, config, playlist, record, swarm
+from aceclient.config import Settings, cfg, parse
+from aceclient.peer import Peer
 
 EXAMPLES = ["config.example.toml", "config.example.en.toml"]  # Spanish, English
 COMMENTED_KEY = re.compile(r"^#\s*([a-z][a-z0-9_]*\s*=\s*.+)$")
@@ -111,6 +120,8 @@ def test_a_change_applied_while_running_is_told_to_the_listeners(monkeypatch):
         {"log": {"record_minutes": 0.0}},
         {"stream": {"start_behind": float("nan")}},
         {"stream": {"dead_after": float("inf")}},
+        {"stream": {"start_behind": 10**400}},
+        {"stream": {"start_behind": 1e308}},
         {"peers": {"extra": ["1.2.3.4:0"]}},
         {"peers": {"extra": ["1.2.3.4:70000"]}},
         {"peers": {"extra": ["::1:8621"]}},
@@ -119,6 +130,12 @@ def test_a_change_applied_while_running_is_told_to_the_listeners(monkeypatch):
 def test_out_of_range_settings_are_rejected(bad):
     with pytest.raises(ValueError):
         parse(bad)
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows parses it itself")
+def test_a_player_with_a_quote_left_open_is_rejected():
+    with pytest.raises(ValueError, match=r"stream\.player"):
+        parse({"stream": {"player": "mpv --title='x -"}})
 
 
 def test_ipv6_extra_peer_and_active_recording_debug_level(monkeypatch):
@@ -223,3 +240,95 @@ def test_an_upload_keep_below_start_behind_is_warned_of_only_if_set():
     assert "upload.keep = 10" in notices(upload={"keep": 10})[0]
     assert notices(stream={"start_behind": 60}) == []  # not of the user's choosing
     assert notices(upload={"keep": 0}) == notices(upload={"keep": 45}) == []
+
+
+NUMBERS = st.one_of(
+    st.sampled_from([0, -1, 1, 10**400, 1e308, 5e-324, -0.0, math.inf, math.nan]),
+    st.integers(),
+    st.floats(),
+)
+TEXTS = st.one_of(
+    st.text(max_size=12),
+    st.sampled_from(["", "all", "\0", "a'b", "[::1]:1", "x:²", "http://{name}"]),
+)
+ANY = st.recursive(
+    NUMBERS | TEXTS | st.booleans(),
+    lambda v: st.lists(v, max_size=3) | st.dictionaries(TEXTS, v, max_size=3),
+    max_leaves=4,
+)
+
+
+def of_type(tp):
+    """Mostly what a setting takes, however extreme; now and then, anything."""
+    if get_origin(tp) is list:
+        right = st.lists(TEXTS, max_size=3)
+    elif get_origin(tp) is dict:
+        right = st.dictionaries(TEXTS, TEXTS, max_size=3)
+    else:
+        right = {bool: st.booleans(), str: TEXTS}.get(tp, NUMBERS)
+    return st.integers(0, 9).flatmap(lambda n: right if n else ANY)
+
+
+def sections():
+    """What a config file could hold: some settings of each section."""
+    return st.fixed_dictionaries(
+        {},
+        optional={
+            name: st.fixed_dictionaries(
+                {},
+                optional={k: of_type(t) for k, t in get_type_hints(type(sec)).items()},
+            )
+            for name, sec in vars(Settings()).items()
+        },
+    )
+
+
+@given(sections(), ANY)
+def test_fuzz_a_config_is_taken_or_refused(data, junk):
+    for d in (data, {"stream": junk}, {"junk": junk}):
+        with contextlib.suppress(ValueError):  # what is shown to the user
+            parse(d)
+
+
+@given(sections(), st.sampled_from([0.05, 1.0, 60.0]))
+def test_fuzz_a_config_that_is_taken_can_be_used(data, secs):
+    # one setting at a time too: with several, one is nearly always refused
+    alone = [{s: {k: v}} for s, vals in data.items() for k, v in vals.items()]
+    before = Settings(**{k: dataclasses.replace(v) for k, v in vars(cfg).items()})
+    try:
+        for d in [data, *alone]:
+            try:
+                new = parse(d)
+            except ValueError:
+                continue
+            config.apply(new, started=False)
+            cfg.collect.enabled = False  # nothing written to disk
+            use(secs)
+    finally:
+        config.apply(before, started=False)
+
+
+def use(secs):
+    """What the modules work out of the settings, for a channel at this pace."""
+    out = channel.Output(secs=lambda: secs)
+    out.join(asyncio.Queue())
+    out(bytes(188))
+    channel.parse_peers(cfg.peers.extra)
+    s = swarm.Swarm(fake.transport(), [], out)
+    p = Peer(s, ("192.0.2.1", 1))
+    p.send, p.writer, p.choked, p.have = (lambda *a: None), True, False, {1, 2, 3}
+    s.connected[p.addr] = p
+    s.pace.piece_secs = secs
+    for _ in range(3):
+        s.schedule()
+        s.dead(time.monotonic())
+        s.upload.keep(1, bytes(12), 1.0)
+        s.upload.rechoke()
+    s.status(time.monotonic())
+    s.own_stats()
+    asyncio.run(asyncio.wait_for(s.upload.throttle(0), 5))
+    record.wanted("a" * 40)
+    math.ceil(cfg.log.record_minutes * 60 / record.SEGMENT)  # as Recorder does
+    playlist.source_of("name")
+    if cfg.stream.player:
+        cli.player_cmd(cfg.stream.player)

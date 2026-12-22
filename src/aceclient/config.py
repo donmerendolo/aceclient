@@ -9,8 +9,8 @@ import asyncio
 import contextlib
 import dataclasses
 import logging
-import math
 import os
+import shlex
 import sys
 import threading
 import tomllib
@@ -244,12 +244,14 @@ RESTART_ONLY = {"server.port", "server.bind"}
 LEVELS = {"warning": logging.WARNING, "info": logging.INFO, "debug": logging.DEBUG}
 
 
+MAX_NUMBER = 1e9  # in seconds, 31 years: past it, a mistake, and sums overflow
+
+
 def coerce(value, tp, name):
+    if isinstance(value, int | float) and not abs(value) <= MAX_NUMBER:  # nan too
+        raise ValueError(f"{name}: must be a number up to {MAX_NUMBER:.0f}")
     if tp is float and isinstance(value, int | float) and not isinstance(value, bool):
-        f = float(value)
-        if not math.isfinite(f):
-            raise ValueError(f"{name}: must be a finite number, got {value!r}")
-        return f
+        return float(value)
     if get_origin(tp) is list and isinstance(value, list):
         (item,) = get_args(tp)
         return [coerce(v, item, name) for v in value]
@@ -411,6 +413,11 @@ def validate(s):
         raise ValueError(
             "stream.start_deadline, dead_after and viewer_backlog must be > 0"
         )
+    if os.name != "nt":  # Windows parses the command line itself
+        try:
+            shlex.split(s.stream.player)
+        except ValueError as e:  # a quote left open
+            raise ValueError(f"stream.player {s.stream.player!r}: {e}") from None
     if s.peers.max_peers <= 0:
         raise ValueError("peers.max_peers must be > 0")
     if not 0 <= s.vpn.listen_port <= 65535:

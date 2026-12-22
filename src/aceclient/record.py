@@ -73,7 +73,8 @@ config.debug_needed.append(lambda: bool(_open))
 
 def wanted(content_id):
     """Whether log.record asks for this channel: "all", or an id or its start."""
-    return any(e == "all" or content_id.startswith(e.lower()) for e in cfg.log.record)
+    ids = [e for e in cfg.log.record if e]  # "" starts them all
+    return any(e == "all" or content_id.startswith(e.lower()) for e in ids)
 
 
 def base_dir():
