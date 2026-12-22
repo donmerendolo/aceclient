@@ -35,6 +35,15 @@ MAX_START_BYTES = 1 << 24
 MAX_BACKLOG = 1024  # cap on pieces queued per viewer or held in recent
 
 
+def shared(data, left, piece):
+    """What goes out for a piece, as (bytes, view of the piece) when it is what was
+    left from the one before and then the piece, as nearly always: the piece is in
+    memory anyway, to upload. Else (a repeat left out, a break marked) as it is."""
+    if left < len(data) and data[left:] == piece[: len(data) - left]:
+        return data[:left], piece[: len(data) - left]
+    return (data,)
+
+
 class Output:
     """Fan-out of the stream to consumers; each one starts on an MPEG-TS packet boundary.
 
@@ -47,7 +56,9 @@ class Output:
         self.secs = secs or (lambda: 1.0)  # seconds per piece
         self.queues = {}  # viewer's queue -> the timeout that cuts it loose (drop)
         self.closed = False  # once True, viewers arriving are turned away at once
-        self.recent = collections.deque()  # last start_behind seconds of pieces sent
+        self.recent = (
+            collections.deque()
+        )  # last start_behind seconds sent: see shared()
         self.recorder = None  # the channel's recording, if any
         self.infohash = infohash  # the channel's, for [collect]
         s = cfg.stream
@@ -68,8 +79,9 @@ class Output:
     def jumped(self):
         self.timeline.jumped()
 
-    def __call__(self, data):
-        data, events = self.timeline.feed(data)
+    def __call__(self, piece):
+        left = len(self.timeline.rest)
+        data, events = self.timeline.feed(bytes(piece))
         data = self.marker.feed(data, self.timeline.take_breaks(), self.timeline.pids)
         if self.recorder:
             self.record(data)
@@ -133,7 +145,8 @@ class Output:
             return
         cap = self.backlog()
         keep = min(cap, max(1, math.ceil(cfg.stream.start_behind / self.secs())))
-        self.recent.append(data)
+        parts = shared(data, left, memoryview(piece))
+        self.recent.append(parts)
         while len(self.recent) > keep:
             self.recent.popleft()
         for q in list(self.queues):
@@ -145,7 +158,7 @@ class Output:
                 behind = q.qsize() * self.secs()
                 self.drop(q, f"the player fell {behind:.0f}s of video behind")
             else:
-                q.put_nowait(data)
+                q.put_nowait(parts)
 
     def record(self, data):
         if (f := self.rec_start) is not None:
@@ -203,10 +216,10 @@ class Output:
             left = None if deadline is None else deadline - time.monotonic()
             try:
                 if left is None:
-                    data = await get()
+                    data = b"".join(await get())
                     deadline = time.monotonic() + KEYFRAME_WAIT
                 elif left > 0:
-                    data = await asyncio.wait_for(get(), left)
+                    data = b"".join(await asyncio.wait_for(get(), left))
                 else:
                     data = b""
             except TimeoutError:
@@ -224,19 +237,20 @@ class Output:
         q = asyncio.Queue()
 
         async def get():
-            data = await q.get()
-            if isinstance(data, ConnectionError):
-                raise data
-            return data
+            parts = await q.get()
+            if isinstance(parts, ConnectionError):
+                raise parts
+            return parts
 
         try:
             async with asyncio.timeout(None) as cut:  # only drop() makes it expire
                 self.join(q, cut)
-                for data in list(self.recent)[-(self.backlog() - 1) :]:
-                    q.put_nowait(data)
+                for parts in list(self.recent)[-(self.backlog() - 1) :]:
+                    q.put_nowait(parts)
                 await send(await self.start(get))
                 while True:
-                    await send(await get())
+                    for data in await get():
+                        await send(data)
         except TimeoutError:
             if not cut.expired():
                 raise

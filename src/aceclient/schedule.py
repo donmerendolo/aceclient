@@ -87,7 +87,8 @@ class Pieces:
                     self.too_slow(p)
         if good:
             peer.slow = 0
-            self.done[idx] = piece[: self.t.content_len]
+            # a view: the same bytes are kept to upload, and for viewers (Output)
+            self.done[idx] = memoryview(piece)[: self.t.content_len]
             self.on_piece(idx, piece, ts)
             if (bad := self.bad_copies.pop(idx, None)) is not None:
                 self.compare(idx, bad, piece)

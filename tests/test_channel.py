@@ -393,3 +393,25 @@ def test_a_closed_channel_lets_go_of_its_video_at_once():
         return held
 
     assert not any(asyncio.run(run()))
+
+
+def test_what_is_kept_for_viewers_is_a_view_of_the_pieces():
+    # the pieces are in memory to upload: their video isn't kept a second time
+    video = (
+        PAT
+        + PMT
+        + b"".join(
+            pes_with_pts(100 + i / 25) + packet(VIDEO_PID, b"f%d" % i, False)
+            for i in range(60)
+        )
+    )
+    again = video[2 * 188 + 20 * 376 :]  # frames 20 to 59 sent again
+    video += again + pes_with_pts(102.4) + packet(VIDEO_PID, b"f60", False)
+    pieces = [video[i : i + 5000] for i in range(0, len(video), 5000)]
+    out, plain = Output(), Output()
+    for p in pieces:
+        out(memoryview(p))
+    views = [x for parts in out.recent for x in parts if isinstance(x, memoryview)]
+    assert len(views) >= 4 and all(any(v.obj is p for p in pieces) for v in views)
+    sent = b"".join(x for parts in out.recent for x in parts)
+    assert sent == b"".join(plain.timeline.feed(p)[0] for p in pieces)  # none lost
