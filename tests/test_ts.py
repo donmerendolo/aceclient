@@ -19,6 +19,8 @@ from aceclient.ts import (
     KeyframeFinder,
     Marker,
     is_keyframe,
+    payload,
+    pes_start,
     piece_duration,
 )
 
@@ -30,6 +32,12 @@ def test_keyframes_are_judged_by_the_codec():
     f = KeyframeFinder()
     assert f.feed(PAT + PMT + P_SLICE * 3) is None
     assert f.feed(IDR) is not None
+
+
+def test_a_frame_starts_the_same_however_much_its_first_packet_holds():
+    # recorded: a remuxed copy with the PCR in other packets, 157 bytes or 165
+    head, es = payload(pes(VIDEO_PID, 0xE0, 1.0))[0][:14], bytes(range(165))
+    assert pes_start(head + es)[3] == pes_start(head + es[:157])[3]
 
 
 def _ts():

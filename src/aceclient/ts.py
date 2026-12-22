@@ -148,11 +148,12 @@ class KeyframeFinder:
 TICKS = 90000  # PTS clock: ticks per second
 WRAP = 1 << 33  # PTS is 33 bits
 # bytes of a frame's start that must match for it to be a frame already sent:
-# all its first packet holds. The same timestamps alone aren't enough: an
+# fewer than its first packet holds, as a remuxed copy may split it elsewhere
+# (recorded: 157 bytes there with a PCR, 165 without). The same timestamps alone aren't enough: an
 # emitter whose clock starts over reaches them again with new video. Nor are
 # these bytes: a keyframe starts with headers (SPS, PPS, SEI) that its encoder
 # writes the same each time, so the whole frame must match too (see Timeline)
-SAME = 184
+SAME = 128
 MAX_PIDS = 256  # PAT/PMT PID tables cap on hostile streams
 # largest step between consecutive video frames: anything bigger (or backwards)
 # is an internal cut or repeat, not one frame's duration

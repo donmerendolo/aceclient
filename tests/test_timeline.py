@@ -42,7 +42,8 @@ def test_timeline_tells_repeats_and_gaps_apart_from_reordering():
     a, events = t.feed(stream[:500])
     b, more = t.feed(stream[500:])
     assert a + b == stream and events == more == []  # split packets: all of it
-    assert t.feed(pes_with_pts(110))[1] == [("ahead", 9.88)]
+    new = packet(VIDEO_PID, pes_with_pts(110)[4:18] + b"new")
+    assert t.feed(new)[1] == [("ahead", 9.88)]
 
 
 def test_a_second_video_pid_alongside_ours_is_not_followed():
