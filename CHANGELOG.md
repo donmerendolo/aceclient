@@ -36,6 +36,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Algunos valores disparatados en `config.toml` hacían fallar a aceclient con un error de Python, al arrancar o más tarde. Un número de más de 1000 millones, o unas comillas sin cerrar en `stream.player` (en Linux y macOS), se rechazan ahora diciendo qué ajuste es.
 - Una entrada vacía en `log.record` (`record = [""]`) grababa todos los canales. Ahora no cuenta.
 - Con `playlists.refresh_every` casi a cero, aceclient pedía las listas sin parar. Ahora espera al menos 1 segundo entre repasos.
+- Las listas de `[playlists.sources]` con espacios o acentos en el nombre (`"mis canales" = …`) daban siempre 404.
+- Si el puerto HTTP ya estaba en uso, aceclient terminaba con un error de Python de 30 líneas. Ahora lo dice en una.
 - Un canal cuyo emisor se paraba podía cerrarse con `the stream has only repeated itself`, sin haberse repetido nada. Ahora se cierra con `no video for 60s`.
 
 ### Cambiado

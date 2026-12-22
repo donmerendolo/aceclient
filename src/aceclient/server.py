@@ -210,7 +210,8 @@ class Server:
                 self.schedule_reap(r.cid)
 
     async def playlist(self, r, method, url):
-        name = url.path.removeprefix("/ace/playlist/").removesuffix(".m3u")
+        name = urllib.parse.unquote(url.path)  # spaces, accents
+        name = name.removeprefix("/ace/playlist/").removesuffix(".m3u")
         idx_name = cfg.playlists.index_name.removesuffix(".m3u")
         try:
             if idx_name and name == idx_name and name not in cfg.playlists.sources:
@@ -563,7 +564,10 @@ def stat(swarm, s):
 async def serve_http(fixed=None):
     server = Server(fixed)
     host, port = cfg.server.bind, cfg.server.port
-    listening = await asyncio.start_server(server.handle, host, port)
+    try:
+        listening = await asyncio.start_server(server.handle, host, port)
+    except (OSError, UnicodeError) as e:  # port in use, not an address of ours
+        raise SystemExit(f"aceclient: cannot serve on {host}:{port}: {e}") from None
     log.warning(
         "serving on http://%s:%d/%s",
         host,

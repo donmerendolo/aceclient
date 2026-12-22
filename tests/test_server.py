@@ -631,3 +631,39 @@ def test_video_may_block_for_longer_than_other_writes(monkeypatch):
 
     asyncio.run(run())
     assert written[-1] == b"more"
+
+
+def test_a_list_whose_name_has_spaces_and_accents_is_served(monkeypatch, tmp_path):
+    (tmp_path / "l.m3u").write_text("#EXTM3U\n", encoding="utf-8")
+    monkeypatch.setattr(
+        cfg.playlists, "sources", {"mis fútbol": str(tmp_path / "l.m3u")}
+    )
+    monkeypatch.setattr(cfg.server, "port", free_port())
+
+    async def run():
+        task = asyncio.create_task(server.serve_http())
+        try:
+            r, w = await connect(cfg.server.port)
+            w.write(b"GET /ace/playlist/mis%20f%C3%BAtbol.m3u HTTP/1.1\r\n\r\n")
+            line = await r.readline()
+            w.close()
+            return line
+        finally:
+            task.cancel()
+
+    assert asyncio.run(run()).startswith(b"HTTP/1.1 200")
+
+
+@pytest.mark.parametrize("bind", ["127.0.0.1", "a..b"])
+def test_an_address_it_cannot_serve_on_is_told_in_a_line(monkeypatch, bind):
+    async def run():
+        taken = await asyncio.start_server(lambda r, w: None, "127.0.0.1", 0)
+        monkeypatch.setattr(cfg.server, "port", taken.sockets[0].getsockname()[1])
+        monkeypatch.setattr(cfg.server, "bind", bind)
+        try:
+            await server.serve_http()
+        finally:
+            taken.close()
+
+    with pytest.raises(SystemExit, match="cannot serve on"):
+        asyncio.run(run())
