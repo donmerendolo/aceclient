@@ -11,6 +11,9 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Corregido
 
+- `[collect]` dejaba de recoger datos hasta reiniciar aceclient (`collecting data stopped: … database is locked`) si alguien consultaba la base más de 5 s, y además la dejaba bloqueada. Ahora las filas esperan a que acabe la consulta.
+- Si el disco dejaba de responder un rato, las grabaciones se paraban para siempre (`the disk can't keep up`). Ahora se saltan ese rato, lo dicen y siguen.
+- Las grabaciones y `[collect]` escriben en el disco una vez por segundo, en vez de cada vez que llega algo: una grabación podía hacer más de cien escrituras por segundo.
 - La página `/status` abierta mucho rato gastaba cada vez más memoria en el navegador: cada segundo volvía a pedir y a dibujar todo, con el log entero de cada canal. Ahora solo pide las líneas nuevas del log y solo cambia lo que ha cambiado; en una pestaña en segundo plano pregunta cada 15 s.
 - Un canal abierto por infohash que fallaba y se volvía a abrir salía dos veces en `/status`: ahora es una sola tarjeta. El botón de copiar dice si lo que copia es un content id o un infohash.
 - Un canal abierto por infohash que no se podía abrir salía en `/status` como `infohash:…`, aunque el índice de Ace le diera nombre, si justo entonces no estaba en el índice (los canales entran y salen). Ahora aceclient recuerda los nombres que ha visto en él desde que arrancó.

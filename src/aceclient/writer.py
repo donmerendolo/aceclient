@@ -13,17 +13,18 @@ from .config import write_atomic
 
 log = logging.getLogger("ace")
 FLUSH_AT_EXIT = 5.0  # seconds each writer gets to finish when aceclient stops
-IDLE_EVERY = 1.0  # seconds a busy writer goes on at most before idle() is run
+IDLE_EVERY = 1.0  # seconds from one idle() to the next
 
 
 class Writer:
     def __init__(self, name, limit, idle=None):
         self.name = name  # the thread's
         self.limit = limit  # what may wait at most, in the units put() is told
-        # run in the thread once nothing is waiting, and at least every
-        # IDLE_EVERY s while there always is: what the jobs left in memory
-        # (a file's buffer, a transaction) goes to disk then, in one go. Many
-        # small writes to a disk over the network (9p) cost a round trip each
+        # run in the thread every IDLE_EVERY s while there are jobs: what they
+        # left in memory (a file's buffer, a transaction) goes to disk then, in
+        # one go. Many small writes to a disk over the network (9p) cost a round
+        # trip each: with one every time nothing was waiting, a recording made
+        # over 100 a second. True if something is left to do: run again
         self.idle = idle
         self.idled_at = time.monotonic()
         self.waiting = 0
@@ -51,25 +52,38 @@ class Writer:
         return True
 
     def run(self):
+        due = False  # whether idle() has something to put on disk
         while True:
-            job, size = self.queue.get()
+            wait = self.idled_at + IDLE_EVERY - time.monotonic() if due else None
+            try:
+                job, size = self.queue.get(timeout=wait and max(0, wait))
+            except queue.Empty:
+                due = self.run_idle()
+                continue
             try:
                 job()
-                now = time.monotonic()
-                if self.idle and (
-                    self.queue.empty() or now - self.idled_at > IDLE_EVERY
-                ):
-                    self.idled_at = now
-                    self.idle()
             except Exception:  # a bug in a job: said, and the next ones still run
                 log.exception("%s: a write failed", self.name)
             finally:
+                due = self.idle is not None
+                if due and time.monotonic() - self.idled_at >= IDLE_EVERY:
+                    due = self.run_idle()
                 with self.lock:
                     self.waiting -= size
                 self.queue.task_done()
 
+    def run_idle(self):
+        try:
+            return bool(self.idle())
+        except Exception:
+            log.exception("%s: a write failed", self.name)
+            return False
+        finally:  # from its end: a slow one leaves time for the jobs waiting
+            self.idled_at = time.monotonic()
+
     def flush(self, timeout):
-        """Wait, up to timeout seconds, for what was put so far to be written."""
+        """Wait, up to timeout seconds (None: as long as it takes), for what was
+        put so far to be written."""
         if self.thread is not None:
             done = threading.Event()
 
@@ -82,7 +96,8 @@ class Writer:
             done.wait(timeout)
 
     def join(self):
-        """Wait until everything put so far is written (tests, mostly)."""
+        """Wait until everything put so far is on disk (tests, mostly)."""
+        self.flush(None)
         self.queue.join()
 
 

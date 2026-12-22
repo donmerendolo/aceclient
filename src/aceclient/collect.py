@@ -147,17 +147,31 @@ _opening = threading.Lock()  # the first writes can come from threads at once
 MAX_QUEUE = 10000  # writes waiting for the disk at most: more, and collecting stops
 
 
+MAX_LOCKED = 600.0  # seconds somebody else may keep the database locked
+_locked_since = None
+
+
 def commit():
     """The rows added since the last one, to disk in one transaction: the writer
-    runs it whenever it has caught up. One per row cost several syncs each."""
+    runs it every second. One per row cost several syncs each. True if they are
+    still to go: somebody reading the file (a query over all of it takes a while)
+    locks it, and the transaction stays open, to try again."""
+    global _locked_since
     if _store is None or _broken:
-        return
+        return False
     try:
         with _store.lock:
             if _store.db.in_transaction:
                 _store.db.commit()
     except (sqlite3.Error, OSError) as e:
+        now = time.monotonic()
+        if getattr(e, "sqlite_errorcode", None) == sqlite3.SQLITE_BUSY:
+            _locked_since = _locked_since or now
+            if now - _locked_since < MAX_LOCKED:
+                return True
         stop(e)
+    _locked_since = None
+    return False
 
 
 _writer = Writer("collect", MAX_QUEUE, commit)
@@ -188,6 +202,17 @@ def stop(e):
     global _broken
     _broken = True
     log.warning("collecting data stopped: %r", e)
+    _writer.put(shut, 0)
+
+
+def shut():
+    """Close the database, else what was not committed keeps it locked: nobody
+    else could read it until aceclient ends."""
+    global _store
+    if _store is not None:
+        with contextlib.suppress(sqlite3.Error, OSError), _store.lock:
+            _store.db.close()
+        _store = None
 
 
 def active():

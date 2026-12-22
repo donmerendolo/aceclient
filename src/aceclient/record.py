@@ -15,9 +15,10 @@ its last log.record_minutes, in a folder of its own (docs/parones.md).
                             the first one starts (the PAT before a keyframe)
 
 Writing never stops the channel: it is done by a thread of its own, in order,
-so a slow disk (a folder shared over 9p) never holds up the event loop; an
-error (a full disk), or more than MAX_WAITING bytes waiting for the disk, ends
-the recording, with a warning, and the channel goes on."""
+so a slow disk (a folder shared over 9p) never holds up the event loop. With more
+than MAX_WAITING bytes waiting for the disk, what comes is left out until half of
+it is written (a "gap" line in events.jsonl says so); an error (a full disk) ends
+the recording. Either way with a warning, and the channel goes on."""
 
 import contextlib
 import dataclasses
@@ -43,7 +44,9 @@ BUFFER = 1 << 20  # bytes each file holds in memory between writes to disk
 # bytes waiting for the disk at most. Opening a channel downloads its whole
 # start cushion at once, and each piece is written twice (pieces.bin, then
 # out.ts): a 30 s cushion took over 100 MB in 5 s, which a disk shared over 9p
-# wrote at 9 MB/s (Dec 2026): with 64 MB the recording ended there
+# wrote at 9 MB/s (Dec 2026): with 64 MB it didn't fit. Nor do three channels
+# opening while the disk doesn't answer for 25 s, with 256 MB (Dec 2026): more
+# would be too much memory for a small server, so that much is left out
 MAX_WAITING = 256 << 20
 _open = weakref.WeakSet()  # the recordings going on
 _files = set()  # the recordings with files open (the writer thread's only)
@@ -51,7 +54,7 @@ _files = set()  # the recordings with files open (the writer thread's only)
 
 def flush():
     """What the recordings' files hold in memory, to disk: the writer runs it
-    whenever it has caught up, so all that was seen is on disk then."""
+    every second."""
     for r in list(_files):
         r.flush()
 
@@ -92,6 +95,7 @@ class Recorder:
         self.segments, self.files, self.seg_start = [], None, None
         self.offset = 0  # bytes in this segment's pieces.bin
         self.broken = False
+        self.gap = None  # since when what comes is left out, the disk being behind
         info = {  # the settings now, not when the thread gets to it
             "aceclient": about.version(),
             "commit": about.commit(),
@@ -133,9 +137,9 @@ class Recorder:
         name = "seg-" + time.strftime("%H%M%S", time.localtime(now))
         path = os.path.join(self.dir, name)
         os.makedirs(path, exist_ok=True)
-        # open for the whole minute, buffered, and flushed whenever the writer
-        # has caught up (see flush): a recording cut short (aceclient killed)
-        # loses at most what was still waiting. close() shuts them
+        # open for the whole minute, buffered, and flushed every second (see
+        # flush): a recording cut short (aceclient killed) loses at most that and
+        # what was still waiting. close() shuts them
         join = os.path.join
         self.files = {
             "events": open(  # noqa: SIM115
@@ -156,10 +160,18 @@ class Recorder:
         if self.broken:
             return
         now, data = time.time(), event.get("data")
+        if self.gap is not None:
+            if _writer.waiting > _writer.limit // 2:
+                return
+            secs, self.gap = round(now - self.gap, 1), None
+            _writer.put(lambda: self.store(now, {"kind": "gap", "secs": secs}), 0)
+            log.warning("recording again: %.1fs of it were left out", secs)
         if not _writer.put(lambda: self.store(now, event), 1 + len(data or b"")):
-            self.broken = True
-            log.warning("recording stopped: the disk can't keep up")
-            self.close()
+            self.gap = now
+            log.warning(
+                "the disk can't keep up: the recording leaves out what comes "
+                "until it does"
+            )
 
     def store(self, now, event):
         if self.broken:

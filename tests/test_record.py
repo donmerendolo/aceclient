@@ -110,13 +110,22 @@ def test_a_slow_disk_never_holds_up_the_channel(tmp_path, monkeypatch, caplog):
     real = r.store
     monkeypatch.setattr(r, "store", lambda *a: (go.wait(5), real(*a)))
     r.out(b"x" * 10)  # returns at once, the disk still busy
-    r.out(b"y" * 10)
+    r.out(b"y" * 60)
     assert not r.broken
-    r.out(b"z" * 100)  # more than may wait: the recording stops, not the channel
-    assert r.broken and "can't keep up" in caplog.text
+    r.out(b"z" * 100)  # more than may wait: left out, and the channel goes on
+    r.out(b"z")  # this too, until the disk has caught up
+    assert not r.broken and caplog.text.count("can't keep up") == 1
     go.set()
     record._writer.join()
-    assert r.files is None  # what was waiting is dropped, the files closed
+    r.out(b"w" * 10)
+    r.close()
+    record._writer.join()
+    (seg,) = (d for d in os.listdir(r.dir) if d.startswith("seg-"))
+    seg = os.path.join(r.dir, seg)
+    with open(os.path.join(seg, "out.ts"), "rb") as f:
+        assert f.read() == b"x" * 10 + b"y" * 60 + b"w" * 10
+    with open(os.path.join(seg, "events.jsonl"), encoding="utf-8") as f:
+        assert [json.loads(line)["kind"] for line in f] == ["gap"]
 
 
 def test_the_folder_says_the_channel_with_safe_characters(tmp_path, monkeypatch):

@@ -61,6 +61,28 @@ def test_idle_runs_once_caught_up_and_before_a_flush_is_done():
     assert done == [0, 1, 2] and idle and idle[0] == 3  # after the lot, not each
 
 
+def test_idle_runs_once_in_a_while_not_each_time_nothing_waits(monkeypatch):
+    from aceclient import writer
+
+    monkeypatch.setattr(writer, "IDLE_EVERY", 0.3)
+    ran, left = [], [True, False]
+    done = threading.Event()
+
+    def idle():
+        ran.append(1)
+        if left and left.pop(0):  # not done: run again with no new job
+            return True
+        done.set()
+        return False
+
+    w = Writer("test", 10, idle)
+    for _ in range(5):
+        w.put(lambda: None)
+        w.queue.join()  # caught up each time
+    assert ran == []
+    assert done.wait(5) and ran == [1, 1]
+
+
 def test_idle_runs_while_always_busy_too(monkeypatch):
     from aceclient import writer
 
@@ -71,5 +93,5 @@ def test_idle_runs_while_always_busy_too(monkeypatch):
     w.put(lambda: None)
     w.put(lambda: None)
     go.set()
-    w.join()
+    w.queue.join()
     assert len(idle) == 3

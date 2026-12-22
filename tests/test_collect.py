@@ -23,8 +23,8 @@ def db(tmp_path, monkeypatch):
         return collect.store().db.execute(q).fetchall()
 
     yield query
-    if collect._store:
-        collect._store.db.close()
+    collect._writer.join()
+    collect.shut()
 
 
 def test_nothing_is_written_when_off(tmp_path, monkeypatch):
@@ -177,6 +177,33 @@ def test_a_disk_error_stops_collecting_not_aceclient(db, monkeypatch, caplog):
     collect._writer.join()
     assert collect.store() is None
     assert "collecting data stopped" in caplog.text
+
+
+def test_somebody_reading_the_database_only_delays_the_rows(db, tmp_path, monkeypatch):
+    collect.row("verdicts", 1.0, "a", 2.0, "live")
+    assert db("SELECT count(*) FROM verdicts") == [(1,)]
+    collect.store().db.execute("PRAGMA busy_timeout=0")  # tell it at once
+    reader = sqlite3.connect(tmp_path / "c.sqlite", isolation_level=None, timeout=0)
+    reader.execute("BEGIN")
+    reader.execute("SELECT count(*) FROM verdicts").fetchall()
+    for ih in "bc":
+        collect.row("verdicts", 1.0, ih, 2.0, "live")
+        collect._writer.join()  # tried, locked
+    assert collect.active()
+    reader.execute("COMMIT")
+    collect._writer.join()
+    assert reader.execute("SELECT count(*) FROM verdicts").fetchone() == (3,)
+    # locked for good: given up on, and let go of
+    reader.execute("BEGIN")
+    reader.execute("SELECT count(*) FROM verdicts").fetchall()
+    monkeypatch.setattr(collect, "MAX_LOCKED", 0.0)
+    collect.row("verdicts", 1.0, "d", 2.0, "live")
+    collect._writer.join()
+    assert not collect.active()
+    reader.execute("COMMIT")
+    collect._writer.join()
+    assert reader.execute("SELECT count(*) FROM verdicts").fetchone() == (3,)
+    reader.close()
 
 
 def test_a_probe_logs_nothing_but_errors():
