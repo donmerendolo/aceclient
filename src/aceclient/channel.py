@@ -45,7 +45,7 @@ class Output:
     def __init__(self, name="", infohash=None, secs=None, on_repeat=None):
         self.name = name  # for the log
         self.secs = secs or (lambda: 1.0)  # seconds per piece
-        self.queues = {}  # viewer's queue -> when it last took something from it
+        self.queues = {}  # viewer's queue -> the timeout that cuts it loose (drop)
         self.closed = False  # once True, viewers arriving are turned away at once
         self.recent = collections.deque()  # last start_behind seconds of pieces sent
         self.recorder = None  # the channel's recording, if any
@@ -140,20 +140,19 @@ class Output:
                 log.warning("%s: audio and video together again", self.name)
         if not data:
             return
-        now = time.monotonic()
         cap = self.backlog()
         keep = min(cap, max(1, math.ceil(cfg.stream.start_behind / self.secs())))
         self.recent.append(data)
         while len(self.recent) > keep:
             self.recent.popleft()
-        for q, read_at in list(self.queues.items()):
-            # a viewer may fall behind for a while (players pause reading when they
-            # reset on a timestamp jump, as emitters bursts arrive): only one that
-            # stopped reading, or would need too much memory, is cut loose
+        for q in list(self.queues):
+            # a viewer may read nothing for a while: paused, or playing what it
+            # holds (mpv did for 45 s when the stream's clock went back, measured
+            # in Dec 2026). One that vanished looks the same, and would keep the
+            # channel open for nobody: how far behind it is ends both
             if q.qsize() >= cap:
-                self.drop(q, f"too slow: {q.qsize()} pieces waiting")
-            elif q.qsize() and now - read_at > cfg.stream.dead_after:
-                self.drop(q, f"stopped reading {now - read_at:.0f}s ago")
+                behind = q.qsize() * self.secs()
+                self.drop(q, f"the player fell {behind:.0f}s of video behind")
             else:
                 q.put_nowait(data)
 
@@ -174,10 +173,10 @@ class Output:
             MAX_BACKLOG, max(2, math.ceil(cfg.stream.viewer_backlog / self.secs()))
         )
 
-    def join(self, q):
+    def join(self, q, cut=None):
         if self.closed:
             raise ConnectionError("stream ended")
-        self.queues[q] = time.monotonic()
+        self.queues[q] = cut
 
     def leave(self, q):
         self.queues.pop(q, None)
@@ -189,7 +188,9 @@ class Output:
         return self.stale_at - self.fresh_at if self.repeating else 0.0
 
     def drop(self, q, why):
-        self.leave(q)
+        """Cut a viewer loose, even while it is blocked sending to its player."""
+        if cut := self.queues.pop(q, None):
+            cut.reschedule(0)
         while not q.empty():
             q.get_nowait()
         q.put_nowait(ConnectionError(why))
@@ -229,22 +230,25 @@ class Output:
 
     async def consume(self, send):
         q = asyncio.Queue()
-        self.join(q)
-        for data in list(self.recent)[-(self.backlog() - 1) :]:
-            q.put_nowait(data)
 
         async def get():
             data = await q.get()
             if isinstance(data, ConnectionError):
                 raise data
-            if q in self.queues:
-                self.queues[q] = time.monotonic()
             return data
 
         try:
-            await send(await self.start(get))
-            while True:
-                await send(await get())
+            async with asyncio.timeout(None) as cut:  # only drop() makes it expire
+                self.join(q, cut)
+                for data in list(self.recent)[-(self.backlog() - 1) :]:
+                    q.put_nowait(data)
+                await send(await self.start(get))
+                while True:
+                    await send(await get())
+        except TimeoutError:
+            if not cut.expired():
+                raise
+            raise q.get_nowait() from None  # why, left there by drop()
         finally:
             self.leave(q)
 

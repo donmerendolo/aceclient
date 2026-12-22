@@ -11,7 +11,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Corregido
 
-- aceclient cortaba a un reproductor que pasaba 30 s sin leer, aunque siguiera reproduciendo lo que ya tenía guardado. Le pasaba a mpv cuando el emisor cambiaba el reloj del stream (`remux`): el vídeo se cerraba al rato de volver de un parón. Ahora el límite es el que dice la configuración, `stream.dead_after` (60 s), y el log lo explica (`the player read nothing for 60s`).
+- aceclient cortaba a un reproductor que pasaba 30 s sin leer, aunque siguiera reproduciendo lo que ya tenía guardado o estuviera en pausa. Le pasaba a mpv cuando el emisor cambiaba el reloj del stream (`remux`): el vídeo se cerraba al rato de volver de un parón. Ahora solo se le corta cuando tiene `stream.viewer_backlog` segundos de vídeo pendientes (120), y el log lo dice (`the player fell 120s of video behind`); `stream.dead_after` ya no cuenta para esto.
 - En Linux, aceclient mantenía decenas de hilos en segundo plano (16 para anuncios a trackers y varios pools de E/S), lo que disparaba las arenas de memoria de glibc y hacía subir la RAM con las horas. Los anuncios y scrapes UDP van ahora sobre el bucle de eventos sin hilos adicionales, se limitan los pools restantes y se acota la caché de transports por infohash.
 - `[collect]` dejaba de recoger datos hasta reiniciar aceclient (`collecting data stopped: … database is locked`) si alguien consultaba la base más de 5 s, y además la dejaba bloqueada. Ahora las filas esperan a que acabe la consulta.
 - Si el disco dejaba de responder un rato, las grabaciones se paraban para siempre (`the disk can't keep up`). Ahora se saltan ese rato, lo dicen y siguen.

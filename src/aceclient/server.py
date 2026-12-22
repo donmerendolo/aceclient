@@ -26,8 +26,8 @@ log = logging.getLogger("ace")
 
 STATUS_PATHS = ("/status", "/status.json", "/status/status.json")
 HEAD_TIMEOUT = 10.0  # seconds a client has to send its request line and headers
-# seconds a write may block on a client that reads nothing; video waits
-# stream.dead_after instead (see stream)
+# seconds a write may block on a client that reads nothing (not video's: a
+# viewer has stream.viewer_backlog, see Output)
 WRITE_TIMEOUT = 30.0
 MAX_CONNECTIONS = 128  # concurrent HTTP connections accepted at most
 OK_VIDEO = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
@@ -82,9 +82,9 @@ class Request:
         self.scheme = "http"  # of those URLs: https behind a proxy that says so
         self.stopped = asyncio.Event()  # its session was stopped: hang up
 
-    async def send(self, data, limit=None):
+    async def send(self, data):
         self.writer.write(data)
-        await asyncio.wait_for(self.writer.drain(), limit or WRITE_TIMEOUT)
+        await asyncio.wait_for(self.writer.drain(), WRITE_TIMEOUT)
 
     async def status(self, line, outcome, headers=b""):
         """Answer with an empty body, e.g. status(b"404 Not Found", "why")."""
@@ -422,16 +422,8 @@ class Server:
                 answered = True
                 log.info("%s: 200 after %.1fs", r.client, time.monotonic() - r.t0)
                 await r.send(OK_VIDEO)
-            # a player may read nothing while it plays what it holds: mpv did for
-            # 45 s after the stream's clock went back (measured, Dec 2026). The
-            # limit is the one Output has for a viewer that stopped reading
-            limit = cfg.stream.dead_after
-            try:
-                await r.send(data, limit)
-            except TimeoutError:
-                raise ConnectionError(
-                    f"the player read nothing for {limit:.0f}s"
-                ) from None
+            r.writer.write(data)
+            await r.writer.drain()  # as long as Output keeps this viewer
             r.sent += len(data)
 
         # stop as soon as the client hangs up, even if no data is flowing

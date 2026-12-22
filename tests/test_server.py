@@ -492,8 +492,8 @@ def test_cancelling_serve_http_closes_active_streams_without_hanging(monkeypatch
         out = Output()
         orig_join = out.join
 
-        def spy_join(q):
-            orig_join(q)
+        def spy_join(*args):
+            orig_join(*args)
             joined.set()
 
         out.join = spy_join
@@ -606,17 +606,15 @@ def test_getstream_infohash_and_ace_index_playlist(monkeypatch):
     assert bad_q.startswith(b"HTTP/1.1 400 Bad Request")
 
 
-@pytest.mark.parametrize("pause, dropped", [(0.2, False), (5, True)])
-def test_a_player_may_stop_reading_for_dead_after(monkeypatch, pause, dropped):
-    """mpv reads nothing while it plays what it holds, for longer than other
-    writes may block: only stream.dead_after ends its video."""
+def test_video_may_block_for_longer_than_other_writes(monkeypatch):
+    """mpv reads nothing while it plays what it holds: how long a viewer may do
+    that is Output's to say, not the limit of the server's other writes."""
     monkeypatch.setattr(server, "WRITE_TIMEOUT", 0.05)
-    monkeypatch.setattr(cfg.stream, "dead_after", 1.0)
     written = []
 
     async def drain():
         if written[-1] == b"video":
-            await asyncio.sleep(pause)
+            await asyncio.sleep(0.2)
 
     async def consume(send):
         await send(b"video")
@@ -631,9 +629,5 @@ def test_a_player_may_stop_reading_for_dead_after(monkeypatch, pause, dropped):
         chan = SimpleNamespace(out=SimpleNamespace(consume=consume))
         await server.Server().stream(r, "GET", chan)
 
-    if dropped:
-        with pytest.raises(ConnectionError, match="read nothing for 1s"):
-            asyncio.run(run())
-    else:
-        asyncio.run(run())
-    assert (written[-1] == b"more") is not dropped
+    asyncio.run(run())
+    assert written[-1] == b"more"

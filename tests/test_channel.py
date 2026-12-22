@@ -41,22 +41,55 @@ def test_without_a_keyframe_starts_at_the_first_packet(monkeypatch):
     assert got == PAT + PMT + P_SLICE * 3
 
 
-def test_a_viewer_behind_is_kept_until_it_stops_reading(monkeypatch):
-    out = Output()
-    q = asyncio.Queue()
-    out.join(q)
-    out.queues[q] = 0.0  # last read: long ago
-    clock = [1.0, 2.0, 100.0]  # then it stays at 100
-    monkeypatch.setattr(
-        channel.time, "monotonic", lambda: clock.pop(0) if len(clock) > 1 else clock[0]
-    )
-    monkeypatch.setattr(channel.cfg.stream, "dead_after", 60)
-    out(PAT + PMT + P_SLICE)  # nothing waiting yet: it gets the data
-    out(P_SLICE)  # behind, but only for a moment
-    assert q.qsize() == 2 and q in out.queues
-    out(P_SLICE)  # and then nothing read for 100 s
-    assert q not in out.queues
-    assert isinstance(q.get_nowait(), ConnectionError)
+def test_a_viewer_is_kept_until_it_is_viewer_backlog_behind(monkeypatch):
+    """However long it reads nothing (paused, or playing what it holds); and
+    then it is cut even while blocked, as one that vanished would be forever."""
+    monkeypatch.setattr(channel.cfg.stream, "viewer_backlog", 5)
+    blocked = []
+
+    async def send(data):
+        blocked.append(data)
+        await asyncio.Event().wait()  # its player reads nothing more
+
+    async def run():
+        out = Output()  # 1 s per piece
+        out(PAT + PMT + IDR)
+        viewer = asyncio.create_task(out.consume(send))
+        while not blocked:  # noqa: ASYNC110
+            await asyncio.sleep(0)
+        for _ in range(5):
+            out(P_SLICE)
+        await asyncio.sleep(0.01)
+        kept = not viewer.done() and len(out.queues) == 1
+        out(P_SLICE)
+        with pytest.raises(ConnectionError, match="fell 5s of video behind"):
+            await asyncio.wait_for(viewer, 1)
+        return kept and not out.queues
+
+    assert asyncio.run(run())
+
+
+def test_a_blocked_viewer_ends_with_the_stream_and_can_be_cancelled():
+    async def run(end):
+        out, sending = Output(), asyncio.Event()
+
+        async def send(data):
+            sending.set()
+            await asyncio.Event().wait()
+
+        out(PAT + PMT + IDR)
+        viewer = asyncio.create_task(out.consume(send))
+        await sending.wait()
+        end(out, viewer)
+        try:
+            await asyncio.wait_for(viewer, 1)
+        finally:
+            assert not out.queues
+
+    with pytest.raises(ConnectionError, match="stream ended"):
+        asyncio.run(run(lambda out, viewer: out.close()))
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(run(lambda out, viewer: viewer.cancel()))
 
 
 def test_a_stream_looping_over_itself_is_noticed(monkeypatch):

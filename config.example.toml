@@ -39,7 +39,7 @@
 # si deja de llegar vídeo durante estos segundos, el canal está muerto
 # dead_after = 60.0
 # segundos de vídeo que un espectador puede tener pendientes antes de que se le
-# corte (también se corta al que no lee nada durante dead_after segundos)
+# corte: lo que aguanta un reproductor en pausa, además de lo que él guarde
 # viewer_backlog = 120.0
 # quitar los tramos que el emisor vuelve a mandar: el reproductor sigue con lo
 # nuevo (si el emisor aún no lo ha mandado y el colchón no llega, espera en vez

@@ -40,8 +40,8 @@ class Stream:
     start_behind: float = 30.0
     start_deadline: float = 20.0  # no video this long after opening: give up (503)
     dead_after: float = 60.0  # no video for this long once playing: channel is dead
-    # seconds of video a viewer may have waiting before it's dropped; one that
-    # reads nothing for dead_after seconds is dropped too
+    # seconds of video a viewer may have waiting before it's dropped: how long a
+    # paused player lasts, besides what it holds itself
     viewer_backlog: float = 120.0
     # leave out stretches the emitter re-sends: the player goes on with what is
     # new (waiting for it, if not sent yet and the cushion runs out); false: pass

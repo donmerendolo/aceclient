@@ -35,8 +35,8 @@
 # start_deadline = 20.0
 # no video for this many seconds once playing: the channel is dead
 # dead_after = 60.0
-# seconds of video a viewer may have waiting before it is dropped (one that
-# reads nothing for dead_after seconds is dropped too)
+# seconds of video a viewer may have waiting before it is dropped: how long a
+# paused player lasts, besides what it holds itself
 # viewer_backlog = 120.0
 # leave out stretches the emitter re-sends: the player goes on with what is
 # new (if the emitter hasn't sent it yet and the cushion runs out, it waits

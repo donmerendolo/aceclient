@@ -130,7 +130,8 @@ async def play(chan, output, player=None):
             f.close()
         if proc:
             with contextlib.suppress(BrokenPipeError):
-                f.close()
+                # it waits for a write the player isn't reading: not in the loop
+                await asyncio.to_thread(f.close)
             await asyncio.to_thread(proc.wait)
 
 
