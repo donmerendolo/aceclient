@@ -604,3 +604,36 @@ def test_getstream_infohash_and_ace_index_playlist(monkeypatch):
     assert ok.startswith(b"HTTP/1.1 200 OK") and opened == [f"infohash:{ih}"]
     assert b"http://tv.lan:6878/ace/getstream?infohash=" + ih.encode() in m3u
     assert bad_q.startswith(b"HTTP/1.1 400 Bad Request")
+
+
+@pytest.mark.parametrize("pause, dropped", [(0.2, False), (5, True)])
+def test_a_player_may_stop_reading_for_dead_after(monkeypatch, pause, dropped):
+    """mpv reads nothing while it plays what it holds, for longer than other
+    writes may block: only stream.dead_after ends its video."""
+    monkeypatch.setattr(server, "WRITE_TIMEOUT", 0.05)
+    monkeypatch.setattr(cfg.stream, "dead_after", 1.0)
+    written = []
+
+    async def drain():
+        if written[-1] == b"video":
+            await asyncio.sleep(pause)
+
+    async def consume(send):
+        await send(b"video")
+        await send(b"more")
+
+    async def run():
+        reader = asyncio.StreamReader()  # the player never hangs up
+        writer = SimpleNamespace(
+            get_extra_info=lambda _: None, write=written.append, drain=drain
+        )
+        r = server.Request(reader, writer)
+        chan = SimpleNamespace(out=SimpleNamespace(consume=consume))
+        await server.Server().stream(r, "GET", chan)
+
+    if dropped:
+        with pytest.raises(ConnectionError, match="read nothing for 1s"):
+            asyncio.run(run())
+    else:
+        asyncio.run(run())
+    assert (written[-1] == b"more") is not dropped
