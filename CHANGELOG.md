@@ -42,12 +42,14 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Un `config.toml` guardado con BOM (lo hacen PowerShell y versiones antiguas del Bloc de notas) no se podía leer.
 - Un cambio en `config.toml` se perdía si el editor aún tenía el fichero bloqueado al leerlo. Ahora se vuelve a intentar.
 - `contrib/prune_config.py` dejaba inservible el `config.toml` si un ajuste de los que quita ocupaba varias líneas. Además, ahora respeta los finales de línea del fichero.
+- `~` al principio de una ruta de `config.toml` es ahora la carpeta del usuario; antes se creaba una carpeta llamada `~`.
 - Un canal cuyo emisor se paraba podía cerrarse con `the stream has only repeated itself`, sin haberse repetido nada. Ahora se cierra con `no video for 60s`.
 
 ### Cambiado
 
 - Cuando un emisor repite un trozo, aceclient ya no salta sus piezas adivinando dónde acaba: las descarga (unos 10 MB por repetición) y deja fuera solo los fotogramas que ya habían salido, así que ya no tira vídeo nuevo por calcular mal ese final. La espera es casi siempre la misma. El log ya no dice `skipping pieces …` y las grabaciones ya no tienen `skipped.bin`: todas las piezas están en `pieces.bin`.
 - aceclient avisa si en `server.trusted_proxies` hay algo que no es una IP, como una subred (`10.0.0.0/8`) o un nombre. Antes lo ignoraba sin decir nada.
+- aceclient avisa también de las entradas de `log.record` y `trackers.extra` que no sirven, como un content id con `acestream://` delante o un tracker sin `udp://`.
 - `upload.keep` cuenta como mínimo lo que diga `stream.start_behind`: esas piezas ya están en memoria para los espectadores, así que también se ofrecen a otros peers, igual que las que espera un reproductor atrasado (en pausa, por ejemplo). Si pones menos, el log lo avisa. Con `0` sigue sin guardarse ninguna.
 - `upload.slots` pasa a ser `0` (automático) por defecto: aceclient ajusta solo cuántas plazas de subida abre en cada canal según la latencia de entrega y el margen sobre el bitrate real (con plazas optimistas dinámicas cuando hay peers esperando), en vez de quedarse fijo en 4. Si pones un número > 0 en la configuración, sigue fijando ese número de plazas.
 - `/status` muestra ahora la IP y puerto anunciados (cuando hay port forwarding) en la cabecera, y en cada canal el contador de repeticiones normales y remux y los segundos repetidos acumulados, en lugar del campo `repeating`.

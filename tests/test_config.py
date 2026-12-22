@@ -252,6 +252,32 @@ def test_a_trusted_proxy_that_is_not_an_ip_is_warned_of():
     assert "'10.0.0.0/8' is ignored" in said[0] and "'nginx'" in said[1]
 
 
+def test_entries_that_can_never_match_are_warned_of():
+    record = ["all", "1A2B3c4d", "a" * 40, "acestream://" + "a" * 40, ""]
+    trackers = ["udp://t.example:80", "https://t.example/announce", "t.example:80"]
+    said = []
+    config.parse({"log": {"record": record}, "trackers": {"extra": trackers}}, said)
+    assert len(said) == 3
+    assert "acestream://" in said[0] and "''" in said[1] and "'t.example:80'" in said[2]
+
+
+def test_a_home_directory_in_a_path_is_expanded():
+    home = os.path.expanduser("~")
+    s = parse(
+        {
+            "log": {"record_dir": "~/r"},
+            "collect": {"db": "~/c"},
+            "playlists": {
+                "cache_file": "~/i",
+                "sources": {"a": "~/a.m3u", "b": "http://h/~b"},
+            },
+        }
+    )
+    paths = [s.log.record_dir, s.collect.db, s.playlists.cache_file]
+    assert paths == [home + "/r", home + "/c", home + "/i"]
+    assert s.playlists.sources == {"a": home + "/a.m3u", "b": "http://h/~b"}
+
+
 def test_a_file_saved_with_a_bom_is_read(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text("[peers]\nmax_peers = 8\n", encoding="utf-8-sig")

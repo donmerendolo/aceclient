@@ -11,6 +11,7 @@ import dataclasses
 import ipaddress
 import logging
 import os
+import re
 import shlex
 import sys
 import threading
@@ -241,7 +242,7 @@ def write_atomic(path, data):
         raise
 
 
-RESTART_ONLY = {"server.port", "server.bind"}
+RESTART_ONLY = {"server.port", "server.bind", "stream.player", "collect.db"}
 LEVELS = {"warning": logging.WARNING, "info": logging.INFO, "debug": logging.DEBUG}
 
 
@@ -399,6 +400,21 @@ def parse(data, notices=None):
             f"upload.keep = {keep:g} is less than stream.start_behind: "
             f"{behind:g} s are kept, they are in memory anyway"
         )
+    # "~" at the start of a path (a URL has none)
+    new.log.record_dir = os.path.expanduser(new.log.record_dir)
+    new.collect.db = os.path.expanduser(new.collect.db)
+    lists = new.playlists
+    lists.cache_file = os.path.expanduser(lists.cache_file)
+    lists.sources = {k: os.path.expanduser(v) for k, v in lists.sources.items()}
+    for e in new.log.record:
+        if e != "all" and not re.fullmatch(r"[0-9a-fA-F]{1,40}", e):
+            warn(
+                f"log.record: {e!r} is ignored, it takes content ids "
+                '(or their start) and "all"'
+            )
+    for url in new.trackers.extra:
+        if not url.startswith(("udp://", "http://", "https://")):
+            warn(f"trackers.extra: {url!r} is not a udp:// or http(s):// URL")
     for proxy in new.server.trusted_proxies:
         try:
             ipaddress.ip_address(proxy)
