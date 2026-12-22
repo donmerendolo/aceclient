@@ -229,7 +229,17 @@ class Timeline:
                     before = self.tail + b"".join(out) + buf[kept_from:cut]
                     self.watch.cut_tail = before[-TAIL:]
                 if was is None and self.repeat is not None:
-                    chunk = buf[kept_from : max(kept_from, cut)]
+                    stop = max(kept_from, cut)
+                    if self.repeat.shift and not self.repeat.from_prelude:
+                        # the last frame, maybe cut short, comes whole again where
+                        # the stream goes on: sent twice, the second one shifts
+                        # what the frames after it refer to (0.6 s of broken
+                        # picture in a recording). Not if it went out already,
+                        # with an earlier piece
+                        last = self.unhashed[-1][0] if self.unhashed else -1
+                        if (last := last - self.offset - out_len) >= 0:
+                            stop = min(stop, kept_from + last)
+                    chunk = buf[kept_from:stop]
                     out.append(chunk)
                     out_len += len(chunk)
                     if self.repeat.shift:

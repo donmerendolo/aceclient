@@ -491,6 +491,23 @@ def test_remuxed_repeat_with_shifted_timestamps_is_left_out():
     assert t2.peak == round((4 + 4 / 25) * 90000)
 
 
+def test_the_frame_a_remuxed_repeat_cuts_short_goes_out_once_and_whole():
+    whole = lambda i, off=0: (
+        pes_with_pts(100 + off + i / 25)
+        + packet(VIDEO_PID, b"f%d a" % i, False)
+        + packet(VIDEO_PID, b"f%d b" % i, False)
+    )
+    t = Timeline()
+    before = b"".join(whole(i) for i in range(49))
+    assert t.feed(PAT + PMT + before)[0] == PAT + PMT + before
+    # frame 49 arrives without its end; then 20 on again, 90 s earlier
+    copy = [whole(i, -90) for i in range(20, 49)]
+    out, events = t.feed(whole(49)[:-PACKET] + b"".join(copy[:9]))
+    assert out == b"" and [e for e, _ in events] == ["repeat"]
+    goes_on = b"".join(whole(i, -90) for i in range(49, 53))
+    assert t.feed(b"".join(copy[9:]) + goes_on) == (goes_on, [])
+
+
 def test_identical_consecutive_frames_are_not_a_remuxed_repeat():
     def blank(pts):
         return pes_with_pts(pts) + packet(VIDEO_PID, b"black", False)
