@@ -382,6 +382,8 @@ def test_the_piece_landed_on_says_if_the_copy_ended_before_it():
     assert t.landing(frames(100, 120)) == (-1.96, 0.76)
     # the copy ended in a piece before: its video 3 s past the cut, 0.76 s of it
     assert t.landing(frames(225, 245)) == (3.04, 0.76)
+    # from before the copy started: the clock started over, so it ended before too
+    assert t.landing(frames(-2000, -1980)) == (85.96, 0.76)
 
 
 def test_new_video_behind_the_cut_is_not_a_repeat():

@@ -43,6 +43,7 @@ class Repeat:
     """State while skipping a confirmed repeat."""
 
     start_pts: int  # original PTS where the repeat started
+    start_dts: int  # its first DTS: nothing of it comes before
     last_dts: int  # last discarded DTS (detects back-to-back second copy)
     cut_dts: int  # original DTS where the repeat should end
     shift: int = 0  # 0 for same clock (byte copy); ahead(dts, orig_dts) when shifted
@@ -388,6 +389,9 @@ class Timeline:
         or it can't be told; else (seconds its video is past where the stream was
         cut, seconds of video it holds): past it, the copy ended in a piece
         before; behind it (< 0), the copy is still going on (see Swarm.landed).
+        Video from before the copy started isn't the copy: the emitter's clock
+        started over, so the copy ended before this piece too (recorded: 220 s
+        to 7 s right after a repeat of 20 s, its new video taken for the copy).
         Only an estimate: a repeat that started before the first frame sent went
         out in two stretches, so where its end is can't be told in bytes."""
         if self.repeat is None:
@@ -411,7 +415,10 @@ class Timeline:
         if not dts:
             return None
         expected = (self.repeat.cut_dts + self.repeat.shift) % WRAP
-        return ahead(dts[0], expected) / TICKS, ahead(dts[-1], dts[0]) / TICKS
+        off = ahead(dts[0], expected)
+        if ahead(dts[0], self.repeat.start_dts) < -self.gap:
+            off = abs(off)
+        return off / TICKS, ahead(dts[-1], dts[0]) / TICKS
 
     def find_end(self, buf, start, before=0):
         """Where the repeat being left out reaches the tail passed on before it,
@@ -463,6 +470,7 @@ class Timeline:
                 again = ahead(dts, rep.last_dts) < -self.gap
                 rep.last_dts = dts
                 if again and orig_dts is not None and orig_here is not None:
+                    rep.start_dts = dts
                     rep.shift = ahead(dts, orig_dts)
                     if rep.shift:
                         rep.splice = None
@@ -528,6 +536,7 @@ class Timeline:
                     self.top = cut_dts
                     self.repeat = Repeat(
                         orig_pts,
+                        dts,
                         dts,
                         cut_dts,
                         shift=shift,

@@ -512,11 +512,11 @@ class Swarm:
         if to == at or to < low or (high is not None and to >= high):
             return False
         log.info(
-            "%s: piece %d is %.1fs %s where the emitter's repeat was cut: on to %d",
+            "%s: piece %d is %s the emitter's repeat (%.1fs from its end): on to %d",
             self.t.content_id[:8],
             at,
+            "after" if off > 0 else "still in",
             abs(off),
-            "past" if off > 0 else "before",
             to,
         )
         if to > at and self.recorder:  # skipped too: for the recording only
