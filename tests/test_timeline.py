@@ -293,6 +293,62 @@ def test_a_repeat_that_starts_before_the_first_frame_sent_is_left_out_too():
     assert piece[ends : ends + 4 * 188] == sent[-4 * 188 :]
 
 
+@pytest.mark.parametrize("shift", [0, -90])
+def test_a_repeat_from_before_the_first_frame_goes_on_at_a_keyframe(shift):
+    # as above, with a keyframe every 25 frames: the frames after the cut refer
+    # to those since frame 125, which the player no longer has after frame 39
+    def frame(i, off=0):
+        head = pes_with_pts(100 + off + i / 25)
+        if i % 25 == 0:  # an adaptation field with the random access indicator
+            head = head[:3] + b"\x30\x01\x40" + head[4:-2]
+        return head + packet(VIDEO_PID, b"frame %d" % i, False)
+
+    def frames(a, b, off=0):
+        return b"".join(frame(i, off) for i in range(a, b))
+
+    told = []
+    t = Timeline(skip_ahead=lambda seconds, ends: told.append(seconds) or True)
+    first = PAT + PMT + frames(40, 140) + frame(140)[:188]
+    copy = frames(10, 160, shift)
+    out = t.feed(first)[0] + t.feed(copy)[0]
+    assert out == first + frames(10, 40, shift) + frames(125, 160, shift)
+    assert told == [3.4]  # from frame 40 to 125: what is left out
+
+
+def test_a_repeats_end_is_not_mistaken_for_filler_in_its_frames():
+    # frames padded with the same filler: the last bytes sent before the cut are
+    # in every frame of the copy
+    fill = packet(VIDEO_PID, b"", False) * 8
+
+    def frames(a, b):
+        return b"".join(_vf(100 + i / 25, b"f%d" % i) + fill for i in range(a, b))
+
+    stream = PAT + PMT + frames(0, 60)
+    cut = len(PAT + PMT + frames(0, 49)) + 7 * PACKET  # in frame 49's filler
+    sent = stream[:cut] + frames(20, 60)
+    t, out, events = Timeline(), b"", []
+    for k in range(0, len(sent), 20_000):
+        data, more = t.feed(sent[k : k + 20_000])
+        out, events = out + data, events + more
+    assert [e for e, _ in events] == ["repeat"]
+    # frame 49 may get some filler twice, nothing else
+    assert out.startswith(stream[:cut]) and out.endswith(frames(50, 60))
+    assert set(out[cut : -len(frames(50, 60))]) <= set(fill)
+
+
+def test_a_clock_starting_over_from_far_is_not_a_jump_ahead():
+    # more than half the 33-bit clock back: "43326 s ahead" in a recording
+    t = Timeline()
+    t.feed(PAT + PMT + _vf(52147, b"a") + _vf(52147.04, b"b"))
+    assert t.feed(_vf(30, b"c") + _vf(30.04, b"d"))[1] == [("back", -52117.04)]
+    # the clock wrapping is no jump, and one across it is still ahead
+    t = Timeline()
+    t.feed(PAT + PMT + _vf(95440, b"a"))
+    assert t.feed(_vf(6, b"b") + _vf(6.04, b"c"))[1] == [
+        ("ahead", pytest.approx(9.72, abs=0.01))
+    ]
+
+
 def test_a_second_copy_right_after_the_first_is_skipped_too():
     # an emitter that re-sends the same stretch twice in a row, and whose copies
     # don't end on the bytes sent before the cut: each copy has its pieces skipped
@@ -559,7 +615,7 @@ def test_timeline_memory_is_bounded_when_dts_does_not_advance(monkeypatch):
 def test_repeat_started_before_channel_open_marks_discontinuity_on_resume():
     # Recording 8c33a4f3: channel opens at 100..102s, emitter rewinds to 96s
     # (unseen frames, emitted after a "back" break), then reaches 100s (already
-    # sent), drops 100..102s, and resumes at 102s via cut_tail. Resuming jumps
+    # sent), drops 100..102s, and resumes at 102s. Resuming jumps
     # from 100s to 102s, so Marker must mark the discontinuity on each PID.
     t, m = Timeline(), Marker()
     opened = PAT + PMT + b"".join(_vf(100 + i / 25, b"f%d" % i) for i in range(50))
@@ -892,7 +948,6 @@ def test_timeline_state_machine_fuzz():
             # Strict 3-state mutual exclusion: NORMAL / WATCHING / SKIPPING
             assert not (t.watch is not None and t.repeat is not None)
             if t.watch is not None:
-                assert t.watch.cut_tail is not None
                 assert t.watch.sent_at <= t.sent
                 assert t.watch.cut_end <= t.offset
             if t.repeat is not None:
