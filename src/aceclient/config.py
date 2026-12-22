@@ -118,7 +118,7 @@ class Upload:
     enabled: bool = True  # serve the pieces we have to other peers
     # seconds of the latest pieces kept to serve; memory: this times the bitrate
     keep: float = 30.0
-    slots: int = 4  # peers allowed to download from us at once
+    slots: int = 0  # peers allowed to download from us at once; 0: automatic
     max_rate: float = 0.0  # KB/s for all channels together; 0: no limit
 
 

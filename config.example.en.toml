@@ -116,8 +116,8 @@
 # seconds of the latest pieces kept to serve; memory: this times the bitrate
 # (30 s of an 8 Mbit/s channel: 30 MB)
 # keep = 30.0
-# peers allowed to download from us at once
-# slots = 4
+# peers allowed to download from us at once; 0: automatic (adapts to your uplink)
+# slots = 0
 # KB/s for all channels together; 0: no limit
 # max_rate = 0.0
 

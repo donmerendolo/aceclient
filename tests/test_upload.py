@@ -182,3 +182,118 @@ def test_choked_peer_with_old_rate_does_not_keep_priority_upload_slot(monkeypatc
     s.rechoke()
     # active wins the priority slot; other wins the turn slot; freeloader is choked
     assert not active.am_choking and not other.am_choking and freeloader.am_choking
+
+
+def _auto_peer(name, wants=True, up_rate=0, lat=0.05, qlen=0, req_at=100.0):
+    import collections
+
+    p = peer([], wants=wants, rate=0.0, name=name)
+    p.uploads = collections.deque((1, i) for i in range(qlen))
+    p.upload_at = {(1, i): req_at for i in range(qlen)}
+    p.up_latencies = collections.deque([(req_at, lat)] if lat is not None else [])
+    p.up_cancels = collections.deque()
+    p.last_upload_req = req_at
+    p.up_samples = collections.deque([(req_at - 5.0, 0), (req_at, int(up_rate * 5))])
+    return p
+
+
+def test_auto_slots_grow_shrink_multiplicatively_and_ignore_stale_samples(monkeypatch):
+    from aceclient import upload as up
+
+    clock = [100.0]
+    monkeypatch.setattr(up.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(up.random, "randint", lambda a, b: b)
+    monkeypatch.setattr(cfg.upload, "slots", 0)
+    monkeypatch.setattr(cfg.peers, "max_peers", 12)
+
+    # T has content_len=60000, secs=1.0 -> stream bitrate B = 60_000 B/s
+    peers = [
+        _auto_peer(f"p{i}", up_rate=60_000, lat=0.05, req_at=100.0) for i in range(10)
+    ]
+    s = uploads(*peers)
+    s.auto_slots = 6
+    # 6 unchoked, 4 choked, all clear -> grows +1 to 7
+    for p in peers[:6]:
+        p.am_choking = False
+    s.rechoke()
+    assert s.auto_slots == 7
+
+    # Single slow receiver (1 of 7) must NOT trigger shrink
+    clock[0] = 115.0
+    for p in peers[:7]:
+        p.up_latencies.append((114.0, 0.05))
+        p.up_samples.append((114.0, p.up_samples[-1][1] + 60_000 * 14))
+        p.last_upload_req = 114.0
+    peers[0].uploads.extend((2, i) for i in range(8))
+    peers[0].upload_at = {(2, i): 112.0 for i in range(8)}
+    peers[0].up_latencies.append((114.0, 2.5))
+    peers[0].up_samples.clear()
+    peers[0].up_samples.extend([(109.0, 0), (114.0, 50_000)])  # 10 KB/s < B
+    s.rechoke()
+    assert s.auto_slots == 7  # immune to 1 slow peer
+
+    # True uplink overload: 5 of 7 queued and receiving 62 KB/s (< 1.10 * 60 KB/s margin)
+    clock[0] = 130.0
+    for p in peers[:5]:
+        p.uploads.clear()
+        p.uploads.extend((3, i) for i in range(6))
+        p.upload_at = {(3, i): 129.0 for i in range(6)}
+        p.up_latencies.append((129.0, 0.5))
+        p.up_samples.clear()
+        p.up_samples.extend([(124.0, 0), (129.0, 62_000 * 5)])  # 1.03x B < 1.10x B
+        p.last_upload_req = 129.0
+    s.auto_slots = 10
+    s.rechoke()
+    assert s.auto_slots == 8  # multiplicative decrease: floor(10 * 0.8) = 8
+
+    # Next tick 10 s later: stale pre-shrink samples (<= 130.0) must NOT cause double-shrink
+    clock[0] = 140.0
+    s.rechoke()
+    assert s.auto_slots == 8
+
+
+def test_auto_slots_demotes_idle_unchoked_and_scales_optimistic_slots(monkeypatch):
+    from aceclient import upload as up
+
+    clock = [200.0]
+    monkeypatch.setattr(up.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(up.random, "randint", lambda a, b: b)
+    monkeypatch.setattr(cfg.upload, "slots", 0)
+    monkeypatch.setattr(cfg.peers, "max_peers", 12)
+
+    # 8 unchoked (6 active downloaders + 2 idle for >15s) and 4 choked waiting
+    active = [
+        _auto_peer(f"act{i}", up_rate=60_000, lat=0.05, req_at=198.0) for i in range(6)
+    ]
+    idle = [_auto_peer(f"idle{i}", up_rate=0, lat=None, req_at=150.0) for i in range(2)]
+    waiting = [
+        _auto_peer(f"wait{i}", up_rate=0, lat=None, req_at=0.0) for i in range(4)
+    ]
+    for p in active + idle:
+        p.am_choking = False
+    s = uploads(*(active + idle + waiting))
+    s.auto_slots = 8
+    s.shrunk_at = 190.0  # in cooldown so slots stay 8
+    s.turns = [p.addr for p in active + idle + waiting]
+    s.rechoke()
+    # With 8 slots and choked peers waiting: opt = max(1, 8 // 4) = 2 -> 6 keep + 2 optimistic
+    # All 6 active peers keep their slots; the 2 idle peers yield to 2 waiting peers!
+    assert all(not p.am_choking for p in active)
+    assert all(p.am_choking for p in idle)
+    assert sum(not p.am_choking for p in waiting) == 2
+
+
+def test_auto_slots_backs_off_when_throttled_by_max_rate(monkeypatch):
+    from aceclient import upload as up
+
+    clock = [100.0]
+    monkeypatch.setattr(up.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(cfg.upload, "slots", 0)
+    p1 = _auto_peer("p1", up_rate=30_000, lat=0.5, qlen=5, req_at=99.0)
+    p2 = _auto_peer("p2", up_rate=60_000, lat=0.05, qlen=0, req_at=99.0)
+    p1.am_choking = p2.am_choking = False
+    s = uploads(p1, p2)
+    s.auto_slots = 2
+    s.throttled_at = 98.0  # upload.max_rate actively delayed a chunk
+    s.rechoke()
+    assert s.auto_slots == 1  # backs off down to floor of 1

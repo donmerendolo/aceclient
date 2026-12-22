@@ -112,6 +112,10 @@ class Peer:
         # uploading: we choke everyone until it asks (INTERESTED) and gets a slot
         self.am_choking, self.wants = True, False
         self.uploads = collections.deque()  # (piece, chunk) it asked us for
+        self.upload_at = {}  # (piece, chunk) -> monotonic time REQUEST arrived
+        self.up_latencies = collections.deque(maxlen=64)  # (done_at, wait_secs)
+        self.up_cancels = collections.deque(maxlen=32)  # monotonic times of CANCELs
+        self.last_upload_req = -1e9  # monotonic time it last asked us for a chunk
         self.upload_ready = asyncio.Event()
         self.uploaded = 0  # bytes of chunks sent to it
         self.up_samples = collections.deque(maxlen=6)  # (time, uploaded) once a second
@@ -343,7 +347,9 @@ class Peer:
             while True:
                 await self.upload_ready.wait()
                 while self.uploads and not self.am_choking:
-                    idx, chunk = self.uploads.popleft()
+                    req = self.uploads.popleft()
+                    req_at = self.upload_at.pop(req, None)
+                    idx, chunk = req
                     if (found := self.swarm.upload.chunk(idx, chunk)) is None:
                         continue  # no longer kept
                     ts, data = found
@@ -354,6 +360,9 @@ class Peer:
                     self.uploaded += len(data)
                     self.swarm.upload.uploaded += len(data)
                     await asyncio.wait_for(self.writer.drain(), READ_TIMEOUT)
+                    if req_at is not None:
+                        done = time.monotonic()
+                        self.up_latencies.append((done, max(0.0, done - req_at)))
                 self.upload_ready.clear()
         except (ConnectionError, OSError):
             self.writer.close()
@@ -364,6 +373,7 @@ class Peer:
             self.send(CHOKE if choking else UNCHOKE)
             if choking:
                 self.uploads.clear()  # as in BitTorrent: requests die with a choke
+                self.upload_at.clear()
 
     async def keepalive(self):
         while True:
@@ -524,12 +534,19 @@ class Peer:
                 len(self.uploads) < MAX_REQUESTS
                 and self.swarm.upload.chunk(idx, chunk) is not None
             ):
-                self.uploads.append((idx, chunk))
+                now = time.monotonic()
+                req = (idx, chunk)
+                self.last_upload_req = now
+                self.upload_at.setdefault(req, now)
+                self.uploads.append(req)
                 self.upload_ready.set()
         elif k == CANCEL and len(m) >= 11:
             req = struct.unpack(">QH", m[1:11])
             with contextlib.suppress(ValueError):
                 self.uploads.remove(req)
+                self.upload_at.pop(req, None)
+                if not self.am_choking:
+                    self.up_cancels.append(time.monotonic())
         elif k == PING:  # bandwidth probe, sent every ~10 s
             if len(m) < 9:
                 return False

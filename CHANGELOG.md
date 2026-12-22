@@ -30,6 +30,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Cambiado
 
+- `upload.slots` pasa a ser `0` (automático) por defecto: aceclient ajusta solo cuántas plazas de subida abre en cada canal según la latencia de entrega y el margen sobre el bitrate real (con plazas optimistas dinámicas cuando hay peers esperando), en vez de quedarse fijo en 4. Si pones un número > 0 en la configuración, sigue fijando ese número de plazas.
 - `/status` muestra ahora la IP y puerto anunciados (cuando hay port forwarding) en la cabecera, y en cada canal el contador de repeticiones normales y remux y los segundos repetidos acumulados, en lugar del campo `repeating`.
 - Si un canal tiene todas las plazas ocupadas (`peers.max_peers`) y llega otro peer, aceclient le da la de uno que lleve más de un minuto sin haber dado, ofrecido ni pedido nada. Antes lo rechazaba, y esos peers mudos podían ocupar plazas durante horas.
 
