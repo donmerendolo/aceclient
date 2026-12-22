@@ -42,7 +42,7 @@ body { margin: 0; background: var(--bg); color: var(--fg);
 main { max-width: 1000px; margin: 0 auto; padding: 16px; }
 header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 h1 { font-size: 18px; margin: 0; flex: 1; }
-.updated { font-size: 12px; color: var(--muted); }
+.announced, .updated { font-size: 12px; color: var(--muted); }
 .updated.bad { color: var(--bad); }
 .theme, .lang { flex: none; width: 28px; height: 28px; padding: 0; display: grid;
   place-items: center; color: var(--muted); background: none;
@@ -68,6 +68,8 @@ section { background: var(--card); border: 1px solid var(--line); border-radius:
 @media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }
 /* narrow screens: the name gets the whole width, the id and state go below it */
 @media (max-width: 640px) {
+  header { flex-wrap: wrap; row-gap: 4px; }
+  .announced { order: 10; flex-basis: 100%; }
   .head { flex-wrap: wrap; gap: 4px 12px; }
   .toggle { flex-basis: 100%; }
   .head .toggle + .id { margin-left: 20px; }
@@ -150,7 +152,8 @@ time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: 
 </head>
 <body>
 <main>
-<header><h1>aceclient</h1><span class="updated" id="updated"></span>
+<header><h1>aceclient</h1><span class="announced" id="announced"></span>
+<span class="updated" id="updated"></span>
 <button class="lang" id="lang" type="button"></button>
 <button class="theme" id="theme" type="button"></button></header>
 <div id="warnings" class="notice" hidden></div>
@@ -178,7 +181,8 @@ const TEXT = {
     playing: "playing", stalled: "stalled", starting: "starting", buffering: "buffering",
     closed: "closed", opened: "opened", viewers: "viewers", behind: "behind live",
     down: "down", up: "up", gotTotal: "received", sentTotal: "sent", pace: "pace", declared: "declared pace", peers: "peers",
-    connecting: "connecting", known: "known", repeating: "repeating", age: "video age",
+    connecting: "connecting", known: "known",
+    repeats: "repeats", remux: "remux", repeated: "repeated", age: "video age",
     noStall: "no stall", stopped: "stopped", notPlaying: "not playing",
     noPeer: "no peer connected", peer: "peer", left: a => "left " + a + " ago",
     emitter: "emitter", support: "support", bootstrap: "bootstrap",
@@ -191,6 +195,7 @@ const TEXT = {
       " closed before this page was loaded",
     open: n => n + " open", stalledN: n => n + " stalled",
     updated: t => "updated " + t, noAnswer: t => "no answer since " + t,
+    announced: a => "announced " + (a || DASH),
     unreachable: "can't reach aceclient",
     system: "system", light: "light", dark: "dark",
     theme: n => "theme: " + n + " (click to change)", themeLabel: n => "theme: " + n + ", change",
@@ -204,7 +209,8 @@ const TEXT = {
     playing: "reproduciendo", stalled: "parado", starting: "abriendo", buffering: "cargando",
     closed: "cerrado", opened: "abierto", viewers: "espectadores", behind: "retraso",
     down: "bajada", up: "subida", gotTotal: "recibido", sentTotal: "enviado", pace: "ritmo", declared: "ritmo declarado", peers: "peers",
-    connecting: "conectando", known: "conocidos", repeating: "repitiendo", age: "antigüedad",
+    connecting: "conectando", known: "conocidos",
+    repeats: "repeticiones", remux: "remux", repeated: "repetido", age: "antigüedad",
     noStall: "sin parones", stopped: "parado", notPlaying: "no se reproduce",
     noPeer: "ningún peer conectado", peer: "peer", left: a => "se fue hace " + a,
     emitter: "emisor", support: "soporte", bootstrap: "arranque",
@@ -218,6 +224,7 @@ const TEXT = {
     open: n => n + (n === 1 ? " abierto" : " abiertos"),
     stalledN: n => n + (n === 1 ? " parado" : " parados"),
     updated: t => "actualizado " + t, noAnswer: t => "sin respuesta desde " + t,
+    announced: a => "anunciado " + (a || DASH),
     unreachable: "aceclient no responde",
     system: "sistema", light: "claro", dark: "oscuro",
     theme: n => "tema: " + n + " (pulsa para cambiarlo)", themeLabel: n => "tema: " + n + ", cambiar",
@@ -413,7 +420,8 @@ class PeerRow {
 
 const FACT_KEYS = [
   "opened", "viewers", "behind", "down", "up", "gotTotal", "sentTotal",
-  "pace", "declared", "peers", "connecting", "known", "repeating", "age",
+  "pace", "declared", "peers", "connecting", "known",
+  "repeats", "remux", "repeated", "age",
 ];
 
 let serverNow = 0, goneFor = 30;
@@ -619,7 +627,9 @@ class CardView {
       has ? fmt(c.peers.length, 0) : DASH,
       has ? fmt(c.connecting, 0) : DASH,
       has ? fmt(c.known, 0) : DASH,
-      has && c.repeating_for > 5 ? unit(c.repeating_for, 0, "s") : DASH,
+      has ? fmt(c.repeats ?? 0, 0) : DASH,
+      has ? fmt(c.remux_repeats ?? 0, 0) : DASH,
+      has ? unit(c.repeat_secs ?? 0, 0, "s") : DASH,
       has ? ago(c.video_age) : DASH,
     ];
     for (let i = 0; i < vals.length; i++) setText(this.facts[i].valueEl, vals[i]);
@@ -797,6 +807,9 @@ let channelOrder = [];    // content ids, in the order they are shown
 // for (aceclient's clock: the page's may differ)
 let since = null, earlier = false, shown = null;
 let openCount = 0, stalledCount = 0, oldCount = 0;
+let announcedAddr = null;
+const announcedEl = document.getElementById("announced");
+const renderAnnounced = () => setText(announcedEl, T("announced", announcedAddr));
 
 function updateTitle() {
   if (!shown) return;
@@ -843,6 +856,7 @@ document.getElementById("lang").onclick = () => {
   language();
   theme(document.documentElement.dataset.theme || "system");
   setText(warnTitle, T("configWarn"));
+  renderAnnounced();
   if (shown) {
     for (const cv of cards.values()) cv.setLang();
     syncChannelList();
@@ -853,6 +867,7 @@ document.getElementById("lang").onclick = () => {
   if (last) stamp();
 };
 language();
+renderAnnounced();
 setText(emptyEl, T("loading"));
 let saved = "system";
 try { saved = localStorage.getItem("theme") || "system"; } catch (e) {}
@@ -863,6 +878,8 @@ function render(s) {
   if (since === null) since = s.now;
   serverNow = s.now;
   goneFor = s.gone_for;
+  announcedAddr = s.announced || null;
+  renderAnnounced();
 
   const warns = s.warnings || [];
   const warnKey = warns.join("\0");

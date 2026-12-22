@@ -107,6 +107,9 @@ def test_repeat_log_distinguishes_shifted_clock_and_prelude(caplog):
         "the stream reached " in m and "it had already sent: left out" in m
         for m in msgs
     )
+    assert out.remux_repeats == 1
+    assert out.repeats == 1
+    assert out.repeat_secs > 2.0
 
 
 def test_output_closed_state_and_recent_cap(monkeypatch):

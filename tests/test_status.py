@@ -114,11 +114,24 @@ def test_a_closed_channel_keeps_its_last_figures(monkeypatch):
     monkeypatch.setattr(status, "records", {})
     r, _ = status.opened(transport("e" * 40))
     r.swarm = SimpleNamespace(status=lambda now: {"state": "playing", "got": 5})
-    r.out = SimpleNamespace(queues={}, repeating_for=lambda now: 0.0)
+    r.out = SimpleNamespace(queues={}, repeats=2, remux_repeats=1, repeat_secs=14.34)
     r.close("closed: no viewers left")
     assert r.swarm is None  # its memory goes, its figures stay
     (c,) = status.view()["channels"]
     assert c["got"] == 5 and c["viewers"] == 0 and c["closed"]
+    assert c["repeats"] == 2 and c["remux_repeats"] == 1 and c["repeat_secs"] == 14.3
+    assert "repeating_for" not in c
+
+
+def test_status_view_reports_announced_address(monkeypatch):
+    monkeypatch.setattr(status, "records", {})
+    monkeypatch.setattr(status.listener, "public_ip", None)
+    monkeypatch.setattr(status.listener, "port", None)
+    assert status.view()["announced"] is None
+
+    monkeypatch.setattr(status.listener, "public_ip", "198.51.100.10")
+    monkeypatch.setattr(status.listener, "port", 54321)
+    assert status.view()["announced"] == "198.51.100.10:54321"
 
 
 def test_status_view_exposes_active_config_warnings(monkeypatch):

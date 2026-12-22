@@ -5,6 +5,7 @@
   "gone_for": 30.0,
   "boot": "00000000",
   "seq": 13,
+  "announced": "198.51.100.10:54321",
   "channels": [
    {
     "id": "b9baef4d58f00a2abd20a590dfe093d40d3202d9",
@@ -106,7 +107,9 @@
     "held": null,
     "stall": null,
     "viewers": 1,
-    "repeating_for": 0,
+    "repeats": 0,
+    "remux_repeats": 0,
+    "repeat_secs": 0.0,
     "peers": [
      {
       "addr": "198.18.142.83:8443",
@@ -175,6 +178,7 @@
   "gone_for": 30.0,
   "boot": "00000000",
   "seq": 13,
+  "announced": "198.51.100.10:54321",
   "channels": [
    {
     "id": "b9baef4d58f00a2abd20a590dfe093d40d3202d9",
@@ -276,7 +280,9 @@
     "held": null,
     "stall": null,
     "viewers": 1,
-    "repeating_for": 0,
+    "repeats": 0,
+    "remux_repeats": 0,
+    "repeat_secs": 0.0,
     "peers": [
      {
       "addr": "198.18.142.83:8443",
@@ -331,6 +337,7 @@
   "gone_for": 30.0,
   "boot": "00000000",
   "seq": 13,
+  "announced": "198.51.100.10:54321",
   "channels": [
    {
     "id": "b9baef4d58f00a2abd20a590dfe093d40d3202d9",
@@ -432,7 +439,9 @@
     "held": null,
     "stall": null,
     "viewers": 1,
-    "repeating_for": 0,
+    "repeats": 0,
+    "remux_repeats": 0,
+    "repeat_secs": 0.0,
     "peers": [
      {
       "addr": "198.18.142.83:8443",

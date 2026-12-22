@@ -16,6 +16,8 @@ import types
 from importlib import resources
 
 from . import config
+from .listen import listener
+from .net import hostport
 
 # /status: log lines kept per channel, closed channels still shown, how often
 # the page refreshes, and how long a peer that left stays listed, dimmed (the
@@ -91,7 +93,9 @@ class Record:
         d = self.swarm.status(now) if self.swarm else {}
         if self.out:
             d["viewers"] = len(self.out.queues)
-            d["repeating_for"] = round(self.out.repeating_for(now), 1)
+            d["repeats"] = getattr(self.out, "repeats", 0)
+            d["remux_repeats"] = getattr(self.out, "remux_repeats", 0)
+            d["repeat_secs"] = round(getattr(self.out, "repeat_secs", 0.0), 1)
         return d
 
 
@@ -158,12 +162,18 @@ def view(after=None, boot=None):
         records.values(),
         key=lambda r: (r.closed is not None, -(r.closed or r.opened)),
     )
+    announced = (
+        hostport((listener.public_ip, listener.port))
+        if listener.public_ip and listener.port
+        else None
+    )
     return {
         "now": time.time(),  # the page tells old from new by this clock, not its own
         "refresh": REFRESH,
         "gone_for": GONE,
         "boot": BOOT,
         "seq": seq,
+        "announced": announced,
         "warnings": config.status_warnings(),
         "channels": [r.view(now, after) for r in rs],
     }

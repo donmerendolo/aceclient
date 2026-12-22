@@ -54,6 +54,9 @@ class Output:
         self.fresh, self.fresh_at = 0, None  # timeline.fresh, when it last grew
         self.repeating = False  # data arrived since fresh_at with no new frames
         self.stale_at = None  # when that data last arrived
+        self.repeats = 0  # normal (same-clock) repeats seen
+        self.remux_repeats = 0  # shifted-clock (remux) repeats seen
+        self.repeat_secs = 0.0  # total seconds repeated
         # told of each repeat as it starts: whether the swarm skips the rest of it
         self.on_repeat = on_repeat
         self.timeline = Timeline(
@@ -92,6 +95,11 @@ class Output:
                 collect.output_event(self.infohash, event, secs)
             if event in ("repeat", "repeat shown"):
                 from_prelude, shift = next(repeats, (False, 0.0))
+                if shift:
+                    self.remux_repeats += 1
+                else:
+                    self.repeats += 1
+                self.repeat_secs += secs
                 lead = (
                     "the stream reached %.1fs it had already sent"
                     if from_prelude
