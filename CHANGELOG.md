@@ -27,6 +27,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - aceclient no atendía las peticiones urgentes (HP_REQUEST) que un engine oficial manda al peer más rápido cuando otro tarda más de 5 s en darle una pieza: se quedaba esperando a ese otro. Ahora las sirve como cualquier petición.
 - Un canal cuyo emisor se paraba podía cerrarse con `the stream has only repeated itself`, sin haberse repetido nada. Ahora se cierra con `no video for 60s`.
 
+### Cambiado
+
+- Si un canal tiene todas las plazas ocupadas (`peers.max_peers`) y llega otro peer, aceclient le da la de uno que lleve más de un minuto sin haber dado, ofrecido ni pedido nada. Antes lo rechazaba, y esos peers mudos podían ocupar plazas durante horas.
+
 ## [0.7.0] - 2026-12-16
 
 ### Añadido

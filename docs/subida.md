@@ -10,6 +10,14 @@ aceclient sube lo que descarga, como el motor oficial: los peers oficiales corta
 
 Sin port forwarding también sube, pero solo a los peers a los que nos conectamos nosotros. La línea de estado lo muestra (`up 105 KB/s to 2`) y la lista de peers dice cuánto se ha mandado a cada uno (`sent … KB`). Probado en el laboratorio: un cliente oficial que solo podía conseguir el directo a través de aceclient lo descargó entero de él, y un segundo aceclient en la misma situación sacó una salida idéntica byte a byte a la fuente.
 
+## Cuánto se sube, medido
+
+En dos partidos grabados el 18 de diciembre de 2026 (muestras de 5 a 7 minutos, 125 y 186 peers vistos, `slots = 20`):
+
+- Del emisor salió casi todo lo que bajó aceclient (el 98 % y el 76 %), porque pide cada pieza en cuanto alguien la anuncia, y el primero es el emisor. A cambio subió 2 y 3,7 veces lo que bajó: por cada copia que le pide al emisor, reparte entre dos y cuatro.
+- Otro peer tiene la pieza unos 0,2-0,5 s después que el emisor. Esperar a pedírsela a él le ahorraría esa copia al emisor, pero aceclient la anunciaría más tarde (ahora tarda unos 0,3 s) y repartiría menos.
+- Casi todo se sube a peers que acaban de llegar o que van justos. Hasta que alguien pide no se sube nada: en uno de los partidos, los tres primeros minutos. En un canal con tres o cuatro peers, cada uno se sirve del emisor y casi nadie pide.
+
 ## Por qué importa subir
 
 Lo que sigue sale de leer el código del motor oficial (3.2.11), no de medirlo:

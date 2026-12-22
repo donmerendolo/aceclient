@@ -1,8 +1,11 @@
+import time
 from types import SimpleNamespace
 
 from aceclient import connections
 from aceclient.connections import Connections
+from aceclient.peer import Peer
 from aceclient.swarm import Swarm
+from aceclient.wire import REQUEST
 from aceclient.writer import state
 
 T = SimpleNamespace(infohash=bytes(20), content_len=60000, bitrate=60000)
@@ -123,6 +126,38 @@ def test_retry_wait_never_overflows_after_many_failures():
     s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
     s.fails[("8.8.8.8", 8621)] = 5000
     assert s.retry_wait(("8.8.8.8", 8621)) == connections.MAX_RETRY_WAIT
+
+
+def test_with_no_place_left_only_a_mute_peer_loses_its_own(monkeypatch):
+    monkeypatch.setattr(connections.cfg.peers, "max_peers", 5)
+    s = Swarm(T, [], None).peers
+    s.t.content_id = "ab" * 20
+    spawned = []
+    monkeypatch.setattr(s, "spawn", lambda coro: (coro.close(), spawned.append(1)))
+    now, closed = time.monotonic(), []
+
+    def peer(n, secs, **does):
+        p = s.connected[n] = Peer(s, (f"192.0.2.{n}", 8621))
+        p.since = now - secs
+        transport = SimpleNamespace(is_closing=lambda: n in closed)
+        p.writer = SimpleNamespace(transport=transport, close=lambda: closed.append(n))
+        for k, v in does.items():
+            setattr(p, k, v)
+        return p
+
+    def come(port):
+        who = SimpleNamespace(get_extra_info=lambda _: ("198.51.100.1", port))
+        return s.accept(None, who, b"")
+
+    peer(1, 900, have={7})  # offers something
+    peer(2, 900).seen[REQUEST] = 1  # asked us for something
+    peer(3, 900, got_bytes=5)  # gave us something
+    peer(4, 900, node_type=2)  # emitter: never dropped as mute
+    peer(5, 5)  # only just arrived
+    assert not come(1) and closed == []
+    peer(5, 100)
+    assert come(2) and closed == [5] and spawned == [1]
+    assert not come(3)  # it is leaving: its place is taken
 
 
 def test_accept_without_peername_is_refused():

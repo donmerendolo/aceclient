@@ -19,7 +19,7 @@ from .listen import listener
 from .net import addr_of, hostport
 from .peer import Closed, Duplicate
 from .trackers import announce, usable
-from .wire import MSG_NAMES, UNUSED_NAMES
+from .wire import HP_REQUEST, MSG_NAMES, REQUEST, UNUSED_NAMES
 from .writer import keep
 
 log = logging.getLogger("ace")
@@ -35,6 +35,10 @@ RETRY_AFTER = 30.0  # wait before retrying a peer that failed, doubled each time
 MAX_RETRY_WAIT = 600.0  # up to this
 
 MAX_PEXED = 1000  # peers known through PEX at most: they come from anyone
+# seconds connected before a peer that never gave, offered or asked for a piece may
+# lose its place to one that comes when there is none left. In a big swarm 4 or 5
+# of 20 places were theirs, for hours (a crawler, for one: it only wants our PEERS)
+MUTE_AFTER = 60.0
 MAX_KNOWN = 4096  # total known peers per channel (trackers + PEX)
 MAX_ANNOUNCE_PEERS = 500  # peers taken from one tracker announce
 BAN = 600.0  # seconds a peer that sent bad data is kept away (the engine: 300-600)
@@ -209,14 +213,38 @@ class Connections:
         if not peername:
             return False
         addr = peername[:2]
-        if (
-            addr in self.connected
-            or self.established() >= cfg.peers.max_peers
-            or time.monotonic() < self.banned.get(addr[0], 0)
-        ):
+        if addr in self.connected or time.monotonic() < self.banned.get(addr[0], 0):
             return False
+        if self.established() >= cfg.peers.max_peers:
+            if (mute := self.mute()) is None:
+                return False
+            log.info(
+                "%s: hanging up on %s:%d, to make room: it never gave, offered or "
+                "asked for anything",
+                self.t.content_id[:8],
+                *mute.addr,
+            )
+            mute.writer.close()
         self.spawn(self.connect(addr, (reader, writer, hs)))
         return True
+
+    def mute(self):
+        """The peer longest connected of those not worth a place, or None."""
+        before = time.monotonic() - MUTE_AFTER
+        return min(
+            (
+                p
+                for p in self.connected.values()
+                if p.since is not None
+                and p.since < before
+                and not p.is_emitter
+                and not (p.have or p.got_bytes or p.seen[REQUEST] or p.seen[HP_REQUEST])
+                and p.writer
+                and not p.writer.transport.is_closing()  # hung up on already
+            ),
+            key=lambda p: p.since,
+            default=None,
+        )
 
     async def connect(self, addr, incoming=None):
         if addr in self.connected:
