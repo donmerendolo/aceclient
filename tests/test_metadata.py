@@ -244,3 +244,11 @@ def test_an_infohash_is_dead_only_if_a_tracker_answered(monkeypatch):
     monkeypatch.setattr(metadata, "announce", lambda *a, **kw: [])
     with pytest.raises(metadata.NoPeerHasIt):  # nobody has it: dead, 503
         asyncio.run(metadata.resolve_infohash("d" * 40, deadline=0.5))
+
+
+def test_ih_transports_cache_is_bounded(monkeypatch):
+    monkeypatch.setattr(metadata, "_ih_transports", {})
+    monkeypatch.setattr(metadata, "MAX_IH_TRANSPORTS", 3)
+    for i in range(5):
+        metadata._cache_ih_transport(f"{i:040x}", b"raw")
+    assert list(metadata._ih_transports) == [f"{i:040x}" for i in (2, 3, 4)]

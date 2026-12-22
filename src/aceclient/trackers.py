@@ -1,5 +1,9 @@
-"""BitTorrent tracker announces (HTTP compact and UDP BEP 15). Blocking: run in a thread."""
+"""BitTorrent tracker announces (HTTP compact and UDP BEP 15).
 
+UDP announces and scrapes run natively on the asyncio event loop (zero threads);
+HTTP ones, and the synchronous entry points kept for callers/tests, block."""
+
+import asyncio
 import contextlib
 import ipaddress
 import random
@@ -8,7 +12,7 @@ import struct
 import urllib.parse
 
 from .bencode import bdecode
-from .net import http_get, udp_socket
+from .net import http_get, source, udp_socket
 
 UDP_TIMEOUTS = (2.0, 3.0)  # seconds per try of a UDP announce
 
@@ -221,3 +225,151 @@ def scrape(url, infohashes):
             if all(isinstance(n, int) and n >= 0 for n in counts):
                 out[ih] = counts
     return out
+
+
+class _UdpProtocol(asyncio.DatagramProtocol):
+    def __init__(self):
+        self.queue = asyncio.Queue()
+        self.error = None
+
+    def datagram_received(self, data, addr):
+        self.queue.put_nowait(data)
+
+    def error_received(self, exc):
+        self.error = exc
+        self.queue.put_nowait(None)
+
+    def connection_lost(self, exc):
+        if exc is not None:
+            self.error = exc
+        self.queue.put_nowait(None)
+
+
+async def _udp_call_async(
+    transport, proto, url, header, body=b"", expect_action=None, min_len=8
+):
+    """Async BEP 15 round trip over a connected DatagramTransport."""
+    loop = asyncio.get_running_loop()
+    tid = random.getrandbits(32)
+    for timeout in UDP_TIMEOUTS:
+        transport.sendto(header + struct.pack(">I", tid) + body)
+        deadline = loop.time() + timeout
+        while True:
+            left = deadline - loop.time()
+            if left <= 0:
+                break
+            try:
+                d = await asyncio.wait_for(proto.queue.get(), left)
+            except TimeoutError:
+                break
+            if d is None:
+                raise proto.error or ConnectionError(f"UDP socket closed for {url}")
+            if len(d) < 8:
+                continue
+            action, rtid = struct.unpack(">II", d[:8])
+            if rtid != tid:
+                continue
+            if action == 3:
+                raise ConnectionError(d[8:].decode(errors="replace"))
+            if (expect_action is not None and action != expect_action) or len(
+                d
+            ) < min_len:
+                continue
+            return d
+    raise TimeoutError(f"no answer from {url}")
+
+
+async def _udp_connect_async(url):
+    """(transport, proto, family, remote_ip, conn_id) for a udp:// tracker."""
+    u = urllib.parse.urlsplit(url)
+    if not u.hostname or not u.port:
+        raise ValueError(f"no host or port in {url}")
+    src = source()
+    family = (socket.AF_INET6 if ":" in src[0] else socket.AF_INET) if src else 0
+    loop = asyncio.get_running_loop()
+    infos = await loop.getaddrinfo(
+        u.hostname, u.port, family=family, type=socket.SOCK_DGRAM
+    )
+    family, _, _, _, addr = infos[0]
+    transport, proto = await loop.create_datagram_endpoint(
+        _UdpProtocol, remote_addr=addr, local_addr=src
+    )
+    try:
+        d = await _udp_call_async(
+            transport,
+            proto,
+            url,
+            struct.pack(">QI", 0x41727101980, 0),
+            expect_action=0,
+            min_len=16,
+        )
+        return transport, proto, family, addr[0], struct.unpack(">Q", d[8:16])[0]
+    except BaseException:
+        transport.close()
+        raise
+
+
+async def announce_async(url, infohash, peer_id, port, raw=None):
+    """Async tracker announce: UDP runs on the event loop (0 threads); HTTP in a thread."""
+    if not url.startswith("udp:"):
+        return await asyncio.to_thread(announce, url, infohash, peer_id, port, raw)
+    transport, proto, family, remote_ip, conn = await _udp_connect_async(url)
+    try:
+        d = await _udp_call_async(
+            transport,
+            proto,
+            url,
+            struct.pack(">QI", conn, 1),
+            struct.pack(
+                ">20s20sQQQIIIiH",
+                infohash,
+                peer_id,
+                0,
+                1024,
+                0,
+                2,
+                0,
+                random.getrandbits(32),
+                -1,
+                port,
+            ),
+            expect_action=1,
+            min_len=20,
+        )
+    finally:
+        transport.close()
+    step = 18 if family == socket.AF_INET6 else 6
+    peers = [
+        (
+            socket.inet_ntop(family, d[i : i + step - 2]),
+            struct.unpack(">H", d[i + step - 2 : i + step])[0],
+        )
+        for i in range(20, len(d) - step + 1, step)
+    ]
+    if raw is not None:
+        raw.extend(peers)
+    return usable(peers, ipaddress.ip_address(remote_ip))
+
+
+async def scrape_async(url, infohashes):
+    """Async tracker scrape: UDP runs on the event loop (0 threads); HTTP in a thread."""
+    infohashes = infohashes[:SCRAPE_BATCH]
+    if not url.startswith("udp:"):
+        return await asyncio.to_thread(scrape, url, infohashes)
+    transport, proto, _, _, conn = await _udp_connect_async(url)
+    try:
+        d = await _udp_call_async(
+            transport,
+            proto,
+            url,
+            struct.pack(">QI", conn, 2),
+            b"".join(infohashes),
+            expect_action=2,
+        )
+    finally:
+        transport.close()
+    return {
+        ih: struct.unpack(">III", d[8 + 12 * i : 20 + 12 * i])
+        for i, ih in enumerate(infohashes)
+        if len(d) >= 20 + 12 * i
+    }

@@ -11,6 +11,7 @@ Docs: https://github.com/donmerendolo/aceclient
 
 import argparse
 import asyncio
+import concurrent.futures
 import contextlib
 import logging
 import os
@@ -53,6 +54,11 @@ def check(sources):
 
 
 async def main_async(args, config):
+    # cap blocking-I/O worker threads: glibc creates per-thread malloc arenas
+    # that retain freed memory on Linux; UDP tracker announces run on the loop
+    asyncio.get_running_loop().set_default_executor(
+        concurrent.futures.ThreadPoolExecutor(max_workers=4, thread_name_prefix="io")
+    )
     background = [asyncio.create_task(listener.run())]
     if cfg.server.port:
         background.append(asyncio.create_task(keep_warm()))

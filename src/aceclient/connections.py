@@ -2,7 +2,6 @@
 dialling them, retrying the silent ones less and less, and remembering the good."""
 
 import asyncio
-import concurrent.futures
 import contextlib
 import contextvars
 import ipaddress
@@ -18,13 +17,13 @@ from .config import backoff, cfg, state_path
 from .listen import listener
 from .net import addr_of, hostport
 from .peer import Closed, Duplicate
-from .trackers import announce, usable
+from .trackers import announce, announce_async, usable
 from .wire import HP_REQUEST, MSG_NAMES, REQUEST, UNUSED_NAMES
 from .writer import keep
 
 log = logging.getLogger("ace")
 
-THREADS = 16  # announce threads for all channels (a dead tracker blocks one 10 s)
+_default_announce = announce
 MAX_CONNECTING = 60  # connection attempts in flight
 REMEMBER = 8  # good peers kept per channel (peers.json), tried first
 REMEMBER_CHANNELS = 10_000  # channels peers.json keeps peers for
@@ -42,17 +41,6 @@ MUTE_AFTER = 60.0
 MAX_KNOWN = 4096  # total known peers per channel (trackers + PEX)
 MAX_ANNOUNCE_PEERS = 500  # peers taken from one tracker announce
 BAN = 600.0  # seconds a peer that sent bad data is kept away (the engine: 300-600)
-
-_announce_pool = None
-
-
-def announce_pool():
-    """Announces block a thread for up to 10 s on a dead tracker: their own pool,
-    so a dozen dead ones can't hold up opening channels or serving playlists."""
-    global _announce_pool
-    if _announce_pool is None:
-        _announce_pool = concurrent.futures.ThreadPoolExecutor(THREADS, "announce")
-    return _announce_pool
 
 
 _good_peers = None  # infohash hex -> ["host:port", ...], loaded on first use
@@ -344,15 +332,14 @@ class Connections:
         """Peers from one tracker, or None if it failed."""
         raw, start = [], time.monotonic()
         try:
-            peers = await asyncio.get_running_loop().run_in_executor(
-                announce_pool(),
-                announce,
-                url,
-                self.t.infohash,
-                self.peer_id,
-                self.port,
-                raw,
-            )
+            if url.startswith("udp:") and announce is _default_announce:
+                peers = await announce_async(
+                    url, self.t.infohash, self.peer_id, self.port, raw
+                )
+            else:
+                peers = await asyncio.to_thread(
+                    announce, url, self.t.infohash, self.peer_id, self.port, raw
+                )
         except Exception as e:  # noqa: BLE001 - a dead tracker is not fatal
             log.debug("%s: %r", url, e)
             collect.announce(

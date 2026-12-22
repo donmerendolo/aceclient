@@ -20,7 +20,7 @@ from .net import hostport
 from .peer import Peer
 from .resolver import resolver
 from .swarm import ChannelDead, Swarm
-from .trackers import SCRAPE_BATCH, scrape
+from .trackers import SCRAPE_BATCH, scrape_async
 from .transport import ResolveFailed, have_transport, load_source
 from .wire import (
     BITFIELD,
@@ -392,7 +392,7 @@ async def scrapes():
                 None,
             )
             try:
-                got = await asyncio.to_thread(scrape, url, batch)
+                got = await scrape_async(url, batch)
                 counts = json.dumps({ih.hex(): list(n) for ih, n in got.items()})
             except Exception as e:  # noqa: BLE001 - no answer is data too
                 error = repr(e)[:MAX_TEXT]

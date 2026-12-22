@@ -25,7 +25,7 @@ from .writer import keep
 
 log = logging.getLogger("ace")
 
-WORKERS = 8  # content ids resolved in parallel the first time
+WORKERS = 4  # content ids resolved in parallel the first time
 # an id no server knew (or that isn't a live stream): asked about again after
 # this long, twice as long after each such answer, up to UNKNOWN_MAX_WAIT. Kept
 # across restarts, next to the resolved ids

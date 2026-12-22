@@ -30,7 +30,7 @@ from .config import cfg, state_path, write_atomic
 from .listen import listener, pending_metadata
 from .net import source
 from .resolver import resolver
-from .trackers import announce
+from .trackers import announce, announce_async
 from .transport import CID_RE, ENGINE_CODE, MAX_TRACKERS, ResolveFailed, Transport
 from .wire import EXTEND, HANDSHAKE_LEN, HEADER_LEN, PROTOCOL, decode_extend
 
@@ -56,9 +56,19 @@ MAX_CONCURRENT = 20
 MAX_PEERS = 60
 PEER_TIMEOUT = 5.0
 UT_METADATA_LOCAL_ID = 2
+MAX_IH_TRANSPORTS = 1024  # cap on infohash -> raw .acelive kept in RAM
 
+_default_announce = announce
 _lock = threading.Lock()
-_ih_transports = {}  # infohash hex -> raw .acelive bytes
+_ih_transports = {}  # infohash hex -> raw .acelive bytes (bounded)
+
+
+def _cache_ih_transport(ih_hex, raw):
+    with _lock:
+        _ih_transports.pop(ih_hex, None)
+        _ih_transports[ih_hex] = raw
+        while len(_ih_transports) > MAX_IH_TRANSPORTS:
+            del _ih_transports[next(iter(_ih_transports))]
 
 
 def valid_infohash(value):
@@ -90,21 +100,18 @@ def cached_transport_for_infohash(ih_hex):
             if len(raw) <= MAX_METADATA_BYTES:
                 t = Transport(raw)
                 if t.infohash.hex() == ih_hex:
-                    with _lock:
-                        _ih_transports[ih_hex] = raw
+                    _cache_ih_transport(ih_hex, raw)
                     return raw
         except (OSError, ValueError):
             pass
     if raw := resolver.transport_for_infohash(ih_hex):
-        with _lock:
-            _ih_transports[ih_hex] = raw
+        _cache_ih_transport(ih_hex, raw)
         return raw
     return None
 
 
 def _save_transport(ih_hex, raw):
-    with _lock:
-        _ih_transports[ih_hex] = raw
+    _cache_ih_transport(ih_hex, raw)
     if path := _ih_cache_path(ih_hex):
         try:
             write_atomic(path, raw)
@@ -358,7 +365,10 @@ async def resolve_infohash(ih_hex, extra_peers=(), deadline=None):
 
     async def ask_tracker(url):
         try:
-            peers = await asyncio.to_thread(announce, url, ih_bytes, peer_id, port)
+            if url.startswith("udp:") and announce is _default_announce:
+                peers = await announce_async(url, ih_bytes, peer_id, port)
+            else:
+                peers = await asyncio.to_thread(announce, url, ih_bytes, peer_id, port)
         except Exception:  # noqa: BLE001 - one dead tracker must not stop the rest
             return
         answered.append(url)

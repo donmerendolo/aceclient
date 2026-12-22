@@ -11,6 +11,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Corregido
 
+- En Linux, aceclient mantenía decenas de hilos en segundo plano (16 para anuncios a trackers y varios pools de E/S), lo que disparaba las arenas de memoria de glibc y hacía subir la RAM con las horas. Los anuncios y scrapes UDP van ahora sobre el bucle de eventos sin hilos adicionales, se limitan los pools restantes y se acota la caché de transports por infohash.
 - `[collect]` dejaba de recoger datos hasta reiniciar aceclient (`collecting data stopped: … database is locked`) si alguien consultaba la base más de 5 s, y además la dejaba bloqueada. Ahora las filas esperan a que acabe la consulta.
 - Si el disco dejaba de responder un rato, las grabaciones se paraban para siempre (`the disk can't keep up`). Ahora se saltan ese rato, lo dicen y siguen.
 - Las grabaciones y `[collect]` escriben en el disco una vez por segundo, en vez de cada vez que llega algo: una grabación podía hacer más de cien escrituras por segundo.

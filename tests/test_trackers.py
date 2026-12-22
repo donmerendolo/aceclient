@@ -1,3 +1,4 @@
+import asyncio
 import socket
 import struct
 from ipaddress import ip_address
@@ -234,3 +235,70 @@ def test_scrape_ignores_negative_counts(monkeypatch):
         ),
     )
     assert trackers.scrape("http://tracker.example/announce", [ih]) == {}
+
+
+def test_async_udp_announce_and_scrape_on_event_loop(monkeypatch):
+    class Server(asyncio.DatagramProtocol):
+        def connection_made(self, transport):
+            self.transport = transport
+
+        def datagram_received(self, data, addr):
+            _conn, action, tid = struct.unpack(">QII", data[:16])
+            if action == 0:
+                self.transport.sendto(struct.pack(">IIQ", 0, tid, 42), addr)
+            elif action == 1:
+                # 1 peer: 198.51.100.7:8621 + junk 0.0.0.0:0
+                peers = (
+                    socket.inet_aton("198.51.100.7")
+                    + struct.pack(">H", 8621)
+                    + socket.inet_aton("0.0.0.0")
+                    + struct.pack(">H", 0)
+                )
+                self.transport.sendto(
+                    struct.pack(">IIIII", 1, tid, 60, 1, 2) + peers, addr
+                )
+            elif action == 2:
+                self.transport.sendto(struct.pack(">IIIII", 2, tid, 5, 2, 3), addr)
+
+    async def run():
+        loop = asyncio.get_running_loop()
+        srv_t, _ = await loop.create_datagram_endpoint(
+            Server, local_addr=("127.0.0.1", 0)
+        )
+        try:
+            port = srv_t.get_extra_info("sockname")[1]
+            url = f"udp://127.0.0.1:{port}/announce"
+            raw = []
+            peers = await trackers.announce_async(
+                url, b"a" * 20, b"p" * 20, 6881, raw=raw
+            )
+            assert peers == [("198.51.100.7", 8621)]
+            assert raw == [("198.51.100.7", 8621), ("0.0.0.0", 0)]
+            counts = await trackers.scrape_async(url, [b"a" * 20])
+            assert counts == {b"a" * 20: (5, 2, 3)}
+        finally:
+            srv_t.close()
+
+    asyncio.run(run())
+
+
+def test_async_udp_respects_vpn_source(monkeypatch):
+    from aceclient.config import cfg
+
+    monkeypatch.setattr(cfg.vpn, "source", "127.0.0.1")
+    seen_local = []
+    orig = asyncio.BaseEventLoop.create_datagram_endpoint
+
+    async def spy(self, factory, local_addr=None, remote_addr=None, **kw):
+        seen_local.append(local_addr)
+        raise OSError("stop after spy")
+
+    monkeypatch.setattr(asyncio.BaseEventLoop, "create_datagram_endpoint", spy)
+    with pytest.raises(OSError, match="stop after spy"):
+        asyncio.run(
+            trackers.announce_async(
+                "udp://127.0.0.1:9999/announce", b"a" * 20, b"p" * 20, 1
+            )
+        )
+    assert seen_local == [("127.0.0.1", 0)]
+    assert orig is not spy
