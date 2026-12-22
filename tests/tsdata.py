@@ -7,6 +7,8 @@ PMT_PID, VIDEO_PID = 0x1000, 0x100
 
 def packet(pid, payload, pusi=True):
     head = bytes([0x47, (0x40 if pusi else 0) | pid >> 8, pid & 0xFF, 0x10])
+    if pid == VIDEO_PID and len(payload) < 184:  # a whole NAL never ends in 0xFFs
+        payload = payload.ljust(183, b"\xff") + b"\x80"
     return head + payload[:184].ljust(184, b"\xff")
 
 

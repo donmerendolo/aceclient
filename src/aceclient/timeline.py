@@ -26,6 +26,9 @@ MAX_FRAME = 4 << 20
 MAX_FRAMES = 10_000
 # max DTS shift drift between two consecutive frames of a remuxed repeat (~125 ms)
 SHIFT_TOL = MAX_FRAME_STEP // 4
+# a frame cut short by the emitter can end in filler up to the end of its packet
+# (recorded: 7 of 87,000 frames, a repeat right after 5 of them)
+FILLER = b"\xff" * 8
 AV_EVENTS = ("apart", "together")  # from the audio: a repeat's say nothing
 
 
@@ -72,9 +75,11 @@ class Timeline:
     frames match remembered ones in order with a coherent clock shift. Because
     static cards emit identical ES frame pairs naturally with forward DTS
     (measured on real recordings), detection is gated on a DTS discontinuity
-    (backward or > MAX_FRAME_STEP forward) or an active `BackCut`; a
-    hypothetical emitter repeating old video with strictly monotonic DTS and no
-    prior discontinuity is intentionally not guessed at.
+    (backward or > MAX_FRAME_STEP forward), a frame cut short just before (it
+    ends in filler), or an active `BackCut`. An emitter repeating old video with
+    its DTS going on and no such sign is not guessed at: checking at every
+    keyframe would tell some, but leave out a still picture encoded the same
+    over and over, for good.
 
     A repeat can also start before the first frame we sent (a viewer who joined
     during the stretch the emitter re-sends): the timestamps go back to frames
@@ -130,6 +135,7 @@ class Timeline:
         # mutually exclusive state: NORMAL (both None), WATCHING (watch set),
         # or SKIPPING (repeat set)
         self.watch: BackCut | None = None
+        self.cut = False  # the video frame before this one was cut short
         self.repeat: Repeat | None = None
         # (from_prelude, shift_secs) for each "repeat" / "repeat shown" event
         # emitted by the latest feed() call, for logging
@@ -204,6 +210,13 @@ class Timeline:
             was = self.repeat
             if found and is_video(found[0]) and vpid in (None, pid):
                 self.pid = vpid = pid
+                # right before frame_from: the last packet of the frame before
+                before = (
+                    buf[max(0, frame_from - 8) : frame_from]
+                    if frame_from
+                    else self.tail[-8:]
+                )
+                self.cut = before == FILLER
                 whole = self.whole_frame(found, buf, pos)
                 if whole is None:  # maybe a repeat: wait for all of its frame
                     hold = frame_from
@@ -436,10 +449,13 @@ class Timeline:
             d = ahead(dts, expected)
             self.repeat = None
             # non-splice exit: a truncated frame before the repeat doesn't
-            # continue into what comes next (nor should it be hashed twice)
-            self.unhashed.clear()
-            self.out_tail.clear()
-            self.out_tail_at = self.offset
+            # continue into what comes next (nor should it be hashed twice). The
+            # last one of a prelude is whole, and isn't sent again: remembered,
+            # or a repeat with it in the middle would seem to end there (recorded)
+            if not rep.from_prelude:
+                self.unhashed.clear()
+                self.out_tail.clear()
+                self.out_tail_at = self.offset
             if rep.shift:
                 self.top = self.peak = dts
                 self.watch = None
@@ -619,7 +635,7 @@ class Timeline:
                 ("repeat_cont", None, None, None) if ahead(dts, expected) < 0 else False
             )
         d = ahead(dts, self.top) if self.top is not None else 0
-        discont = self.top is not None and (d < 0 or d > MAX_FRAME_STEP)
+        discont = self.top is not None and (d < 0 or d > MAX_FRAME_STEP or self.cut)
         if not ((discont or self.watch is not None) and self.es_starts.get(start)):
             return False
         j = self.next_frame(buf, i)

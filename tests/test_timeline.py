@@ -288,6 +288,22 @@ def test_a_repeat_from_before_the_first_frame_goes_on_at_a_keyframe(shift):
     assert events[-1] == ("repeat", 3.4)  # from frame 40 to 125: what is left out
 
 
+def test_a_repeat_goes_on_over_the_last_frame_of_an_earlier_prelude():
+    # recorded: frame 39, the last one before what had gone out already, was
+    # forgotten, so a later repeat with it in the middle ended there
+    def frames(a, b, off=0):
+        return b"".join(_vf(100 + off + i / 25, b"f%d" % i) for i in range(a, b))
+
+    t = Timeline()
+    t.feed(PAT + PMT + frames(40, 140))
+    assert t.feed(frames(10, 160))[1][-1][0] == "repeat"
+    t.feed(frames(160, 170))
+    out, events = t.feed(frames(30, 100, 90))
+    assert out == b"" and [e for e, _ in events] == ["repeat"]
+    # 169 again: the last one before a repeat may have been cut short
+    assert t.feed(frames(100, 175, 90)) == (frames(169, 175, 90), [])
+
+
 def test_a_repeats_end_is_not_mistaken_for_filler_in_its_frames():
     # frames padded with the same filler: the last bytes sent before the cut are
     # in every frame of the copy
@@ -541,6 +557,31 @@ def test_the_frame_a_remuxed_repeat_cuts_short_goes_out_once_and_whole():
     assert out == b"" and [e for e, _ in events] == ["repeat"]
     goes_on = b"".join(whole(i, -90) for i in range(49, 53))
     assert t.feed(b"".join(copy[9:]) + goes_on) == (goes_on, [])
+
+
+@pytest.mark.parametrize("split", [False, True])
+def test_a_repeat_with_its_clock_going_on_is_told_by_the_frame_it_cut(split):
+    # recorded: a frame cut short, its last packet filled up with 0xFF, then
+    # 4.8 s sent again and that frame whole, the timestamps never jumping
+    t = Timeline()
+    first = b"".join(_vf(100 + i / 25, b"f%d" % i) for i in range(50))
+    cut = pes_with_pts(102) + packet(VIDEO_PID, b"f50" + b"\xff" * 181, False)
+    again = b"".join(_vf(102.04 + i / 25, b"f%d" % (20 + i)) for i in range(30))
+    goes_on = b"".join(_vf(103.24 + i / 25, b"f%d" % (50 + i)) for i in range(5))
+    assert t.feed(PAT + PMT + first)[1] == []
+    if split:  # the frame went out with an earlier piece
+        assert t.feed(cut) == (cut, [])
+        cut = b""
+    half = len(again) // 2
+    assert t.feed(cut + again[:half]) == (b"", [("repeat", 1.2)])
+    assert t.feed(again[half:] + goes_on) == (goes_on, [])
+
+
+def test_a_still_picture_encoded_the_same_over_and_over_goes_out():
+    t = Timeline()
+    for i in range(0, 500, 40):
+        still = b"".join(_vf(100 + j / 25, b"p%d" % (j % 50)) for j in range(i, i + 40))
+        assert t.feed(still) == (still, [])
 
 
 def test_identical_consecutive_frames_are_not_a_remuxed_repeat():
