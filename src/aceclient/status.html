@@ -419,9 +419,8 @@ class PeerRow {
 }
 
 const FACT_KEYS = [
-  "opened", "viewers", "behind", "down", "up", "gotTotal", "sentTotal",
-  "pace", "declared", "peers", "connecting", "known",
-  "repeats", "remux", "repeated", "age",
+  "opened", "viewers", "down", "up", "gotTotal", "sentTotal", "pace", "declared",
+  "peers", "connecting", "known", "repeats", "remux", "repeated", "behind", "age",
 ];
 
 let serverNow = 0, goneFor = 30;
@@ -617,7 +616,6 @@ class CardView {
     const vals = [
       clock(c.opened),
       live ? fmt(c.viewers ?? 0, 0) : clock(c.closed),
-      has ? unit(c.behind_live, 0, "s") : DASH,
       has ? unit(kb(c.down), 0, "KB/s") : DASH,
       has ? unit(kb(c.up), 0, "KB/s") : DASH,
       has ? unit(c.got / 1e6, 1, "MB") : DASH,
@@ -630,6 +628,7 @@ class CardView {
       has ? fmt(c.repeats ?? 0, 0) : DASH,
       has ? fmt(c.remux_repeats ?? 0, 0) : DASH,
       has ? unit(c.repeat_secs ?? 0, 0, "s") : DASH,
+      has ? unit(c.behind_live, 0, "s") : DASH,
       has ? ago(c.video_age) : DASH,
     ];
     for (let i = 0; i < vals.length; i++) setText(this.facts[i].valueEl, vals[i]);
