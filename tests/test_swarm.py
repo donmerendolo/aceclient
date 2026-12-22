@@ -797,10 +797,6 @@ def test_stateful_swarm_invariants(monkeypatch):
                 assert s.startup is not None
                 if s.startup.ready:
                     assert s.startup.probe is None and not s.startup.dts_info
-            if s.stalls.current is not None and s.stalls.current.probe is not None:
-                pr = s.stalls.current.probe
-                assert pr.probed
-                assert not pr.reconnected_all or pr.stale_jump > 0
             if s.pieces.next is not None:
                 for p in self.peers:
                     for idx in p.pending:

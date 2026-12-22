@@ -89,7 +89,6 @@ class Peer:
             {},
         )  # pending: piece -> request time
         self.writer = None
-        self.kicked = False  # we hung up to reconnect: see kick()
         self.info = {}  # its MYINFO integer stats we use (r, k)
         self.node_type = None  # from its extended handshake (nt): 2 is the emitter
         self.got_extend = False  # accepted its extended handshake once
@@ -193,12 +192,6 @@ class Peer:
             return 0.0
         span = min(RATE_WINDOW, max(1.0, now - self.deliveries[0][0]))
         return self.delivery_bytes / span
-
-    def kick(self):
-        """Hang up on purpose, to reconnect at once (not a failure of the peer)."""
-        self.kicked = True
-        if self.writer:
-            self.writer.close()
 
     def _wire(self, way, data, kind=None):
         if hook := getattr(self.swarm, "on_wire", None):

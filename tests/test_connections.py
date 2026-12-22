@@ -105,7 +105,6 @@ def test_a_peer_that_keeps_closing_on_us_is_retried_less_and_less():
 
     class Full:
         since = 0.0  # it did answer the handshake
-        kicked = False
 
         async def run(self, incoming):
             raise Closed("it hung up")
@@ -189,22 +188,20 @@ def test_known_peers_from_trackers_are_capped(monkeypatch):
     assert len(s.known) == 5
 
 
-def test_dial_prioritizes_rejoin_then_remembered_then_pex_then_tracker(monkeypatch):
+def test_dial_prioritizes_remembered_then_pex_then_tracker(monkeypatch):
     monkeypatch.setattr(connections, "MAX_CONNECTING", 100)
     s = Connections(SimpleNamespace(infohash=bytes(20)), [], None, None)
-    rejoin = ("8.8.1.1", 8621)
     remembered = ("8.8.2.2", 8621)
     pexed = ("8.8.3.3", 8621)
     tracker = ("8.8.4.4", 8621)
     warp = ("104.28.1.1", 8621)
-    s.known = {tracker, warp, pexed, remembered, rejoin}
-    s.rejoin[rejoin] = 1e12
+    s.known = {tracker, warp, pexed, remembered}
     s.remembered.add(remembered)
     s.pexed.add(pexed)
     dialled = []
     s.connect, s.spawn = (lambda addr: addr), dialled.append
     s.dial(1e9)
-    assert dialled == [rejoin, remembered, pexed, tracker, warp]
+    assert dialled == [remembered, pexed, tracker, warp]
 
 
 def test_is_us_does_not_ignore_remote_peer_sharing_fixed_port():
@@ -221,7 +218,6 @@ def test_incoming_peers_do_not_grow_failed_or_answered_unboundedly(monkeypatch):
 
     class FailingIncoming:
         since = 1.0
-        kicked = False
         got_bytes = 0
         uploaded = 0
         choked = True

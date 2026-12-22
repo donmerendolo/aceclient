@@ -215,8 +215,6 @@ class Swarm:
             transport,
             self.pace,
             self.pieces,
-            self.connected,
-            self.peers.reconnect,
             self.opened_at,
             lambda stalled: self.enter(Phase.STALLED if stalled else Phase.PLAYING),
         )

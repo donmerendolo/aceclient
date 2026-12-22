@@ -34,7 +34,7 @@ Código en `src/aceclient/`:
 | `channel.py` | un canal abierto y el reparto del stream a sus clientes |
 | `swarm.py` | descarga de un stream: coordina las piezas siguientes, saltos y resincronización, lo que contamos de nosotros a los peers (MYINFO), líneas de estado y cuándo darlo por muerto |
 | `schedule.py` | qué pieza pedir a qué peer, perseguir las que llegan tarde, montar piezas con sus trozos |
-| `stall.py` | parones: detectarlos, decir de quién es la culpa, reconectar para distinguir conexiones dormidas de un emisor parado |
+| `stall.py` | parones: detectarlos, decir de quién es la culpa |
 | `pace.py` | el ritmo real del emisor, por la hora a la que hizo cada pieza |
 | `upload.py` | subida: piezas guardadas para dar, quién recibe (choker) y límite de velocidad |
 | `connections.py` | peers: trackers, conectar, aceptar entrantes, reintentos y los buenos de otras veces |

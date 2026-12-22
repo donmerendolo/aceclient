@@ -1,5 +1,4 @@
-"""Stalls: the video stopping, why it did, and reconnecting to tell stale
-connections from a stopped emitter."""
+"""Stalls: the video stopping, and why it did."""
 
 import collections
 import dataclasses
@@ -10,36 +9,17 @@ from .config import cfg
 
 log = logging.getLogger("ace")
 
-# seconds after reconnecting in which a jump of the edge means stale connections
-RECONNECT_WINDOW = 5.0
-# no progress for this long (the live edge stuck on every peer): reconnect, and
-# then jump ahead (Swarm)
+# no progress for this long: jump ahead (Swarm)
 RESYNC = 15.0
-# reconnect to this many first (the ones we get most from); only if they come
-# back further on are the rest reconnected
-RECONNECT_PROBE = 2
 STALL_MIN = 2.0  # output gaps shorter than this (or 3 pieces) are jitter
 
 
 def resync_after(secs):
-    """Seconds without progress before reconnecting or resyncing: at least
-    RESYNC, scaling with piece duration on slow channels so a single piece
-    delay doesn't trigger a resync, capped at dead_after / 2."""
+    """Seconds without progress before resyncing: at least RESYNC, scaling with
+    piece duration on slow channels so a single piece delay doesn't trigger a
+    resync, capped at dead_after / 2."""
     cap = max(RESYNC, cfg.stream.dead_after / 2)
     return min(max(RESYNC, 3 * secs), cap)
-
-
-@dataclasses.dataclass
-class ReconnectProbe:
-    """Progressive reconnect probe during a stall to tell stale connections
-    from a stopped emitter: first probe RECONNECT_PROBE peers, then the rest
-    if those come back with the live edge further on."""
-
-    edge: int  # live edge when the first probe peers were reconnected
-    started_at: float  # monotonic time of that reconnect
-    probed: set = dataclasses.field(default_factory=set)  # addresses probed first
-    stale_jump: int = 0  # pieces ahead the fresh connections found the edge
-    reconnected_all: bool = False  # remaining peers also reconnected
 
 
 @dataclasses.dataclass
@@ -56,7 +36,6 @@ class Stall:
     still: float = 0.0  # longest time the live edge stood still meanwhile
     offered: bool = False  # some unchoked peer had the piece at some point
     asked: bool = False  # and we requested it
-    probe: ReconnectProbe | None = None  # active reconnect probe, if any
     emitter: bool = False  # the emitter itself was one of the peers
     told: int = 0  # newest piece peers' MYINFO said exists, that none of them had
     lacking_since: float | None = None  # since when that is so, while it lasts
@@ -81,16 +60,6 @@ class Stall:
         if newest > self.top_edge:
             self.top_edge, self.edge_moved_at = newest, now
         self.still = max(self.still, now - self.edge_moved_at)
-        # fresh connections tell us right away (their first message lists their
-        # pieces) what the stale ones didn't; a stopped emitter that resumes only
-        # moves the edge later, and gradually or in a burst of its own
-        if (
-            self.probe is not None
-            and not self.probe.stale_jump
-            and now - self.probe.started_at <= RECONNECT_WINDOW
-            and newest > self.probe.edge + 2
-        ):
-            self.probe.stale_jump = newest - self.probe.edge
         self.offered |= any(not p.choked and piece in p.have for p in peers)
         self.asked |= any(piece in p.pending for p in peers)
 
@@ -109,12 +78,6 @@ class Stall:
                 f"peers: newer pieces existed (up to {self.told}, by the peers' own "
                 f"stats), but for {self.lacking:.1f}s none of ours had them "
                 f"({self.peers} peers)"
-            )
-        if self.probe and self.probe.stale_jump:
-            return (
-                f"stale peer connections: the live edge stood still for "
-                f"{self.still:.1f}s on the peers we had, and reconnecting found it "
-                f"{self.probe.stale_jump} pieces further on"
             )
         # the source making nothing: the live edge stands still. (It still looks
         # like a piece "offered" past the edge: sources announce the piece they are
@@ -159,12 +122,10 @@ class Stall:
 class Stalls:
     """Watches the output: when it pauses for longer than the channel's usual
     gaps, a Stall is on until a piece goes out again, and it is logged with its
-    cause. reconnect(peers, now): hang up on these to reconnect at once;
-    changed(stalled): a stall began (True) or ended (False)."""
+    cause. changed(stalled): a stall began (True) or ended (False)."""
 
-    def __init__(self, t, pace, pieces, connected, reconnect, now, changed=None):
+    def __init__(self, t, pace, pieces, now, changed=None):
         self.t, self.pace, self.pieces = t, pace, pieces
-        self.connected, self.reconnect = connected, reconnect
         self.changed = changed or (lambda stalled: None)
         self.current = None  # Stall while the output is stopped
         self.took = []  # durations of the stalls since the last status line
@@ -182,7 +143,7 @@ class Stalls:
 
     def watch(self, peers, newest, now, secs):
         """Start a stall once the output has paused too long; while it lasts,
-        note what the peers do, and reconnect to find out about stale ones."""
+        note what the peers do."""
         if not self.emitted_any:
             return
         if self.current is None and now - self.emitted_at > self.threshold(secs):
@@ -193,58 +154,8 @@ class Stalls:
                 self.received_at_emit,
             )
             self.changed(True)
-        s = self.current
-        if not s:
-            return
-        s.update([p for p in peers if p.have], newest, self.pieces.next, now)
-        # the edge stuck on every peer can be the emitter, or connections that went
-        # stale: peers that stop telling us about new pieces, while a fresh
-        # connection to the same peer gets them. Reconnect once to find out.
-        # Not all at once: a few first (those we get most from), and the rest only
-        # if those come back further on; if they don't, it is the emitter, and
-        # the others are better kept.
-        if s.probe is None and s.still >= resync_after(secs):
-            up = self.reconnectable()
-            probe = up[:RECONNECT_PROBE]
-            # only a reconnection that happened can find the edge further on:
-            # with none (only the emitter, or incoming peers), the emitter
-            # resuming is not taken for stale connections
-            if probe:
-                s.probe = ReconnectProbe(s.top_edge, now, {p.addr for p in probe})
-                log.info(
-                    "%s: live edge stuck for %.0fs on all %d peers: reconnecting to %d",
-                    self.t.content_id[:8],
-                    s.still,
-                    len(up),
-                    len(probe),
-                )
-                self.reconnect(probe, now)
-        elif s.probe is not None and s.probe.stale_jump and not s.probe.reconnected_all:
-            rest = [p for p in self.reconnectable() if p.addr not in s.probe.probed]
-            s.probe.reconnected_all = True
-            if rest:
-                log.info(
-                    "%s: reconnecting found the edge %d pieces further on: "
-                    "reconnecting to the other %d peers too",
-                    self.t.content_id[:8],
-                    s.probe.stale_jump,
-                    len(rest),
-                )
-                self.reconnect(rest, now)
-
-    def reconnectable(self):
-        """Connected peers we may hang up on to reconnect, those we get most from
-        first. Never the emitter: nobody has a piece before it does, so its HAVEs
-        are the real live edge even while it sends us nothing, and a busy source
-        may not take us back. Nor peers that connected to us: we can't call them
-        back (they came from a port of their own, not one they listen on), so
-        hanging up on them would only lose them."""
-        up = [
-            p
-            for p in self.connected.values()
-            if p.since is not None and not p.is_emitter and not p.incoming
-        ]
-        return sorted(up, key=lambda p: p.got_bytes, reverse=True)
+        if s := self.current:
+            s.update([p for p in peers if p.have], newest, self.pieces.next, now)
 
     def threshold(self, secs):
         """How long the output may pause before it counts as a stall: some

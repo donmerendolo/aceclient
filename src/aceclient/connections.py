@@ -29,7 +29,6 @@ REMEMBER = 8  # good peers kept per channel (peers.json), tried first
 REMEMBER_CHANNELS = 10_000  # channels peers.json keeps peers for
 ANNOUNCE_EVERY = 60.0  # between announce rounds while we have peers
 ANNOUNCE_RETRY = 15.0  # between rounds while we have none
-REJOIN_EVERY = 3.0  # retry interval for peers we hung up on to reconnect
 RETRY_AFTER = 30.0  # wait before retrying a peer that failed, doubled each time
 MAX_RETRY_WAIT = 600.0  # up to this
 
@@ -94,7 +93,6 @@ class Connections:
         self.ignored = set()  # addresses that turned out to be us
         self.tasks = set()
         self.fails = {}  # addr -> connection attempts in a row that got no answer
-        self.rejoin = {}  # addr -> until when to retry it often (we hung up on it)
         self.banned = {}  # IP -> until when it is kept away (it sent bad data)
         remembered = good_peers().get(t.infohash.hex(), [])
         self.known = set(peers)
@@ -123,20 +121,18 @@ class Connections:
     def dial(self, now):
         """Connect to known peers not connected, within the limits, leaving the
         ones that failed lately alone for a while."""
-        for table in (self.banned, self.rejoin):
-            for k in [k for k, until in table.items() if now >= until]:
-                del table[k]
+        for k in [k for k, until in self.banned.items() if now >= until]:
+            del self.banned[k]
         idle = [
             a
             for a in self.known - set(self.connected)
             if now - self.failed.get(a, -1e9) > self.retry_wait(a)
             and now >= self.banned.get(a[0], 0)
         ]
-        # reconnects first, then remembered good peers (peers.json), then PEX
-        # peers (most tracker entries are stale), with WARP exits last in each tier
+        # remembered good peers (peers.json) first, then PEX peers (most tracker
+        # entries are stale), with WARP exits last in each tier
         idle.sort(
             key=lambda a: (
-                a not in self.rejoin,
                 a not in self.remembered,
                 a not in self.pexed,
                 behind_warp(a),
@@ -183,11 +179,6 @@ class Connections:
             del peers[next(iter(peers))]
         if path := state_path("peers.json"):
             keep(path, json.dumps(peers).encode(), "good peers")
-
-    def reconnect(self, peers, now):
-        for p in peers:
-            p.kick()
-            self.rejoin[p.addr] = now + cfg.stream.dead_after
 
     def ban(self, peer):
         """Hang up on a peer that sent bad data, and keep it away for BAN seconds."""
@@ -255,10 +246,6 @@ class Connections:
             if incoming is None:
                 self.failed[addr] = time.monotonic()
         except Exception as e:  # noqa: BLE001 - a bad peer must never take the client down
-            if peer.kicked:
-                log.debug("peer %s:%d: reconnecting", *addr)
-                self.failed.pop(addr, None)
-                return  # no failure on record: the loop reconnects right away
             if peer.since is None:
                 # never got to talk (timeout, refused, reset, no handshake): most
                 # peers a tracker lists are like this, so it's routine, not news
@@ -300,10 +287,7 @@ class Connections:
                 self.fails[addr] = self.fails.get(addr, 0) + 1
 
     def retry_wait(self, addr):
-        """Peers that never answer are retried less and less often; peers we just
-        hung up on to reconnect are retried every few seconds for a while."""
-        if time.monotonic() < self.rejoin.get(addr, 0):
-            return REJOIN_EVERY
+        """Peers that never answer are retried less and less often."""
         return backoff(self.fails.get(addr, 1), RETRY_AFTER, MAX_RETRY_WAIT)
 
     def from_pex(self, sender, peers):
