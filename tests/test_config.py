@@ -242,6 +242,14 @@ def test_an_upload_keep_below_start_behind_is_warned_of_only_if_set():
     assert notices(upload={"keep": 0}) == notices(upload={"keep": 45}) == []
 
 
+def test_a_trusted_proxy_that_is_not_an_ip_is_warned_of():
+    proxies = ["10.0.0.2", "::1", "10.0.0.0/8", "nginx"]
+    said = []
+    config.parse({"server": {"trusted_proxies": proxies}}, said)
+    assert len(said) == 2
+    assert "'10.0.0.0/8' is ignored" in said[0] and "'nginx'" in said[1]
+
+
 NUMBERS = st.one_of(
     st.sampled_from([0, -1, 1, 10**400, 1e308, 5e-324, -0.0, math.inf, math.nan]),
     st.integers(),

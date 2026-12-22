@@ -8,6 +8,7 @@ request...) without restarting; only server.port and server.bind need a restart.
 import asyncio
 import contextlib
 import dataclasses
+import ipaddress
 import logging
 import os
 import shlex
@@ -398,6 +399,14 @@ def parse(data, notices=None):
             f"upload.keep = {keep:g} is less than stream.start_behind: "
             f"{behind:g} s are kept, they are in memory anyway"
         )
+    for proxy in new.server.trusted_proxies:
+        try:
+            ipaddress.ip_address(proxy)
+        except ValueError:
+            warn(
+                f"server.trusted_proxies: {proxy!r} is ignored, "
+                "only single IPs are taken (no subnets or names)"
+            )
     return validate(new)
 
 

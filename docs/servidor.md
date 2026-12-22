@@ -123,7 +123,7 @@ Diferencias con el engine, a propósito:
 
 ## Detrás de un proxy inverso
 
-Si llegas a aceclient a través de un proxy inverso (SWAG, nginx, Caddy...), todas las peticiones vienen de la IP del proxy, y el log solo ve esa. Pon la IP del proxy, tal como sale en el log, en `server.trusted_proxies` (`trusted_proxies = ["192.168.1.10"]`): de las peticiones que vengan de ella, aceclient cree la IP del cliente que el proxy pone en `X-Forwarded-For` (la última, la que añadió él; las anteriores las puede inventar el cliente) y la enseña en el log (`203.0.113.7 (via 192.168.1.10)`), y si el proxy dice que la petición llegó por https (`X-Forwarded-Proto`), las URLs que devuelve la API de sesiones también llevan https. De cualquier otra IP esas cabeceras se ignoran, porque cualquiera puede mandarlas. Con la lista vacía (lo normal) no se cree a nadie.
+Si llegas a aceclient a través de un proxy inverso (SWAG, nginx, Caddy...), todas las peticiones vienen de la IP del proxy, y el log solo ve esa. Pon la IP del proxy, tal como sale en el log, en `server.trusted_proxies` (`trusted_proxies = ["192.168.1.10"]`): de las peticiones que vengan de ella, aceclient cree la IP del cliente que el proxy pone en `X-Forwarded-For` (la última, la que añadió él; las anteriores las puede inventar el cliente) y la enseña en el log (`203.0.113.7 (via 192.168.1.10)`), y si el proxy dice que la petición llegó por https (`X-Forwarded-Proto`), las URLs que devuelve la API de sesiones también llevan https. De cualquier otra IP esas cabeceras se ignoran, porque cualquiera puede mandarlas. Con la lista vacía (lo normal) no se cree a nadie. Solo valen IPs sueltas: una subred o un nombre se ignora, con un aviso en el log.
 
 ## Estado de los canales (`/status`)
 
