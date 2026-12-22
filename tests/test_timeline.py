@@ -387,6 +387,24 @@ def test_the_piece_landed_on_says_if_the_copy_ended_before_it():
     assert t.landing(frames(-2000, -1980)) == (85.96, 0.76)
 
 
+def test_equal_frames_after_a_jump_back_are_not_a_repeat_without_another():
+    # recorded: the clock goes back to new video, in which two frames are equal
+    # to others 6 s before; then it reaches what went out before the jump
+    def new(a, b):  # frames 200 and 201 show the same as 50 and 51
+        pics = (i - 150 if i in (200, 201) else i for i in range(a, b))
+        return b"".join(
+            _vf(30 + i / 25, b"new %d" % p)
+            for i, p in zip(range(a, b), pics, strict=True)
+        )
+
+    t = Timeline()
+    old = b"".join(_vf(40 + i / 25, b"old %d" % i) for i in range(100))
+    t.feed(PAT + PMT + old)
+    out, events = t.feed(new(0, 250) + old + _vf(44, b"on") + _vf(44.04, b"on 2"))
+    assert out == new(0, 250) + _vf(44, b"on") + _vf(44.04, b"on 2")
+    assert [e for e, _ in events] == ["back", "repeat"]
+
+
 def test_new_video_behind_the_cut_is_not_a_repeat():
     # going back to frames never sent, then to new pictures at timestamps sent
     def frame(seconds, picture):

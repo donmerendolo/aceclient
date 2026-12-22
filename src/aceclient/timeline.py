@@ -689,6 +689,11 @@ class Timeline:
         hit1 = self.es_seen.get(eh1)
         if hit1 is None or hit1[1] is None:
             return False
+        # no jump here: only the stretch before the jump back can be reached. What
+        # went out since may just look the same (recorded: two frames equal to
+        # those 6 s before, in new video)
+        if not discont and hit1[3] >= self.watch.cut_end:
+            return False
         # require two distinct, non-ambiguous consecutive frames to match
         # in order with a coherent clock shift
         k = self.next_frame(buf, j)
