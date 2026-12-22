@@ -42,8 +42,6 @@ class BackCut:
 class Repeat:
     """State while skipping a confirmed repeat."""
 
-    start_pts: int  # original PTS where the repeat started
-    start_dts: int  # its first DTS: nothing of it comes before
     last_dts: int  # last discarded DTS (detects back-to-back second copy)
     cut_dts: int  # original DTS where the repeat should end
     shift: int = 0  # 0 for same clock (byte copy); ahead(dts, orig_dts) when shifted
@@ -63,12 +61,9 @@ class Timeline:
     We pass each piece on once and in order, so timestamps going back come from
     the stream itself. When they jump to frames already sent (an emitter
     re-sending a stretch, typically after its own source stalled), the repeat is
-    left out: `skip_ahead(seconds, ends)` is told of it as it starts, and where
-    it ends, and says whether the swarm skips the rest of its pieces (see
-    Swarm.skip_repeat), so the player gets the stream going on instead of
-    seconds it already showed. If not (it hasn't started), the repeat passes
-    through. Going back to timestamps never sent (a new source, its own clock)
-    passes through too.
+    left out frame by frame, up to the first one not sent yet, so the player
+    gets the stream going on instead of seconds it already showed. Going back to
+    timestamps never sent (a new source, its own clock) passes through.
 
     Every repeat — whether a byte-for-byte copy of the TS packets or remuxed
     with a shifted PTS/DTS clock — carries the same coded video elementary
@@ -118,7 +113,6 @@ class Timeline:
         memory=60.0,
         gap=5.0,
         apart=3.0,
-        skip_ahead=None,
         jump_wait=1 << 24,
     ):
         self.skip_repeats = skip_repeats  # else only report them
@@ -126,7 +120,6 @@ class Timeline:
         self.gap = gap * TICKS  # jumping ahead more: reported
         self.apart = apart * TICKS  # audio this far from the video: reported
         self.jump_wait = jump_wait  # after a jump, bytes looked through for a keyframe
-        self.skip_ahead = skip_ahead or (lambda seconds, ends: True)
         self.apid = None  # the audio PID followed: the first one with a PTS
         self.av_apart = False  # audio and video are apart right now
         self.rest = b""
@@ -178,7 +171,7 @@ class Timeline:
             data, self.finder = bytes(self.finder.buf[start:]), None
         buf = self.rest + data if self.rest else data
         n = len(buf)
-        i, piece = 0, len(self.rest)  # where this piece's data starts in buf
+        i = 0
         if not self.synced:
             i = sync_offset(buf)
             if i is None:  # not yet: hold a little, in case a packet starts there
@@ -223,7 +216,6 @@ class Timeline:
                         *found[1:],
                         at + pos,
                         at + max(base, cut),
-                        pos - piece,
                         whole,
                     )
                 )
@@ -383,43 +375,6 @@ class Timeline:
         self.out_tail.clear()
         self.out_tail_at = self.offset
 
-    def landing(self, data):
-        """Before the piece a skipped repeat landed on goes out: None if the stream
-        goes on in it as expected (the tail passed on before the repeat is there)
-        or it can't be told; else (seconds its video is past where the stream was
-        cut, seconds of video it holds): past it, the copy ended in a piece
-        before; behind it (< 0), the copy is still going on (see Swarm.landed).
-        Video from before the copy started isn't the copy: the emitter's clock
-        started over, so the copy ended before this piece too (recorded: 220 s
-        to 7 s right after a repeat of 20 s, its new video taken for the copy).
-        Only an estimate: a repeat that started before the first frame sent went
-        out in two stretches, so where its end is can't be told in bytes."""
-        if self.repeat is None:
-            return None
-        tail = self.repeat.splice
-        if tail and (
-            tail in data or any(data.startswith(tail[-k:]) for k in range(PACKET, TAIL))
-        ):
-            return None
-        dts, i = [], sync_offset(data)
-        while i is not None and i + PACKET <= len(data):
-            if data[i] != 0x47:
-                i = sync_offset(data, i + 1)
-                continue
-            pid = (data[i + 1] & 0x1F) << 8 | data[i + 2]
-            if pid == self.pid and data[i + 1] & 0x40:
-                found = pes_start(payload(data[i : i + PACKET])[0])
-                if found and is_video(found[0]):
-                    dts.append(found[2])
-            i += PACKET
-        if not dts:
-            return None
-        expected = (self.repeat.cut_dts + self.repeat.shift) % WRAP
-        off = ahead(dts[0], expected)
-        if ahead(dts[0], self.repeat.start_dts) < -self.gap:
-            off = abs(off)
-        return off / TICKS, ahead(dts[-1], dts[0]) / TICKS
-
     def find_end(self, buf, start, before=0):
         """Where the repeat being left out reaches the tail passed on before it,
         so the stream goes on: the offset right after it in `buf` (searched from
@@ -455,30 +410,25 @@ class Timeline:
             return [("together", off / TICKS)]
         return []
 
-    def frame(self, pts, dts, start, here, end, into, whole=False):
+    def frame(self, pts, dts, start, here, end, whole=False):
         """A video frame starting; `here`: where it goes out if it does, `end`:
-        where what goes out ends if it is a repeat, `into`: bytes into the piece
-        going out its start is, `whole`: ("repeat", orig_pts, orig_dts, orig_here)
-        for a confirmed repeat, ("repeat_cont", ...) while still inside one (see
-        whole_frame)."""
+        where what goes out ends if it is a repeat, `whole`: ("repeat", orig_pts,
+        orig_dts, orig_here) for a confirmed repeat, ("repeat_cont", ...) while
+        still inside one (see whole_frame)."""
         events = []
         if self.repeat is not None:
             rep = self.repeat
             cont = isinstance(whole, tuple) and whole[0] == "repeat_cont"
             if cont and not (rep.until and whole[3] and whole[3] >= rep.until):
-                _, _orig_pts, orig_dts, orig_here = whole
+                _, _, orig_dts, orig_here = whole
                 again = ahead(dts, rep.last_dts) < -self.gap
                 rep.last_dts = dts
                 if again and orig_dts is not None and orig_here is not None:
-                    rep.start_dts = dts
                     rep.shift = ahead(dts, orig_dts)
                     if rep.shift:
                         rep.splice = None
                     back = ahead(rep.cut_dts, orig_dts)
-                    ends = into + max(
-                        0, end - orig_here - (TAIL if rep.shift == 0 else 0)
-                    )
-                    if back > 0 and self.skip_ahead(back / TICKS, ends):
+                    if back > 0:
                         self.last_repeats.append((False, rep.shift / TICKS))
                         return [("repeat", back / TICKS)]
                 return []
@@ -508,35 +458,27 @@ class Timeline:
         elif self.top is not None:
             d = ahead(dts, self.top)
             if isinstance(whole, tuple) and whole[0] == "repeat":
-                _, orig_pts, orig_dts, orig_here = whole
+                _, _, orig_dts, orig_here = whole
                 until = None
                 if (
                     self.watch is not None
                     and ahead(self.watch.peak_dts, orig_dts) > 0
                     and orig_here < self.watch.cut_end
                 ):
-                    cut_dts, cut_end = self.watch.peak_dts, self.watch.cut_end
+                    cut_dts = self.watch.peak_dts
                     from_prelude = True
                     # no keyframe marked as such: on after the cut, broken for a bit
-                    if key := self.last_key(cut_end):
+                    if key := self.last_key(self.watch.cut_end):
                         cut_dts, until = key
-                        cut_end = until
                 else:
-                    cut_dts, cut_end, from_prelude = self.top, end, False
+                    cut_dts, from_prelude = self.top, False
                 back = ahead(cut_dts, orig_dts)
                 shift = ahead(dts, orig_dts)
-                ends = into + max(0, cut_end - orig_here - (TAIL if shift == 0 else 0))
-                if (
-                    back > 0
-                    and self.skip_repeats
-                    and self.skip_ahead(back / TICKS, ends)
-                ):
+                if back > 0 and self.skip_repeats:
                     self.watch = None
                     self.shown_until = None
                     self.top = cut_dts
                     self.repeat = Repeat(
-                        orig_pts,
-                        dts,
                         dts,
                         cut_dts,
                         shift=shift,
@@ -659,9 +601,9 @@ class Timeline:
             if j is None:
                 return None
             if j == -1:
-                # sync lost inside a held frame (e.g. Swarm skipped the pieces
-                # of the repeat): drop this truncated frame and let feed() resync
-                # onto the landing piece instead of exiting the repeat early
+                # sync lost inside a held frame (an emitter stopping mid-packet):
+                # drop this truncated frame and let feed() find sync again
+                # instead of exiting the repeat early
                 return ("repeat_cont", None, None, None)
             if j < 0:
                 return False

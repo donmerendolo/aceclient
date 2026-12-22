@@ -312,175 +312,6 @@ def test_ages_for_people():
     ]
 
 
-def test_the_rest_of_a_repeat_made_in_one_go_is_never_asked_for():
-    s, p, _ = playing_swarm(range(1000, 1100))
-    here, gone = s.pieces.next, []
-
-    def out(data):  # the output sees a repeat start in this piece, ending 5 on
-        gone.append(s.pieces.next)
-        if len(gone) == 1:
-            assert s.skip_repeat(6.0, 5 * T.content_len + 3)
-
-    s.out = out
-    s.pieces.done[here] = s.pieces.done[here + 5] = b"v" * T.content_len
-    s.schedule()
-    assert gone == [here, here + 5]  # the piece where it ends
-    assert not [i for i in p.pending if here < i < here + 5]
-
-
-def test_the_rest_of_a_repeat_not_out_yet_is_waited_for_not_downloaded():
-    s, p, _ = playing_swarm(range(1000, 1100))
-    here = s.pieces.next
-    p.have = set(range(1000, here + 3))  # where it ends isn't out yet
-    gone = []
-
-    def out(data):
-        gone.append(s.pieces.next)
-        if len(gone) == 1:
-            assert s.skip_repeat(6.0, 5 * T.content_len)
-
-    s.out = out
-    s.pieces.done[here] = b"v" * T.content_len
-    s.schedule()
-    assert gone == [here] and s.pieces.next == here + 5  # waiting there
-    p.have |= set(range(here, here + 10))  # out now
-    s.schedule()
-    assert not [i for i in p.pending if here < i < here + 5]
-
-
-def test_a_landing_past_the_end_of_the_repeat_goes_back_for_it():
-    s, p, _ = playing_swarm(range(1000, 1100))
-    here, gone, checked = s.pieces.next, [], []
-
-    def out(data):
-        gone.append(s.pieces.next)
-        if len(gone) == 1:
-            assert s.skip_repeat(6.0, 8 * T.content_len)
-
-    def landing(data):  # the output: piece +8 is 3 s past the cut, 1 s a piece
-        checked.append(s.pieces.next)
-        return (3.0, 1.0) if s.pieces.next == here + 8 else None
-
-    s.out, out.landing = out, landing
-    s.pieces.done[here] = s.pieces.done[here + 8] = b"v" * T.content_len
-    s.schedule()
-    assert gone == [here] and s.pieces.next == here + 5  # back 3 pieces for the end
-    assert here + 5 in p.pending and here + 8 in s.pieces.done  # kept for later
-    for i in (here + 5, here + 6, here + 7):
-        s.pieces.done[i] = b"v" * T.content_len
-    s.schedule()
-    assert gone == [here, here + 5, here + 6, here + 7, here + 8]
-    assert checked == [here + 8, here + 5]  # the end was there: no more checks
-    assert not [i for i in p.pending if here < i < here + 5]
-
-
-def test_a_landing_still_in_the_repeat_skips_on_and_never_back_past_it():
-    s, p, _ = playing_swarm(range(1000, 1100))
-    here, gone = s.pieces.next, []
-
-    def out(data):
-        gone.append(s.pieces.next)
-        if len(gone) == 1:
-            assert s.skip_repeat(6.0, 3 * T.content_len)
-
-    off = {here + 3: -10.0, here + 13: 5.0}  # 10 s before the cut, then too far
-
-    s.out = out
-    out.landing = lambda data: (
-        (off[s.pieces.next], 1.0) if s.pieces.next in off else None
-    )
-    s.pieces.done[here] = s.pieces.done[here + 3] = b"v" * T.content_len
-    s.schedule()
-    assert s.pieces.next == here + 13  # skipped on 10 pieces
-    s.pieces.done[here + 13] = b"v" * T.content_len
-    s.schedule()
-    assert s.pieces.next == here + 8  # back 5, never to here + 3 or before
-    assert not [i for i in p.pending if here < i < here + 8]
-
-
-def test_a_landing_with_bad_estimates_still_closes_in_fast():
-    s, p, _ = playing_swarm(range(1000, 1400))
-    here, gone = s.pieces.next, []
-
-    def out(data):
-        gone.append(s.pieces.next)
-        if len(gone) == 1:
-            assert s.skip_repeat(6.0, 3 * T.content_len)
-
-    # 100 s before the cut, then always "1 s past it": a piece at a time back
-    s.out = out
-    out.landing = lambda data: (-100.0 if s.pieces.next == here + 3 else 1.0, 1.0)
-    s.pieces.done[here] = s.pieces.done[here + 3] = b"v" * T.content_len
-    s.schedule()
-    assert s.pieces.next == 1400  # forward, but not past the newest piece
-    p.have.add(1400)
-    s.pieces.done[1400] = b"v" * T.content_len
-    s.schedule()
-    # the estimate missed once: between here + 4 and 1400, not one back but a
-    # quarter of the way in
-    low, high = here + 4, 1400
-    assert s.pieces.next == high - 1 - (high - low) // 4
-    assert s.pieces.next in p.pending  # what the peer has there is remembered
-
-
-def test_a_landing_far_past_the_end_can_still_go_back_for_it():
-    s, p, _ = playing_swarm(range(1000, 1400))
-    p.have |= set(range(1400, 1500))  # the emitter went on
-    here, gone = s.pieces.next, []
-
-    def out(data):
-        gone.append(s.pieces.next)
-        if len(gone) == 1:
-            assert s.skip_repeat(6.0, 60 * T.content_len)
-
-    s.out = out
-    out.landing = lambda data: (55.0, 1.0) if s.pieces.next == here + 60 else None
-    s.pieces.done[here] = b"v" * T.content_len
-    s.schedule()  # waiting for the piece landed on
-    p.pending.pop(here + 60)  # it came in
-    s.pieces.done[here + 60] = b"v" * T.content_len
-    s.schedule()
-    # further back than the pieces asked ahead: what the peer has there is kept
-    assert s.pieces.next == here + 5 and here + 5 in p.pending
-
-
-def test_a_landing_never_goes_back_before_the_pieces_skipped():
-    s, _, _ = playing_swarm(range(1000, 1100))
-    here, gone = s.pieces.next, []
-
-    def out(data):
-        gone.append(s.pieces.next)
-        if len(gone) == 1:
-            assert s.skip_repeat(6.0, 3 * T.content_len)
-
-    s.out = out
-    out.landing = lambda data: (30.0, 1.0)  # far past: more than was skipped
-    s.pieces.done[here] = s.pieces.done[here + 3] = b"v" * T.content_len
-    s.schedule()
-    assert s.pieces.next == here + 1  # the first one skipped, no further
-    s.pieces.done[here + 1] = s.pieces.done[here + 2] = b"v" * T.content_len
-    s.schedule()
-    assert gone == [here, here + 1, here + 2, here + 3]  # then on, as it comes
-
-
-def test_while_recording_the_pieces_of_a_repeat_left_out_are_kept_apart():
-    s, _, _ = playing_swarm(range(1000, 1100))
-    here, kept = s.pieces.next, []
-    s.recorder = SimpleNamespace(piece=lambda *a, **k: kept.append((a[0], k)))
-
-    def out(data):
-        if s.pieces.next == here:
-            assert s.skip_repeat(6.0, 4 * T.content_len)
-
-    s.out = out
-    s.pieces.done[here] = b"v" * T.content_len
-    s.schedule()
-    assert s.pieces.extra == {here + 1, here + 2, here + 3}  # asked for the record
-    s.got_piece(here + 2, b"v" * T.content_len, 5.0)
-    assert kept == [(here + 2, {"skipped": True})]
-    assert here + 2 not in s.pieces.done and here + 2 not in s.upload.store
-
-
 def test_with_the_emitter_there_its_newest_piece_is_the_live_edge():
     s = Swarm(T, [], None)
     a, b = Peer(s, ("1.2.3.4", 1)), Peer(s, ("1.2.3.5", 1))
@@ -506,12 +337,10 @@ def test_huge_have_does_not_hang_stall_skip():
     s, p, _ = playing_swarm(range(1000, 1010))
     p.have = {10**12}  # next (1000..) is unavailable and newest is huge
     s.stall_since = time.monotonic() - swarm.STALL_SKIP - 1
-    s.landing = swarm.RepeatLanding(990, 1005)
     t0 = time.monotonic()
     s.schedule()
     assert time.monotonic() - t0 < 0.5
     assert s.pieces.next == 10**12
-    assert s.landing is None
 
 
 def test_a_fake_emitter_cannot_pull_the_live_edge_past_honest_peers():
@@ -838,18 +667,6 @@ def test_slow_channel_scales_stall_skip_and_resync_with_piece_secs():
     assert s.pieces.next == 1099 - round(cfg.stream.start_behind / 9.0)
 
 
-def test_recording_skipped_repeat_bounds_extra_to_window():
-    s, _, _ = playing_swarm(range(1000, 1100))
-    here = s.pieces.next
-    s.recorder = SimpleNamespace(piece=lambda *a, **k: None)
-    s.out = lambda data: (
-        s.skip_repeat(60.0, 5000 * T.content_len) if s.pieces.next == here else None
-    )
-    s.pieces.done[here] = b"v" * T.content_len
-    s.schedule()
-    assert len(s.pieces.extra) <= s.pieces.window()
-
-
 def test_stateful_swarm_invariants(monkeypatch):
     from hypothesis import settings
     from hypothesis import strategies as st
@@ -963,12 +780,6 @@ def test_stateful_swarm_invariants(monkeypatch):
             self.wall += dt
             self.s.schedule()
 
-        @rule(skip=st.integers(2, 15))
-        @precondition(lambda self: self.s.phase is Phase.PLAYING)
-        def skip_repeat(self, skip):
-            self.s.skip_repeat(float(skip), skip * self.t.content_len)
-            self.s.schedule()
-
         @rule()
         @precondition(lambda self: self.s.phase is Phase.BUFFERING)
         def start_over(self):
@@ -986,9 +797,6 @@ def test_stateful_swarm_invariants(monkeypatch):
                 assert s.startup is not None
                 if s.startup.ready:
                     assert s.startup.probe is None and not s.startup.dts_info
-            if s.landing is not None:
-                assert s.landing.low <= s.landing.at
-                assert s.landing.high is None or s.landing.at < s.landing.high
             if s.stalls.current is not None and s.stalls.current.probe is not None:
                 pr = s.stalls.current.probe
                 assert pr.probed
@@ -996,8 +804,8 @@ def test_stateful_swarm_invariants(monkeypatch):
             if s.pieces.next is not None:
                 for p in self.peers:
                     for idx in p.pending:
-                        assert idx >= s.pieces.next or idx in s.pieces.extra
-            assert len(s.pieces.done) <= 600 and len(s.pieces.extra) <= 600
+                        assert idx >= s.pieces.next
+            assert len(s.pieces.done) <= 600
 
     run_state_machine_as_test(
         Machine,

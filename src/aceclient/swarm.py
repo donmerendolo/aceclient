@@ -176,16 +176,6 @@ class Startup:
     ready: bool = False  # True once startup calibration finished (or wasn't needed)
 
 
-@dataclasses.dataclass
-class RepeatLanding:
-    """Searching for the piece where a skipped repeat actually ended."""
-
-    low: int  # first piece skipped (floor: never go earlier or prune p.have)
-    at: int  # piece currently landed on, waiting to be checked by Timeline.landing
-    high: int | None = None  # first piece known to be past the repeat's end
-    tries: int = 0  # corrective moves made so far
-
-
 class Swarm:
     peer_class = Peer  # a probe's peers are another (probe.py)
 
@@ -203,8 +193,6 @@ class Swarm:
         self._pace_reported = False
         self.opened_at = time.monotonic()
         self.video_at = None  # when the first piece went out
-        self.skip_to = None  # where to go on once the piece going out is out
-        self.landing: RepeatLanding | None = None
         self.jumped = False  # pieces were skipped: the output is told before the next
         self.peers = Connections(
             transport,
@@ -366,8 +354,6 @@ class Swarm:
         """A piece we asked for came in whole and signed: kept to upload, and its
         signed video DTS (and PIECE stamp) measure the pace."""
         if self.pieces.next is not None and idx < self.pieces.next:
-            if self.recorder:  # asked for the recording only (see skip_to)
-                self.recorder.piece(idx, ts, piece, skipped=True)
             return
         if self.recorder:
             self.recorder.piece(idx, ts, piece)
@@ -459,72 +445,6 @@ class Swarm:
                 return min(em_tops)
         return max(t for t in tops if t <= mid + outlier)
 
-    def skip_repeat(self, secs, ends):
-        """The output starts leaving out a repeat of `secs` seconds, in the piece
-        going out. Emitters re-send a stretch in one go, a byte copy, and then go
-        on where they were (every repeat recorded), and the output knows where:
-        `ends` bytes from the start of this piece (Timeline.ends). The piece
-        holding that is where to go on: the pieces in between are skipped, never
-        downloaded, and the player gets the stream going on, not the repeat nor
-        the wait to download it. If that piece isn't out yet, it is waited for
-        like any piece the emitter hasn't sent yet. Whether it will be left out:
-        it is, once the swarm has started."""
-        if self.pieces.next is None:
-            return False
-        land = self.pieces.next + max(0, ends) // self.t.content_len
-        if land > self.pieces.next + 1:
-            self.skip_to = land
-        return True
-
-    def landed(self):
-        """The piece a repeat's skip landed on, before it goes out: whether the
-        copy ends in it (see Timeline.landing). If its video is already past
-        where the stream was cut, the copy ended in an earlier piece; if it is
-        still well behind, in a later one. Either way it moves to the piece that
-        should hold the end, by the seconds it is off over the seconds a piece
-        holds, within what it has learnt: never before the first piece skipped,
-        nor back to one known to be too far or forward to one known to be too
-        early. Once an estimate has missed, never within a quarter of either
-        end, so even bad estimates (pieces holding very different seconds of
-        video) find it in a few steps, as a bisection would. True if it moved; that
-        piece is checked the same way when it comes."""
-        land, self.landing = self.landing, None
-        check = getattr(self.out, "landing", None)
-        verdict = check(self.pieces.done[land.at]) if check else None
-        if verdict is None:
-            return False
-        low, at, high, tries = land.low, land.at, land.high, land.tries
-        off, span = verdict
-        pieces = round(abs(off) / span) if span > 0 else 1
-        if off > 0:  # past the cut: back
-            high, to = at, max(low, at - max(1, pieces))
-        elif pieces > 1:  # the copy goes on for a while yet: forward
-            low, to = at + 1, at + pieces
-            to = min(to, high - 1) if high is not None else to
-            to = min(to, max(at + 1, self.newest + 1))  # not past what exists
-        else:  # the end is in this piece or the next: on, as it comes
-            return False
-        if tries and high is not None and high - low > 3:
-            # an estimate already missed: never closer than a quarter to either
-            # end, so a bad one still cuts the pieces left by a quarter at least
-            quarter = (high - low) // 4
-            to = min(max(to, low + quarter), high - 1 - quarter)
-        if to == at or to < low or (high is not None and to >= high):
-            return False
-        log.info(
-            "%s: piece %d is %s the emitter's repeat (%.1fs from its end): on to %d",
-            self.t.content_id[:8],
-            at,
-            "after" if off > 0 else "still in",
-            abs(off),
-            to,
-        )
-        if to > at and self.recorder:  # skipped too: for the recording only
-            self.pieces.extra.update(range(max(at, to - self.pieces.window()), to))
-        self.pieces.extra = {i for i in self.pieces.extra if not (to <= i < at)}
-        self.landing, self.pieces.next = RepeatLanding(low, to, high, tries + 1), to
-        return True
-
     def start_over(self):
         """Forget the pieces asked for and got, and the start: chosen again."""
         for p in self.connected.values():
@@ -532,9 +452,7 @@ class Swarm:
                 p.forget(i)
         self.pieces.chunks.clear()
         self.pieces.done.clear()
-        self.pieces.extra.clear()
         self.startup = None
-        self.landing = self.skip_to = None
         self.upload.drop()
         self.pace.reset()
         self.pieces.next = None
@@ -798,12 +716,6 @@ class Swarm:
         ):
             return
         while self.pieces.next in self.pieces.done:
-            if (
-                self.landing is not None
-                and self.landing.at == self.pieces.next
-                and self.landed()
-            ):
-                continue  # went back: that piece is the one wanted now
             if why := self.not_live(peers):
                 self.hold(why)
                 break
@@ -821,18 +733,6 @@ class Swarm:
             self.out(data)
             self.written += len(data)
             self.pieces.next += 1
-            if self.skip_to is not None:  # the rest of a repeat: not even asked for
-                log.info(
-                    "%s: skipping pieces %d-%d, the rest of the emitter's repeat",
-                    self.t.content_id[:8],
-                    self.pieces.next,
-                    self.skip_to - 1,
-                )
-                self.landing = RepeatLanding(self.pieces.next, self.skip_to)
-                if self.recorder:  # the repeat, for the recording: never goes out
-                    lo = max(self.pieces.next, self.skip_to - self.pieces.window())
-                    self.pieces.extra.update(range(lo, self.skip_to))
-                self.pieces.next, self.skip_to = self.skip_to, None
             self.stall_since, self.progress_at = None, now
 
     def _recover_stall(self, peers, newest, behind, secs, now):
@@ -865,7 +765,6 @@ class Swarm:
                     later,
                 )
                 self.jumped = True
-                self.landing = None
                 self.pieces.next, self.stall_since, self.progress_at = (
                     later,
                     None,
@@ -887,7 +786,6 @@ class Swarm:
             self.pieces.next,
             target,
         )
-        self.landing = None
         self.pieces.next, self.progress_at = target, now
         self.jumped = True
 
@@ -912,8 +810,7 @@ class Swarm:
         if newest > self.pieces.next:
             self._recover_stall(peers, newest, behind, secs, now)
         probe = self.startup.probe if self.startup is not None else None
-        floor = self.landing.low if self.landing is not None else None
-        self.pieces.request_missing(peers, newest, now, probe=probe, floor=floor)
+        self.pieces.request_missing(peers, newest, now, probe=probe)
 
     async def run(self):
         swarms[self.t.infohash] = self

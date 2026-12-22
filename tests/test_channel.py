@@ -104,7 +104,7 @@ def test_a_stream_looping_over_itself_is_noticed(monkeypatch):
     # silence (no data arriving at all) is a pause/stall, not repeating
     assert out.repeating_for(19.0) == 0.0
     now[0] = 20.0
-    out(loop)  # the same 3 s again (not skipped: passed on), at 20
+    out(loop)  # the same 3 s again (left out), at 20
     now[0] = 30.0
     out(loop)  # and again, at 30
     # nothing new from 10 to the last repeated data, at 30; then silence,
@@ -116,7 +116,7 @@ def test_repeat_log_distinguishes_shifted_clock_and_prelude(caplog):
     def vf(pts, pic):
         return pes_with_pts(pts) + packet(VIDEO_PID, pic, False)
 
-    out = Output("1a2b3c4d", on_repeat=lambda s, e: True)
+    out = Output("1a2b3c4d")
     with caplog.at_level("WARNING", logger="ace"):
         out(PAT + PMT + b"".join(vf(100 + i / 25, b"f%d" % i) for i in range(60)))
         # Shifted-clock repeat (+10.0 s)

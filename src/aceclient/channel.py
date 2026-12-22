@@ -42,7 +42,7 @@ class Output:
     already open (or Dispatcharr reconnecting) starts with the same cushion as the
     first one, instead of right at the live edge where any delay is a stall."""
 
-    def __init__(self, name="", infohash=None, secs=None, on_repeat=None):
+    def __init__(self, name="", infohash=None, secs=None):
         self.name = name  # for the log
         self.secs = secs or (lambda: 1.0)  # seconds per piece
         self.queues = {}  # viewer's queue -> the timeout that cuts it loose (drop)
@@ -57,13 +57,8 @@ class Output:
         self.repeats = 0  # normal (same-clock) repeats seen
         self.remux_repeats = 0  # shifted-clock (remux) repeats seen
         self.repeat_secs = 0.0  # total seconds repeated
-        # told of each repeat as it starts: whether the swarm skips the rest of it
-        self.on_repeat = on_repeat
         self.timeline = Timeline(
             skip_repeats=s.skip_repeats,
-            skip_ahead=lambda secs, ends: bool(
-                self.on_repeat and self.on_repeat(secs, ends)
-            ),
             jump_wait=MAX_START_BYTES,
         )
         self.marker = Marker()
@@ -72,9 +67,6 @@ class Output:
 
     def jumped(self):
         self.timeline.jumped()
-
-    def landing(self, data):
-        return self.timeline.landing(data)
 
     def __call__(self, data):
         data, events = self.timeline.feed(data)
@@ -107,9 +99,9 @@ class Output:
                 )
                 kind = f" (remux, clock shifted {shift:+.1f}s)" if shift else ""
                 tail = (
-                    ": passed on (its pieces can't be skipped)"
-                    if event == "repeat shown"
-                    else (": left out" if self.timeline.skip_repeats else "")
+                    ": left out"
+                    if event == "repeat"
+                    else ": passed on (stream.skip_repeats = false)"
                 )
                 log.warning("%s: " + lead + "%s%s", self.name, secs, kind, tail)
             elif event == "back":
@@ -121,9 +113,8 @@ class Output:
                 )
             elif event == "overshot":
                 log.warning(
-                    "%s: after skipping the emitter's repeat, the video goes on "
-                    "%.1fs further than where it was: that much may have been "
-                    "skipped with it",
+                    "%s: after the emitter's repeat, the video goes on %.1fs "
+                    "further than where it was: the emitter left that much out",
                     self.name,
                     secs,
                 )
@@ -281,7 +272,6 @@ class Channel:
         if wanted(t.content_id):
             self.record.recorder = swarm.recorder = self.out.recorder = Recorder(t)
         self.out.secs = swarm.pace.secs
-        self.out.on_repeat = swarm.skip_repeat
         self.record.swarm, self.record.out = swarm, self.out
         self.task = asyncio.create_task(swarm.run())
         self.task.add_done_callback(self.ended)

@@ -144,41 +144,35 @@ def test_a_gap_inside_one_piece_does_not_report_its_audio():
 
 
 def test_repeats_not_skipped_pass_through_and_memory_survives_them():
-    t = Timeline(skip_ahead=lambda seconds, ends: seconds < 3)  # only short ones
+    t = Timeline(skip_repeats=False)
     t.feed(PAT + PMT + b"".join(_vf(100 + i / 25, b"f%d" % i) for i in range(100)))
-    # 3.48 s back: not skipped. Told once two consecutive frames are in
+    # 3.48 s back: passed on. Told once two consecutive frames are in
     out, events = t.feed(_vf(100.48, b"f12"))
     assert out == b"" and events == []
     out, events = t.feed(_vf(100.52, b"f13") + _vf(100.56, b"f14"))
     assert out and events == [("repeat shown", 3.48)]
     t.feed(b"".join(_vf(100.48 + i / 25, b"f%d" % (12 + i)) for i in range(3, 26)))
     # back to frames only the first run had: still remembered, so left out
+    t.skip_repeats = True
     out, events = t.feed(_vf(100.2, b"f5") + _vf(100.24, b"f6") + _vf(100.28, b"f7"))
     assert out == b"" and events == [("repeat", 1.28)]
 
 
-def test_a_long_repeat_is_left_out_when_its_rest_is_skipped():
-    told = []
-
-    def skip_ahead(seconds, ends):
-        told.append(seconds)
-        return seconds > 25  # the swarm skips the rest of this one
-
-    t = Timeline(skip_ahead=skip_ahead)
+def test_video_further_on_after_a_repeat_is_said_so():
+    t = Timeline()
     t.feed(PAT + PMT + b"".join(_vf(100 + i / 25, b"f%d" % i) for i in range(1000)))
     long_one = b"".join(
         _vf(110 + i / 25, b"f%d" % (250 + i)) for i in range(10)
     )  # 29.96 s back
     out, events = t.feed(long_one)
-    assert out == b"" and events == [("repeat", 29.96)] and told == [29.96]
-    # the swarm skipped further on than where the stream went on: said so
+    assert out == b"" and events == [("repeat", 29.96)]
     later = _vf(150, b"later 0") + _vf(150.04, b"later 1")
     out, events = t.feed(later)
     assert out == later and events == [("overshot", 10.04)]
 
 
-def test_a_long_repeat_passes_on_when_its_rest_is_not_skipped():
-    t = Timeline(skip_ahead=lambda seconds, ends: False)
+def test_a_long_repeat_passes_on_with_skip_repeats_off():
+    t = Timeline(skip_repeats=False)
     t.feed(PAT + PMT + b"".join(_vf(100 + i / 25, b"f%d" % i) for i in range(1000)))
     again = b"".join(_vf(110 + i / 25, b"f%d" % (250 + i)) for i in range(10))
     out, events = t.feed(again)
@@ -254,23 +248,6 @@ def test_a_repeat_shorter_than_a_second_is_left_out_too():
     assert out == new and events == [("repeat", 0.36)]
 
 
-def test_the_swarm_is_told_where_a_repeat_ends():
-    def frame(i):
-        rest = packet(VIDEO_PID, b"frame %d" % i, False)
-        return pes_with_pts(100 + i / 25) + rest
-
-    told = []
-    t = Timeline(skip_ahead=lambda seconds, ends: told.append(ends))
-    stream = PAT + PMT + b"".join(frame(i) for i in range(160))
-    cut = len(PAT + PMT + b"".join(frame(i) for i in range(150))) + 24
-    sent = t.feed(stream[:cut])[0]  # cut off 24 bytes into frame 150
-    piece = stream[len(PAT + PMT + b"".join(frame(i) for i in range(40))) :]
-    t.feed(piece)  # a repeat from frame 40 on, then the rest
-    # the tail passed on before the repeat is right there in the piece
-    (ends,) = told
-    assert piece[ends : ends + 4 * 188] == sent[-4 * 188 :]
-
-
 def test_a_repeat_that_starts_before_the_first_frame_sent_is_left_out_too():
     # joined at frame 40; the emitter is cut off in frame 150 and re-sends from
     # frame 10: frames 10-39 were never sent (they go out), 40-149 were (left out)
@@ -280,18 +257,13 @@ def test_a_repeat_that_starts_before_the_first_frame_sent_is_left_out_too():
     def frames(a, b):
         return b"".join(frame(i) for i in range(a, b))
 
-    told = []
-    t = Timeline(skip_ahead=lambda seconds, ends: told.append((seconds, ends)) or 1)
-    sent = t.feed(PAT + PMT + frames(40, 150) + frame(150)[:24])[0]
-    piece = frames(10, 151) + frames(151, 160)
-    out, events = t.feed(piece)
-    assert [e for e, _ in events] == ["back", "repeat"]
+    t = Timeline()
+    t.feed(PAT + PMT + frames(40, 150) + frame(150)[:24])
+    out, events = t.feed(frames(10, 160))
+    # from frame 149, the newest sent, back to frame 40
+    assert [e for e, _ in events] == ["back", "repeat"] and events[1][1] == 4.36
     assert out.startswith(frames(10, 40)) and out.endswith(frames(151, 160))
     assert b"frame 40" not in out and b"frame 149" not in out
-    ((seconds, ends),) = told
-    assert seconds == 4.36  # from frame 149, the newest sent, back to frame 40
-    # where the copy reaches the tail sent before the cut, as for any repeat
-    assert piece[ends : ends + 4 * 188] == sent[-4 * 188 :]
 
 
 @pytest.mark.parametrize("shift", [0, -90])
@@ -307,13 +279,13 @@ def test_a_repeat_from_before_the_first_frame_goes_on_at_a_keyframe(shift):
     def frames(a, b, off=0):
         return b"".join(frame(i, off) for i in range(a, b))
 
-    told = []
-    t = Timeline(skip_ahead=lambda seconds, ends: told.append(seconds) or True)
+    t = Timeline()
     first = PAT + PMT + frames(40, 140) + frame(140)[:188]
     copy = frames(10, 160, shift)
-    out = t.feed(first)[0] + t.feed(copy)[0]
-    assert out == first + frames(10, 40, shift) + frames(125, 160, shift)
-    assert told == [3.4]  # from frame 40 to 125: what is left out
+    assert t.feed(first)[0] == first
+    out, events = t.feed(copy)
+    assert out == frames(10, 40, shift) + frames(125, 160, shift)
+    assert events[-1] == ("repeat", 3.4)  # from frame 40 to 125: what is left out
 
 
 def test_a_repeats_end_is_not_mistaken_for_filler_in_its_frames():
@@ -350,41 +322,30 @@ def test_a_clock_starting_over_from_far_is_not_a_jump_ahead():
     ]
 
 
-def test_a_second_copy_right_after_the_first_is_skipped_too():
+def test_a_second_copy_right_after_the_first_is_left_out_too():
     # an emitter that re-sends the same stretch twice in a row, and whose copies
-    # don't end on the bytes sent before the cut: each copy has its pieces skipped
+    # don't end on the bytes sent before the cut
     def frame(i):
         return pes_with_pts(100 + i / 25) + packet(VIDEO_PID, b"frame %d" % i, False)
 
     def frames(a, b):
         return b"".join(frame(i) for i in range(a, b))
 
-    told = []
-    t = Timeline(skip_ahead=lambda seconds, ends: told.append(seconds) or True)
+    t = Timeline()
     t.feed(PAT + PMT + frames(0, 400))
     out, events = t.feed(frames(40, 398) + frames(40, 400) + frames(400, 410))
     assert out == frames(400, 410)
-    assert [e for e, _ in events] == ["repeat", "repeat"] and told == [14.36, 14.36]
+    assert events == [("repeat", 14.36), ("repeat", 14.36)]
 
 
-def test_the_piece_landed_on_says_if_the_copy_ended_before_it():
-    def frame(i):
-        return pes_with_pts(100 + i / 25) + packet(VIDEO_PID, b"frame %d" % i, False)
-
-    def frames(a, b):
-        return b"".join(frame(i) for i in range(a, b))
-
-    t = Timeline(skip_ahead=lambda seconds, ends: True)
-    t.feed(PAT + PMT + frames(0, 150))
-    assert t.feed(frames(40, 60))[1] == [("repeat", 4.36)]  # left out from here
-    # the piece holding the end of the copy: the stream goes on in it
-    assert t.landing(frames(140, 150) + frames(150, 160)) is None
-    # still the copy, 1.96 s before the cut: the end is further on
-    assert t.landing(frames(100, 120)) == (-1.96, 0.76)
-    # the copy ended in a piece before: its video 3 s past the cut, 0.76 s of it
-    assert t.landing(frames(225, 245)) == (3.04, 0.76)
-    # from before the copy started: the clock started over, so it ended before too
-    assert t.landing(frames(-2000, -1980)) == (85.96, 0.76)
+def test_a_clock_starting_over_right_after_a_repeat_is_new_video():
+    # recorded: a repeat of 20 s, then the emitter's clock went from 220 s to 7 s
+    t = Timeline()
+    t.feed(PAT + PMT + b"".join(_vf(200 + i / 25, b"f%d" % i) for i in range(100)))
+    copy = b"".join(_vf(200 + i / 25, b"f%d" % i) for i in range(20, 100))
+    new = b"".join(_vf(7 + i / 25, b"new %d" % i) for i in range(50))
+    out, events = t.feed(copy + new)
+    assert out == new and [e for e, _ in events] == ["repeat", "back"]
 
 
 def test_equal_frames_after_a_jump_back_are_not_a_repeat_without_another():
@@ -549,7 +510,7 @@ def test_remuxed_repeat_with_shifted_timestamps_is_left_out():
     assert out2 == after and [e for e, _ in ev2] == ["repeat"]
 
     # After a negatively shifted remuxed repeat (like a clock reset to 0),
-    # landing() accounts for repeat_shift and peak follows the new clock.
+    # the peak follows the new clock.
     t2 = Timeline()
     t2.feed(
         PAT + PMT + b"".join(frame(600 + i / 25, b"m %d" % i, i) for i in range(150))
@@ -558,9 +519,6 @@ def test_remuxed_repeat_with_shifted_timestamps_is_left_out():
     head = b"".join(frame(i / 25, b"m %d" % (50 + i), i + 5) for i in range(20))
     out3, events3 = t2.feed(head)
     assert out3 == b"" and events3 == [("repeat", 3.96)]
-    # Still inside the shifted repeat at 2.00..2.76 (expected end is 3.96)
-    mid = b"".join(frame(2 + i / 25, b"m %d" % (100 + i), i) for i in range(20))
-    assert t2.landing(mid) == pytest.approx((-1.96, 0.76), abs=1e-4)
     # Exit onto new frames at 4.00..4.16: peak must follow the new clock (~4 s),
     # not remain stuck at 605.96 s
     resumed = b"".join(frame(4 + i / 25, b"fresh %d" % i, i) for i in range(5))
@@ -755,10 +713,9 @@ def test_remux_requires_coherent_clock_shift_between_consecutive_frames():
     assert t.repeat is None
 
 
-def test_remuxed_repeat_survives_mid_packet_piece_skip():
-    # When Swarm skips pieces of a remuxed repeat, the piece before the skip
-    # ends mid-frame (held in Timeline.rest) and the landing piece starts
-    # mid-packet. Sync loss inside that held frame must not exit the repeat
+def test_remuxed_repeat_survives_a_cut_mid_packet():
+    # An emitter that stops mid-packet inside a remuxed repeat and goes on
+    # further on in it. Sync loss inside that held frame must not exit the repeat
     # early and leak the rest of the repeat to the viewer.
     def frame(pts, picture, cc=0):
         pkt = bytearray(pes_with_pts(pts))
@@ -771,7 +728,7 @@ def test_remuxed_repeat_survives_mid_packet_piece_skip():
     first = b"".join(frame(100 + i / 25, b"p %d" % i, i) for i in range(60))
     assert t.feed(PAT + PMT + first)[1] == []
 
-    # Piece before skip: starts a remux repeat of frames 10..20, cut mid-packet
+    # Before the cut: starts a remux repeat of frames 10..20, cut mid-packet
     # inside frame 20 (leaving a held PES start in t.rest)
     remux_head = b"".join(
         frame(50 + i / 25, b"p %d" % i, i + 5) for i in range(10, 21)
@@ -779,7 +736,7 @@ def test_remuxed_repeat_survives_mid_packet_piece_skip():
     out1, ev1 = t.feed(remux_head)
     assert out1 == b"" and [e for e, _ in ev1] == ["repeat"]
 
-    # Skip pieces holding frames 21..49; landing piece starts mid-packet inside
+    # Frames 21..49 never come; what does starts mid-packet inside
     # frame 50, continues hashed remux frames 51..58, then delivers fresh frames
     remux_tail = b"".join(
         frame(50 + i / 25, b"p %d" % i, i + 5) for i in range(50, 59)
@@ -805,11 +762,9 @@ def test_timeline_state_machine_fuzz():
     class TimelineMachine(RuleBasedStateMachine):
         def __init__(self):
             super().__init__()
-            self.allow_skip = True
             self.t = Timeline(
                 memory=10.0,  # short memory so expiration paths fire often
                 gap=2.0,
-                skip_ahead=lambda seconds, ends: self.allow_skip,
             )
             self.m = Marker()
             self.pts = 100.0
@@ -949,19 +904,8 @@ def test_timeline_state_machine_fuzz():
             self._feed(data, chunk=300)
 
         @rule(allow=st.booleans())
-        def toggle_skip_ahead(self, allow):
-            self.allow_skip = allow
-
-        @rule()
-        @precondition(lambda self: len(self.history) >= 4)
-        def probe_landing(self):
-            sample = b"".join(raw for _, _, raw in self.history[-4:])
-            res = self.t.landing(sample)
-            if self.t.repeat is None:
-                assert res is None
-            elif res is not None:
-                past, span = res
-                assert isinstance(past, float) and isinstance(span, float)
+        def toggle_skip_repeats(self, allow):
+            self.t.skip_repeats = allow
 
         @invariant()
         def verify_invariants(self):

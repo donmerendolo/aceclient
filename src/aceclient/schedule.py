@@ -54,9 +54,6 @@ class Pieces:
         self.strikes = {}  # IP -> pieces it was shown to have sent bad data in
         self.next = None  # next piece to write out
         self.urgent = None  # (idx, since) for the current playhead piece
-        # pieces behind `next` still wanted, never to go out (a recording keeps
-        # the repeats skipped): asked for last, with what peers have to spare
-        self.extra = set()
         self.received = 0  # bytes of chunk data received
 
     def got_chunk(self, peer, idx, chunk, data, ts=0.0):
@@ -90,10 +87,7 @@ class Pieces:
                     self.too_slow(p)
         if good:
             peer.slow = 0
-            if idx in self.extra:
-                self.extra.discard(idx)
-            else:
-                self.done[idx] = piece[: self.t.content_len]
+            self.done[idx] = piece[: self.t.content_len]
             self.on_piece(idx, piece, ts)
             if (bad := self.bad_copies.pop(idx, None)) is not None:
                 self.compare(idx, bad, piece)
@@ -164,26 +158,23 @@ class Pieces:
         secs = cfg.stream.start_behind + BACKLOG
         return min(MAX_WINDOW, max(1, math.ceil(secs / self.secs())))
 
-    def request_missing(self, peers, newest, now, *, probe=None, floor=None):
+    def request_missing(self, peers, newest, now, *, probe=None):
         """Ask peers for missing pieces in the window. `probe`: a single live-edge
         piece requested alongside `next` while calibrating startup (disables
-        full-window requests and `p.have` pruning). `floor`: lowest piece that
-        may still be needed behind `next` during a repeat-landing search."""
+        full-window requests and `p.have` pruning)."""
         window = self.window()
-        self.extra = {i for i in self.extra if self.next - window <= i < self.next}
         for d in (self.chunks, self.done, self.bad_copies):
-            for i in [i for i in d if i < self.next and i not in self.extra]:
+            for i in [i for i in d if i < self.next]:
                 del d[i]
         for p in peers:
             for i, t0 in list(p.pending.items()):
-                if i < self.next and i not in self.extra:
+                if i < self.next:
                     p.forget(i, cancel=True)
                 elif now - t0 > REQUEST_TIMEOUT:
                     p.forget(i, cancel=True)
                     self.too_slow(p)
             if probe is None:
-                keep = self.next if floor is None else min(self.next, floor)
-                for i in [i for i in p.have if i < keep - window]:
+                for i in [i for i in p.have if i < self.next - window]:
                     p.have.discard(i)
         # as the official engine: each peer gets pieces in proportion to how fast
         # it has been delivering, and each piece goes to the peer that should have
@@ -283,11 +274,6 @@ class Pieces:
                     self.chunks.pop(i, None)
                 min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
                 busy.add(i)
-        for i in sorted(self.extra - busy - self.done.keys()):
-            cands = [p for p in peers if can_give(p, i) and len(p.pending) < limit(p)]
-            if cands:
-                self.chunks.pop(i, None)  # not chased: asked again whole if late
-                min(cands, key=lambda p: (eta(p), len(p.pending))).request(i)
 
     def urgent_after(self, p, i, now=None, r=None):
         """How long piece i may take on peer p, by p's own standard, before it is

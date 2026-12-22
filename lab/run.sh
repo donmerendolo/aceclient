@@ -14,11 +14,11 @@
 #           aceclient is turned away (CLOSE) with the emitter's peers, and
 #           plays through that client
 #   repeat  the stream in bursts, re-sending stretches of it as a real emitter
-#           does (repeats.json): the repeats skipped, never downloaded, and the
-#           video going on without them
+#           does (repeats.json): the repeats left out, and the video going
+#           on without them
 #   remux   like repeat, but each repeat is remuxed with shifted PTS/DTS and
 #           changed continuity counters (repeats_remux.json): caught by video
-#           ES hash, pieces skipped, discontinuity marked, no repeated video
+#           ES hash, left out, discontinuity marked, no repeated video
 #   pex     an official client the tracker hides the emitter from: it reaches
 #           the emitter all the same, told of it by aceclient's PEERS
 #
@@ -237,9 +237,9 @@ scenario_repeat() {
 	# recorded, to see what was known when each repeat was decided on
 	printf '[log]\nrecord = ["all"]\nrecord_dir = "%s"\nrecord_minutes = 5.0\n' "$RUN/rec" >"$RUN/aceclient.toml"
 	aceclient 160 "$RUN/out.ts" -c "$RUN/aceclient.toml"
-	grep "re-sent\|skipping pieces" "$RUN/aceclient.log" | cut -c1-200
-	if grep -q "passed on" "$RUN/aceclient.log" || ! grep -q "skipping pieces" "$RUN/aceclient.log"; then
-		say "a repeat went out, or none was skipped: see $RUN/aceclient.log"
+	grep "re-sent" "$RUN/aceclient.log" | cut -c1-200
+	if grep -q "passed on" "$RUN/aceclient.log" || ! grep -q "re-sent.*left out" "$RUN/aceclient.log"; then
+		say "a repeat went out, or none was seen: see $RUN/aceclient.log"
 		return 1
 	fi
 	verify "$RUN/out.ts" 3000000 && clean_log
@@ -249,9 +249,9 @@ scenario_remux() {
 	PROFILE=$HERE/repeats_remux.json start_emitter || return 1
 	printf '[log]\nrecord = ["all"]\nrecord_dir = "%s"\nrecord_minutes = 5.0\n' "$RUN/rec" >"$RUN/aceclient.toml"
 	aceclient 160 "$RUN/out.ts" -c "$RUN/aceclient.toml"
-	grep "re-sent\|skipping pieces" "$RUN/aceclient.log" | cut -c1-200
-	if grep -q "passed on" "$RUN/aceclient.log" || ! grep -q "skipping pieces" "$RUN/aceclient.log"; then
-		say "a remux repeat went out, or none was skipped: see $RUN/aceclient.log"
+	grep "re-sent" "$RUN/aceclient.log" | cut -c1-200
+	if grep -q "passed on" "$RUN/aceclient.log" || ! grep -q "re-sent.*left out" "$RUN/aceclient.log"; then
+		say "a remux repeat went out, or none was seen: see $RUN/aceclient.log"
 		return 1
 	fi
 	verify --remux "$RUN/out.ts" 3000000 && clean_log

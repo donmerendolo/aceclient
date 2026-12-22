@@ -53,21 +53,6 @@ def test_fast_peers_get_more_pieces_and_the_next_one():
     assert len(slow.pending) == 1
 
 
-def test_pieces_wanted_only_for_a_recording_come_last_and_stay_apart():
-    p = FakePeer("p", 1_000_000, have=range(90, 130))
-    s = pieces([p], next_piece=110)
-    s.extra = {95, 96}  # behind the playhead: a repeat skipped, being recorded
-    s.request_missing([p], 129, now=10.0)
-    assert [i for i, _ in p.asked] == [110, 111, 112, 113]  # 2 s of its speed
-    s.done.update({i: b"" for i in range(110, 130)})  # the live ones in hand
-    p.pending.clear()
-    p.asked.clear()
-    s.request_missing([p], 129, now=10.0)
-    assert [i for i, _ in p.asked] == [95, 96]  # what it has to spare
-    s.request_missing([p], 129, now=10.0)
-    assert set(p.pending) == {95, 96}  # behind the playhead, still not cancelled
-
-
 def test_a_late_piece_is_asked_of_a_second_peer_for_what_is_missing():
     holder, other = FakePeer("holder", 20_000), FakePeer("other", 900_000)
     s = pieces([holder, other])

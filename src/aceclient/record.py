@@ -9,8 +9,6 @@ its last log.record_minutes, in a folder of its own (docs/parones.md).
                             (handshakes included; a PIECE's header only), every
                             piece kept, every log line of the channel (debug too)
             pieces.bin      the pieces kept (content + signature), as they came
-            skipped.bin     the pieces of repeats left out, asked for only to be
-                            recorded (none went out), when there are some
             out.ts          exactly what went out to the players, from where
                             the first one starts (the PAT before a keyframe)
 
@@ -183,18 +181,9 @@ class Recorder:
                 if event["kind"] == "out":
                     files["out"].write(data)
                     return
-                if event["kind"] == "skipped":
-                    if "skipped" not in files:  # only in segments that have some
-                        path = os.path.join(self.segments[-1], "skipped.bin")
-                        files["skipped"] = open(path, "ab", buffering=BUFFER)  # noqa: SIM115
-                        self.skipped_offset = 0
-                    event |= {"offset": self.skipped_offset, "len": len(data)}
-                    files["skipped"].write(data)
-                    self.skipped_offset += len(data)
-                else:
-                    event |= {"offset": self.offset, "len": len(data)}
-                    files["pieces"].write(data)
-                    self.offset += len(data)
+                event |= {"offset": self.offset, "len": len(data)}
+                files["pieces"].write(data)
+                self.offset += len(data)
             files["events"].write(json.dumps({"t": round(now, 6)} | event) + "\n")
         except OSError as e:
             self.fail(e)
@@ -211,11 +200,9 @@ class Recorder:
             hex=body.hex(),
         )
 
-    def piece(self, idx, ts, piece, skipped=False):
-        """A piece kept; `skipped`: one of a repeat left out, asked for only to
-        be recorded, never sent on (in skipped.bin, apart from the rest)."""
-        kind = "skipped" if skipped else "piece"
-        self.write(kind=kind, index=idx, ts=ts, data=piece)
+    def piece(self, idx, ts, piece):
+        """A piece kept."""
+        self.write(kind="piece", index=idx, ts=ts, data=piece)
 
     def out(self, data):
         self.write(kind="out", data=data)
