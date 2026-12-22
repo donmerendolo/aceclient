@@ -151,7 +151,7 @@ def test_losing_to_a_bad_piece_is_not_being_slow():
 def bad_piece_setup():
     from aceclient.peer import Peer
 
-    t = fake.transport(verify=lambda piece: b"bad" not in piece)
+    t = fake.transport(verify=lambda piece: b"bad" not in piece[:])
     swarm = SimpleNamespace(t=t)
     p, q = Peer(swarm, ("10.0.0.1", 1)), Peer(swarm, ("10.0.0.2", 1))
     banned = []

@@ -2,6 +2,7 @@
 
 import logging
 import math
+import mmap
 import time
 
 from .config import cfg
@@ -73,7 +74,11 @@ class Pieces:
         parts.setdefault(chunk, (data, peer))  # a second copy doesn't replace it
         if len(parts) < self.t.n_chunks:
             return False
-        piece = b"".join(parts[c][0] for c in range(self.t.n_chunks))
+        # in memory of its own, not the heap's: it goes back to the system as soon as
+        # nothing uses the piece, whatever else is in the heap
+        piece = mmap.mmap(-1, self.t.piece_len)
+        for c in range(self.t.n_chunks):
+            piece.write(parts[c][0])
         senders = {p for _, p in parts.values()}
         del self.chunks[idx]
         peer.forget(idx)
