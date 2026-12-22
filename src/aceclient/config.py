@@ -116,7 +116,8 @@ class Playlists:
 @dataclass
 class Upload:
     enabled: bool = True  # serve the pieces we have to other peers
-    # seconds of the latest pieces kept to serve; memory: this times the bitrate
+    # seconds of the latest pieces kept to serve, start_behind at least (they are in
+    # memory for viewers anyway); 0: none. Memory: this times the bitrate
     keep: float = 30.0
     slots: int = 0  # peers allowed to download from us at once; 0: automatic
     max_rate: float = 0.0  # KB/s for all channels together; 0: no limit
@@ -389,6 +390,12 @@ def parse(data, notices=None):
             if key not in types:
                 raise ValueError(f"unknown key {section}.{key}")
             setattr(sec, key, coerce(value, types[key], f"{section}.{key}"))
+    keep, behind = new.upload.keep, new.stream.start_behind
+    if "keep" in data.get("upload", {}) and 0 < keep < behind:
+        warn(
+            f"upload.keep = {keep:g} is less than stream.start_behind: "
+            f"{behind:g} s are kept, they are in memory anyway"
+        )
     return validate(new)
 
 

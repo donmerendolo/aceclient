@@ -67,8 +67,12 @@ class Uploads:
         return rate(self.rates)
 
     def room(self):
-        """Pieces kept to serve: upload.keep seconds of them (capped)."""
-        return min(MAX_UPLOAD_PIECES, max(0, math.ceil(cfg.upload.keep / self.secs())))
+        """Pieces kept to serve: upload.keep seconds of them (capped), and no less
+        than start_behind: those are in memory for viewers anyway. 0: none."""
+        if not (keep := cfg.upload.keep):
+            return 0
+        keep = max(keep, cfg.stream.start_behind)
+        return min(MAX_UPLOAD_PIECES, math.ceil(keep / self.secs()))
 
     def keep(self, idx, piece, ts):
         room = self.room()

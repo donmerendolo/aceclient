@@ -213,3 +213,13 @@ def test_config_warnings_track_removed_keys_and_reload_errors(monkeypatch, tmp_p
     path.write_text("[peers]\nmax_peers = 12\n", encoding="utf-8")
     asyncio.run(watch_until(lambda: config.cfg.peers.max_peers == 12))
     assert config.status_warnings() == []
+
+
+def test_an_upload_keep_below_start_behind_is_warned_of_only_if_set():
+    def notices(**sections):
+        config.parse(sections, said := [])
+        return said
+
+    assert "upload.keep = 10" in notices(upload={"keep": 10})[0]
+    assert notices(stream={"start_behind": 60}) == []  # not of the user's choosing
+    assert notices(upload={"keep": 0}) == notices(upload={"keep": 45}) == []

@@ -113,8 +113,9 @@
 [upload]
 # serve the pieces we have to other peers (they serve us better)
 # enabled = true
-# seconds of the latest pieces kept to serve; memory: this times the bitrate
-# (30 s of an 8 Mbit/s channel: 30 MB)
+# seconds of the latest pieces kept to serve; start_behind at least (they are in
+# memory for viewers anyway); 0: none. Memory: this times the bitrate (30 s of
+# an 8 Mbit/s channel: 30 MB)
 # keep = 30.0
 # peers allowed to download from us at once; 0: automatic (adapts to your uplink)
 # slots = 0

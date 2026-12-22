@@ -121,8 +121,9 @@
 [upload]
 # servir a otros peers las piezas que tenemos (así nos sirven mejor)
 # enabled = true
-# segundos de las últimas piezas que se guardan para servir; memoria: esto por
-# el bitrate (30 s de un canal de 8 Mbit/s: 30 MB)
+# segundos de las últimas piezas que se guardan para servir; como mínimo,
+# start_behind (ya están en memoria para los espectadores); 0: ninguna.
+# Memoria: esto por el bitrate (30 s de un canal de 8 Mbit/s: 30 MB)
 # keep = 30.0
 # peers que pueden descargar de nosotros a la vez; 0: automático (se ajusta a la subida)
 # slots = 0

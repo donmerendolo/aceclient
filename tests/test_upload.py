@@ -28,6 +28,7 @@ def peer(sent, got=0, wants=False, rate=None, name=None):
 
 def test_keep_announces_and_evicts(monkeypatch):
     monkeypatch.setattr(cfg.upload, "keep", 2.0)  # 2 s: two pieces
+    monkeypatch.setattr(cfg.stream, "start_behind", 1.0)
     sent = []
     s = uploads(peer(sent))
     for i in (10, 11, 12):
@@ -85,6 +86,15 @@ def test_pieces_kept_to_serve_follow_the_pace():
     assert s.room() == math.ceil(cfg.upload.keep / 0.5)
     s.secs = lambda: 2.0
     assert s.room() == math.ceil(cfg.upload.keep / 2.0)
+
+
+def test_what_viewers_have_in_memory_is_served_too(monkeypatch):
+    s = uploads()
+    s.secs = lambda: 1.0
+    monkeypatch.setattr(cfg.stream, "start_behind", 20.0)
+    for keep, room in ((5.0, 20), (60.0, 60), (0.0, 0)):
+        monkeypatch.setattr(cfg.upload, "keep", keep)
+        assert s.room() == room
 
 
 def test_each_peers_upload_rate_is_sampled():
