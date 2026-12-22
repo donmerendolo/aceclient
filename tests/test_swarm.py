@@ -225,6 +225,25 @@ def test_video_made_long_ago_is_not_played(monkeypatch):
     assert 4 < s.status(time.monotonic())["video_age"] < 7
 
 
+def test_opening_while_the_emitter_is_paused_plays_what_there_is_and_waits():
+    # a real one stopped for 129 s and went on: opened 101 s into it, the 30 s
+    # its peers kept carried the player until then
+    s, (p,) = swarm_with(range(1000, 1100))
+    s.schedule()
+    s.pace.made[1099] = time.time() - 101
+    for i in range(s.pieces.next, 1100):
+        s.pieces.done[i] = b"v" * T.content_len
+    s.schedule()
+    assert s.held is None and s.pieces.next == 1100  # the whole cushion went out
+    late = s.opened_at + cfg.stream.dead_after - 1  # long past start_deadline
+    assert s.dead(late) is None
+    assert "no video for 60s" in s.dead(s.stalls.emitted_at + 61)
+    p.have.add(1100)  # it goes on
+    s.pieces.done[1100] = b"v" * T.content_len
+    s.schedule()
+    assert s.pieces.next == 1101 and s.phase is Phase.PLAYING
+
+
 def test_an_old_piece_is_held_even_when_a_much_newer_one_came_first(monkeypatch):
     # a source that makes a piece now and then: the stamps of the pieces in
     # the window lie hours apart, further than the pace keeps them

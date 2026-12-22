@@ -29,6 +29,8 @@ Un peer cuyas piezas van más de 60 s (vuelve a contar por debajo de 45, para qu
 
 Si **solo** hay peers atrasados (un canal apagado del que algunos peers aún guardan un trozo viejo), aceclient no lo reproduce: descarga el principio para ver qué es, pero no lo manda (`not playing: only peers in time shift (2), video made 23 h ago`) y espera a un peer en directo. Si aparece, empieza desde el directo; si no, a los 20 s (`stream.start_deadline`) responde 503 y Dispatcharr puede probar otra fuente. Igual si la pieza más nueva que ha llegado la hizo el emisor hace más de 10 min (`stream.max_age`), según su hora y la nuestra, aunque nadie diga ir atrasado: es un canal muerto, o un emisor que solo saca una pieza de vez en cuando; `0` desactiva ambas comprobaciones (permite reproducir vídeo viejo y canales donde solo hay peers atrasados). Una vez reproduciendo, nunca vuelve atrás al vídeo viejo de peers atrasados: mejor parado que vídeo viejo. `/status` enseña la antigüedad del vídeo que sale y la de lo que manda cada peer: así se ve si un peer reenvía la hora original del emisor o la cambia.
 
+Si abres un canal mientras el emisor está parado, aceclient reproduce en el acto los últimos segundos que guardan los peers (`stream.start_behind`) y sigue en cuanto el emisor vuelve. Si no vuelve en 60 s desde lo último que salió (`stream.dead_after`), cierra el canal.
+
 Si un emisor solo reenvía lo que ya mandó (en bucle) durante más de `stream.dead_after` (60 s), el canal se da por muerto (`the stream has only repeated itself for 61s`): así Dispatcharr puede pasar a otra fuente del canal en vez de seguir con la misma.
 
 ## Grabar un canal
