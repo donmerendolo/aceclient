@@ -1,6 +1,6 @@
 # aceclient: notes for agents
 
-A minimal Ace Stream live client in Python: content id to MPEG-TS, without the official engine. Other people run it, on Linux, macOS and Windows, often as a long-lived server for Dispatcharr. The module map is in `CONTRIBUTING.md`.
+A minimal Ace Stream live client in Python: content id to MPEG-TS, without the official engine. Other people run it, on Linux, macOS and Windows, often as a long-lived server for Dispatcharr. The module map is in `CONTRIBUTING.md`. If a local `MEMORY.md` exists in the repository root, read it before starting.
 
 ## Before every commit
 
