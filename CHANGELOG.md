@@ -44,6 +44,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - `contrib/prune_config.py` dejaba inservible el `config.toml` si un ajuste de los que quita ocupaba varias líneas. Además, ahora respeta los finales de línea del fichero.
 - `~` al principio de una ruta de `config.toml` es ahora la carpeta del usuario; antes se creaba una carpeta llamada `~`.
 - Un canal cuyo emisor se paraba podía cerrarse con `the stream has only repeated itself`, sin haberse repetido nada. Ahora se cierra con `no video for 60s`.
+- El log achacaba algunos parones a conexiones congeladas (`stale peer connections`) cuando no lo estaban: el emisor se había parado, o ninguno de nuestros peers tenía aún las piezas nuevas. Ahora dice `emitter` o `peers`.
 
 ### Cambiado
 

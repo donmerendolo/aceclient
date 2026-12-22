@@ -79,13 +79,36 @@ def test_emitter_resuming_after_a_reconnect_is_still_the_emitter():
     assert s.cause(0, 25, 1000, 0.5).startswith("emitter")
 
 
-def test_peers_saying_there_are_newer_pieces_means_stale_connections():
+def test_newer_pieces_none_of_our_peers_has_are_the_peers():
     p = peer(range(5, 13))
-    p.newest_known = 40  # its MYINFO: piece 40 exists, but it told us up to 12
+    p.newest_known = 40  # its MYINFO: piece 40 exists, and it has up to 12
     s = Stall(since=0.0, piece=13, edge=12, received=0)
+    s.update([p], 12, 13, 2.0)
     s.update([p], 12, 13, 9.0)
     why = s.cause(0, 9, 1000, 0.5)
-    assert why.startswith("stale peer connections") and "piece 40" in why
+    assert why.startswith("peers") and "up to 40" in why and "7.0s" in why
+
+
+def test_newer_pieces_told_a_moment_before_they_are_announced_are_the_emitter():
+    # recorded: it stopped for 15 s, and stats told of its burst before the HAVEs
+    p = peer(range(5, 13))
+    s = Stall(since=0.0, piece=13, edge=12, received=0)
+    s.update([p], 12, 13, 14.7)
+    p.newest_known = 27
+    s.update([p], 12, 13, 14.8)
+    p.have.update(range(13, 28))
+    s.update([p], 27, 13, 15.0)
+    assert s.cause(0, 15, 1000, 0.8).startswith("emitter")
+
+
+def test_an_emitter_too_far_ahead_to_be_the_edge_did_announce_its_pieces():
+    # recorded: it sent the same 27 s many times over, 150 pieces in seconds
+    emitter, other = peer(range(5, 180)), peer(range(5, 13))
+    emitter.is_emitter, other.newest_known = True, 179
+    s = Stall(since=0.0, piece=13, edge=12, received=0)
+    s.update([emitter, other], 12, 13, 1.0)  # the edge leaves its claim out
+    s.update([emitter, other], 12, 13, 9.0)
+    assert s.cause(0, 9, 1000, 0.8).startswith("emitter")
 
 
 def test_bursty_emitters_raise_the_stall_threshold():

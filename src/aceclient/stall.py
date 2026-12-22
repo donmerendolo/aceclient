@@ -58,8 +58,9 @@ class Stall:
     asked: bool = False  # and we requested it
     probe: ReconnectProbe | None = None  # active reconnect probe, if any
     emitter: bool = False  # the emitter itself was one of the peers
-    told: int = 0  # newest piece peers said exists in their MYINFO stats
-    told_edge: int = 0  # live edge from their HAVEs when they said so
+    told: int = 0  # newest piece peers' MYINFO said exists, that none of them had
+    lacking_since: float | None = None  # since when that is so, while it lasts
+    lacking: float = 0.0  # longest time it was
 
     def __post_init__(self):
         self.top_edge, self.edge_moved_at = self.edge, self.since
@@ -68,8 +69,15 @@ class Stall:
         self.peers = max(self.peers, len(peers))
         self.emitter |= any(getattr(p, "is_emitter", False) for p in peers)
         told = [n for p in peers if (n := getattr(p, "newest_known", None))]
-        if told and max(told) - newest > self.told - self.told_edge:
-            self.told, self.told_edge = max(told), newest
+        # against what any of them has, not the live edge: that leaves out an
+        # emitter far ahead of the rest (recorded: it sent the same 27 s
+        # 14 times over in 45 s)
+        if told and max(told) > max(max(p.have) for p in peers) + 2:
+            self.told = max(told)
+            self.lacking_since = self.lacking_since or now
+            self.lacking = max(self.lacking, now - self.lacking_since)
+        else:
+            self.lacking_since = None
         if newest > self.top_edge:
             self.top_edge, self.edge_moved_at = newest, now
         self.still = max(self.still, now - self.edge_moved_at)
@@ -93,14 +101,14 @@ class Stall:
         rate = (received - self.received) / secs / 1e3
         if not self.peers:
             return "no peers: every peer with pieces was gone"
-        # MYINFO keeps coming every second: peers that say there are newer pieces
-        # than they have told us about (HAVE) are lagging or stale, not the
-        # emitter. Unmeasured: no recording shows a stale connection yet
-        if self.told - self.told_edge > 2:
+        # their stats say there are newer pieces, and none of them has any: not
+        # the emitter. Nor frozen connections, those stats came through them.
+        # For most of the stall: they tell a moment before the HAVEs come, too
+        if self.lacking >= secs / 2:
             return (
-                f"stale peer connections: the live edge stood still for "
-                f"{self.still:.1f}s here, while the peers' own stats said piece "
-                f"{self.told} existed, {self.told - self.told_edge} pieces further on"
+                f"peers: newer pieces existed (up to {self.told}, by the peers' own "
+                f"stats), but for {self.lacking:.1f}s none of ours had them "
+                f"({self.peers} peers)"
             )
         if self.probe and self.probe.stale_jump:
             return (

@@ -11,9 +11,9 @@ Cuando el vídeo que sale de aceclient se para más de lo normal (2 s, o 3 pieza
 | Causa | Qué significa |
 |---|---|
 | `emitter` | El directo no avanzó: el emisor no creó piezas. No es cosa nuestra. Con un solo peer sale `emitter, or our only peer`, porque el directo solo se ve a través de los peers. |
-| `peers` | El directo avanzó, pero ningún peer que nos deje descargar tenía la pieza que tocaba. Faltan peers buenos. |
+| `peers` | El directo avanzó, pero ningún peer que nos deje descargar tenía la pieza que tocaba, o los nuestros sabían de piezas más nuevas (lo dicen en su MYINFO, `r`) sin tener ninguna. Faltan peers buenos. |
 | `download` | La pieza estaba ofrecida y pedida, pero llegó tarde. Incluye lo que llegó mientras tanto frente a lo que necesita el stream. |
-| `stale peer connections` | El directo parecía parado, pero los peers sabían de piezas más nuevas: lo dicen en su MYINFO (`r`) aunque no nos las anuncien, o al reconectar estaba muchas piezas más adelante. Las conexiones se habían quedado congeladas. Es una explicación que aún no se ha visto confirmada en ninguna grabación. |
+| `stale peer connections` | El directo parecía parado, pero al reconectar estaba muchas piezas más adelante: las conexiones se habían quedado congeladas. No se ha visto en ninguna grabación: en las 9 veces grabadas en que se reconectó por esto, el directo seguía donde estaba. |
 | `late news` | El directo parecía parado, pero según el reloj del propio emisor (cada pieza lleva la hora a la que la hizo) las piezas se hicieron a su ritmo: nos llegaron tarde, por conexiones lentas o congeladas. No es una pausa del emisor. |
 | `no peers` | Se fueron todos los peers que tenían piezas. |
 
