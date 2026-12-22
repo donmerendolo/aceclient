@@ -14,6 +14,7 @@ renamed ones their new name (value kept; the old name in comments too).
 The rest of the file is left as it is, byte for byte.
 """
 
+import contextlib
 import re
 import sys
 import tomllib
@@ -30,7 +31,7 @@ def _commented_key(line):
     if not (m := COMMENTED_KEY.match(line)):
         return None
     try:
-        tomllib.loads(f"{m[1]} = {m[2]}")
+        tomllib.loads(f"{m[1]} = {m[2].strip()}")
     except tomllib.TOMLDecodeError:
         return None
     return m[1]
@@ -58,11 +59,26 @@ def _is_default(defaults, section, key, line):
     return isinstance(val, bool) is isinstance(default, bool) and val == default
 
 
+def _whole(lines):
+    """The lines, with those of a value that takes several (a list) as one."""
+    i = 0
+    while i < len(lines):
+        end = i + 1
+        if KEY.match(lines[i]):
+            for j in range(i + 1, len(lines) + 1):
+                with contextlib.suppress(tomllib.TOMLDecodeError):
+                    tomllib.loads("".join(lines[i:j]))
+                    end = j
+                    break
+        yield "".join(lines[i:end])
+        i = end
+
+
 def prune(lines, comment_defaults=False):
     """(lines kept, [(section.key, why)] taken out, renamed, or commented)."""
     defaults = Settings()
     out, gone, section = [], [], None
-    for line in lines:
+    for line in _whole(lines):
         if m := SECTION.match(line):
             section = m[1]
             if not hasattr(defaults, section) and any(
@@ -94,6 +110,7 @@ def prune(lines, comment_defaults=False):
             continue
         elif (
             comment_defaults
+            and line.count("\n") <= 1  # one of several lines is left as it is
             and (m := KEY.match(line))
             and _is_default(defaults, section, m[1], line)
         ):
@@ -111,7 +128,8 @@ def main():
     if len(paths) != 1:
         sys.exit(__doc__)
     path = paths[0]
-    with open(path, encoding="utf-8") as f:
+    # newline="": line endings are kept as they are
+    with open(path, encoding="utf-8-sig", newline="") as f:
         lines = f.readlines()
     kept, gone = prune(lines, comment_defaults=comment_defaults)
     for key, why in gone:
@@ -126,7 +144,8 @@ def main():
     if check:
         sys.exit(1 if gone else 0)
     if gone:
-        with open(path, "w", encoding="utf-8") as f:  # in place: owner, mode kept
+        # in place: owner, mode kept
+        with open(path, "w", encoding="utf-8", newline="") as f:
             f.writelines(kept)
 
 

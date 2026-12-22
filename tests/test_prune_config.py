@@ -168,3 +168,32 @@ dead_after = 45.0
 deduplicate = false
 """
     )
+
+
+def test_a_value_of_several_lines_is_taken_as_a_whole():
+    text = """[trackers]
+timeouts = [
+  1,  # first
+  2,
+]
+extra = [
+]
+interval = 3
+"""
+    for defaults in (False, True):
+        kept, _ = prune_config.prune(text.splitlines(keepends=True), defaults)
+        assert "".join(kept) == "[trackers]\nextra = [\n]\n"
+
+
+def test_line_endings_are_kept_and_a_bom_is_no_obstacle(tmp_path, monkeypatch):
+    path = tmp_path / "config.toml"
+    monkeypatch.setattr(prune_config.sys, "argv", ["prune_config.py", str(path)])
+    for end in (b"\n", b"\r\n"):
+        path.write_bytes(
+            b"\xef\xbb\xbf"
+            + end.join(
+                [b"[peers]", b"window = 3", b"# lagging = 4", b"max_peers = 8", b""]
+            )
+        )
+        prune_config.main()
+        assert path.read_bytes() == end.join([b"[peers]", b"max_peers = 8", b""])

@@ -41,6 +41,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - `vpn.source` con algo que no es una IP (`tun0`, o una errata) dejaba aceclient en marcha sin poder conectar con nadie. Ahora se rechaza al arrancar y dice por qué.
 - Un `config.toml` guardado con BOM (lo hacen PowerShell y versiones antiguas del Bloc de notas) no se podía leer.
 - Un cambio en `config.toml` se perdía si el editor aún tenía el fichero bloqueado al leerlo. Ahora se vuelve a intentar.
+- `contrib/prune_config.py` dejaba inservible el `config.toml` si un ajuste de los que quita ocupaba varias líneas. Además, ahora respeta los finales de línea del fichero.
 - Un canal cuyo emisor se paraba podía cerrarse con `the stream has only repeated itself`, sin haberse repetido nada. Ahora se cierra con `no video for 60s`.
 
 ### Cambiado
