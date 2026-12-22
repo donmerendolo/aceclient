@@ -437,6 +437,14 @@ def validate(s):
         raise ValueError("log.record_minutes must be > 0")
     if s.log.level not in LEVELS:
         raise ValueError(f"log.level must be one of {', '.join(LEVELS)}")
+    if s.vpn.source:
+        try:
+            ipaddress.ip_address(s.vpn.source)
+        except ValueError:
+            raise ValueError(
+                "vpn.source must be the tunnel's local IP (not its name), "
+                f"got {s.vpn.source!r}"
+            ) from None
     if s.vpn.port_forwarding and not s.vpn.source:
         raise ValueError("vpn.port_forwarding needs vpn.source (the tunnel address)")
     if s.playlists.refresh_every <= 0:
@@ -537,10 +545,12 @@ class ConfigFile:
 
     def read(self):
         st = os.stat(self.path)
+        with open(self.path, "rb") as f:
+            text = f.read().decode("utf-8-sig")  # Windows editors may add a BOM
+        # only once read: a file in use by its editor is tried again
         self.stamp = (st.st_mtime_ns, st.st_size)
         notices: list[str] = []
-        with open(self.path, "rb") as f:
-            new = parse(tomllib.load(f), notices)
+        new = parse(tomllib.loads(text), notices)
         self.override(new)
         validated = validate(new)
         self.notices = notices
@@ -562,5 +572,7 @@ class ConfigFile:
                 new = await asyncio.to_thread(self.read)
                 apply(new, started=True, notices=self.notices)
             except (OSError, ValueError, tomllib.TOMLDecodeError) as e:
-                reload_error = f"{self.path} not reloaded, keeping the old values: {e}"
-                log.warning("config %s", reload_error)
+                msg = f"{self.path} not reloaded, keeping the old values: {e}"
+                if msg != reload_error:  # said once, however many tries
+                    log.warning("config %s", msg)
+                reload_error = msg

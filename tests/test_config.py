@@ -122,6 +122,8 @@ def test_a_change_applied_while_running_is_told_to_the_listeners(monkeypatch):
         {"stream": {"dead_after": float("inf")}},
         {"stream": {"start_behind": 10**400}},
         {"stream": {"start_behind": 1e308}},
+        {"vpn": {"source": "tun0"}},
+        {"vpn": {"source": "10.2..0.2"}},
         {"peers": {"extra": ["1.2.3.4:0"]}},
         {"peers": {"extra": ["1.2.3.4:70000"]}},
         {"peers": {"extra": ["::1:8621"]}},
@@ -248,6 +250,42 @@ def test_a_trusted_proxy_that_is_not_an_ip_is_warned_of():
     config.parse({"server": {"trusted_proxies": proxies}}, said)
     assert len(said) == 2
     assert "'10.0.0.0/8' is ignored" in said[0] and "'nginx'" in said[1]
+
+
+def test_a_file_saved_with_a_bom_is_read(tmp_path):
+    path = tmp_path / "config.toml"
+    path.write_text("[peers]\nmax_peers = 8\n", encoding="utf-8-sig")
+    assert config.ConfigFile(str(path)).read().peers.max_peers == 8
+
+
+def test_a_change_that_cannot_be_read_yet_is_tried_again(tmp_path, monkeypatch, caplog):
+    path = tmp_path / "config.toml"
+    path.write_text("[peers]\nmax_peers = 8\n", encoding="utf-8")
+    monkeypatch.setattr(config, "cfg", parse({}))
+    cf = config.ConfigFile(str(path))
+    config.apply(cf.read(), started=False)
+    tries = []
+
+    def in_use(*args):
+        tries.append(args)
+        if len(tries) < 4:
+            raise PermissionError("in use")
+        return open(*args)
+
+    monkeypatch.setattr(config, "open", in_use, raising=False)
+    path.write_text("[peers]\nmax_peers = 12\n", encoding="utf-8")
+
+    async def run():
+        task = asyncio.create_task(cf.watch(every=0.01))
+        for _ in range(1000):
+            if config.cfg.peers.max_peers == 12:
+                break
+            await asyncio.sleep(0.01)
+        task.cancel()
+
+    asyncio.run(run())
+    assert config.cfg.peers.max_peers == 12
+    assert caplog.text.count("not reloaded") == 1
 
 
 NUMBERS = st.one_of(
