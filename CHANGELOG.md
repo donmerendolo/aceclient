@@ -9,6 +9,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - `[collect]` guarda también los mensajes de los peers que aceclient no entiende, y el contenido de los avisos que se reenvían por el swarm que no usa, para saber qué dicen ([servidor](docs/servidor.md)).
 - `contrib/same_stream.py`: qué entradas de tus listas son el mismo stream, por tener el mismo content id o el mismo infohash ([servidor](docs/servidor.md)).
 - aceclient guarda en `stats.json`, en el directorio de estado, cuánto ha bajado y subido, cuántas veces y cuánto tiempo ha tenido canales abiertos, y sus parones y repeticiones, en total y de cada canal; también los picos históricos de subida y de bajada de todos juntos, con la fecha y los canales que había abiertos. Se conserva al reiniciar. Si el archivo no se puede leer, avisa y no lo sobrescribe.
+- Página nueva, `/stats`, con esas estadísticas: los totales, los picos de bajada y de subida (cuándo fueron y con qué canales) y una tabla con todos los canales que has abierto, que se puede ordenar y filtrar. `/stats.json` da lo mismo como datos. `/status` sigue siendo el directo, y arriba de cada página está el enlace a la otra ([servidor](docs/servidor.md#estadísticas-stats)).
 - Las grabaciones llevan un `summary.json` con el resumen de la sesión entera: duración, bajado y subido, picos, parones y repeticiones ([parones](docs/parones.md)). `[collect]` guarda también, de cada canal que se abre, lo bajado y subido, los parones y las repeticiones; una base de datos ya empezada se amplía sola.
 
 ### Corregido

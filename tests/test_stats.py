@@ -137,6 +137,17 @@ def test_only_what_grew_is_added():
     assert stats.channel(IH)["stalls"] == 1
 
 
+def test_every_channel_is_given_out_as_a_copy():
+    assert stats.channels() == []
+    stats.open_channel(IH, "One")
+    stats.open_channel("cd" * 20, "Two")
+    one, two = stats.channels()
+    assert (one["infohash"], one["name"], one["opens"]) == (IH, "One", 1)
+    assert two == {"infohash": "cd" * 20, **stats.channel("cd" * 20)}
+    one["got"] = 5
+    assert stats.channel(IH)["got"] == 0 and "infohash" not in stats.channel(IH)
+
+
 def test_copies_are_given_out():
     stats.open_channel(IH)
     stats.channel(IH)["got"] = 99

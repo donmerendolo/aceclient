@@ -1,0 +1,56 @@
+.body { padding: 0 12px 12px; }
+/* the whole header folds and unfolds the card: at least two lines high, the same
+   for every card whatever its name (names don't change, so a long one that
+   needs more lines doesn't move anything later) */
+.head { display: flex; gap: 8px 12px; align-items: center; min-height: 64px;
+  padding: 8px 12px; cursor: pointer; border-radius: 8px; }
+.head:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
+.toggle { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: center;
+  padding: 0; font: inherit; color: inherit; text-align: left; background: none;
+  border: none; cursor: pointer; }
+.chevron { flex: none; width: 16px; height: 16px; color: var(--muted);
+  transition: transform .15s; }
+.toggle[aria-expanded="false"] .chevron { transform: rotate(-90deg); }
+@media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }
+/* narrow screens: the name gets the whole width, the id and state go below it */
+@media (max-width: 640px) {
+  .head { flex-wrap: wrap; gap: 4px 12px; }
+  .toggle { flex-basis: 100%; }
+  .head .toggle + .id { margin-left: 20px; }
+  .head .id + .badge { margin-left: auto; }
+}
+h2 { font-size: 16px; font-weight: 600; margin: 0; min-width: 0; line-height: 1.4;
+  overflow-wrap: break-word; }
+/* a shape and a word, no box: the slot is as wide as the longest word, but an
+   empty slot doesn't show, and the shape tells the states apart without color */
+.badge { flex: none; width: 8.5em; display: flex; align-items: center; gap: 5px;
+  font-size: 12px; line-height: 20px; }
+.badge svg { flex: none; width: 12px; height: 12px; }
+.playing { color: var(--ok); } .stalled { color: var(--bad); }
+.starting, .buffering, .closed { color: var(--muted); }
+/* a closed channel's last figures (not when it opened and closed) */
+.facts.old .fact:nth-child(n+3) b { color: var(--old); font-weight: 400; }
+.line { min-height: 2.9em; color: var(--muted); overflow-wrap: break-word; }
+.line.bad { color: var(--bad); }
+/* several tags wrap */
+.peers { max-height: 20em; overflow-y: auto; }
+th.addr { font-family: inherit; }
+tr.gone { opacity: .5; }
+.addr { font-family: ui-monospace, monospace; overflow-wrap: break-word; }
+/* narrow screens: each peer becomes a small block, figures labelled in a grid */
+@media (max-width: 960px) {
+  table, tbody, tr, td { display: block; }
+  thead { display: none; }
+  tr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 8px;
+    padding: 6px 0; border-top: 1px solid var(--line); }
+  td { border: none; padding: 0; }
+  td.addr, td.tags { grid-column: 1 / -1; }
+  td.tags:has(.both > :not(.off):empty) { display: none; }
+  td.num { text-align: left; }
+  td.num::before { content: attr(data-label); display: block; font-size: 11px;
+    color: var(--muted); }
+}
+.events { height: 16em; overflow-y: auto; scrollbar-gutter: stable; border: 1px solid var(--line);
+  border-radius: 6px; padding: 0 8px; }
+time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: 6px; }
+.WARNING { color: var(--warn); } .ERROR, .CRITICAL { color: var(--bad); }

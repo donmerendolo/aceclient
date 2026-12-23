@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 
-from . import stats, status
+from . import stats, status, web
 from .channel import Channel
 from .config import cfg
 from .metadata import valid_infohash
@@ -25,11 +25,13 @@ from .transport import CID_RE, content_id
 log = logging.getLogger("ace")
 
 STATUS_PATHS = ("/status", "/status.json", "/status/status.json")
+STATS_PATHS = ("/stats", "/stats.json", "/stats/stats.json")
 HEAD_TIMEOUT = 10.0  # seconds a client has to send its request line and headers
 # seconds a write may block on a client that reads nothing (not video's: a
 # viewer has stream.viewer_backlog, see Output)
 WRITE_TIMEOUT = 30.0
 MAX_CONNECTIONS = 128  # concurrent HTTP connections accepted at most
+HTML = b"text/html; charset=utf-8"
 OK_VIDEO = b"HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"
 MAX_SESSIONS = 256  # sessions kept; past it, the oldest one nobody reads goes
 MAX_PID = 64  # characters of a pid
@@ -93,6 +95,16 @@ class Request:
             b"HTTP/1.1 " + line + b"\r\n" + headers + b"Content-Length: 0\r\n\r\n"
         )
 
+    async def page(self, method, kind, data, outcome):
+        """Answer with a page, or its data: never from a cache."""
+        self.sent, self.outcome = len(data), outcome
+        await self.send(
+            b"HTTP/1.1 200 OK\r\nContent-Type: " + kind + b"\r\nCache-Control: no-store"
+            b"\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
+            % len(data)
+            + (b"" if method == "HEAD" else data)
+        )
+
     async def json(self, response, error=None):
         """The engine's answer: {"response": ..., "error": ...}, always a 200."""
         data = json.dumps({"response": response, "error": error}).encode()
@@ -117,8 +129,9 @@ class Request:
         self.host = host if HOST_RE.fullmatch(host) else None
         self.proxied(headers)
         url = urllib.parse.urlsplit(target)
-        if url.path.rstrip("/") in STATUS_PATHS or url.path.startswith("/ace/stat/"):
-            # the status page, and proxies, ask every few seconds: not news
+        path = url.path.rstrip("/")
+        if path in STATUS_PATHS + STATS_PATHS or path.startswith("/ace/stat/"):
+            # these pages, and proxies, ask every few seconds: not news
             self.level = logging.DEBUG
         log.log(self.level, "%s %s %s", self.client, method, target)
         return method, url
@@ -178,6 +191,8 @@ class Server:
                 return await self.playlist(r, method, url)
             if url.path.rstrip("/") in STATUS_PATHS:
                 return await self.status(r, method, url)
+            if url.path.rstrip("/") in STATS_PATHS:
+                return await self.stats(r, method, url)
             if self.fixed:
                 return await self.stream(r, method, self.fixed)
             if url.path == "/":  # relative: right behind a proxy's sub-path too
@@ -265,14 +280,20 @@ class Server:
             data = json.dumps(status.view(after, q.get("boot"))).encode()
             kind = b"application/json"
         else:
-            data, kind = status.page().encode(), b"text/html; charset=utf-8"
-        r.sent, r.outcome = len(data), "status"
-        await r.send(
-            b"HTTP/1.1 200 OK\r\nContent-Type: " + kind + b"\r\nCache-Control: no-store"
-            b"\r\nContent-Length: %d\r\nConnection: close\r\n\r\n"
-            % len(data)
-            + (b"" if method == "HEAD" else data)
-        )
+            data, kind = status.page().encode(), HTML
+        await r.page(method, kind, data, "status")
+
+    async def stats(self, r, method, url):
+        """/stats: a page with what is kept in stats.json, of all channels together
+        and of each; /stats.json: the same, as data."""
+        if url.path.rstrip("/").endswith(".json"):
+            snap = status.stats_view()
+            # in a thread: there may be up to stats.MAX_CHANNELS
+            data = await asyncio.to_thread(lambda: json.dumps(snap).encode())
+            kind = b"application/json"
+        else:
+            data, kind = web.render("stats").encode(), HTML
+        await r.page(method, kind, data, "stats")
 
     async def getstream(self, r, url):
         """/ace/getstream?id=<content_id>[&pid=...][&format=json] or

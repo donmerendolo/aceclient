@@ -12,7 +12,7 @@ uv run ruff check && uv run ruff format --check
 uv run pytest
 ```
 
-Los tests (`tests/`, uno por módulo: `test_swarm.py` prueba `swarm.py`, y así) cubren lo que parsea datos de fuera (mensajes de peers, respuestas de `gettorrent`, URLs, el `id=` del servidor, las listas, el MPEG-TS), el planificador y el ritmo, la reproducción (arranque, saltos, resincronización, cambio de numeración), el diagnóstico de parones, MYINFO, la subida, el reenvío de puertos, `/status` y los estados de la máquina (`Swarm.phase`). Se ejecutan con `uv run pytest`.
+Los tests (`tests/`, uno por módulo: `test_swarm.py` prueba `swarm.py`, y así) cubren lo que parsea datos de fuera (mensajes de peers, respuestas de `gettorrent`, URLs, el `id=` del servidor, las listas, el MPEG-TS), el planificador y el ritmo, la reproducción (arranque, saltos, resincronización, cambio de numeración), el diagnóstico de parones, MYINFO, la subida, el reenvío de puertos, `/status` y `/stats` y los estados de la máquina (`Swarm.phase`). Se ejecutan con `uv run pytest`.
 
 Los tests `test_fuzz_*` (con [Hypothesis](https://hypothesis.readthedocs.io/)) dan a cada parser de datos de fuera entradas inventadas: ruido, bencode válido de cualquier forma, casi válido o MPEG-TS desordenado. Comprueban que nada cuelga ni tarda, y que lo malformado acaba en el error que su llamador espera (casi siempre `ValueError`). En cada ejecución prueban 200 entradas por test. Para una pasada larga, de unas 200 000 por test (alrededor de una hora):
 
@@ -47,7 +47,8 @@ Código en `src/aceclient/`:
 | `index.py` | índice de canales vivos de Ace |
 | `playlist.py` | listas M3U filtradas a los canales vivos |
 | `resolver.py` | resolución de los content ids de las listas, compartida entre todas: caché, pausas y transportes en segundo plano |
-| `status.py` | la página `/status`: los eventos y datos en vivo de cada canal |
+| `status.py` | los datos de `/status` (los eventos y datos en vivo de cada canal) y de `/stats` |
+| `web/` | las páginas `/status` y `/stats`: lo que comparten (`shell.html`, `base.css`, `base.js`), lo de cada una (`status.*`, `stats.*`) y `render()`, que lo junta en un solo HTML |
 | `collect.py` | almacén SQLite y hooks pasivos de `[collect]`: índice, listas, trackers, PEX, canales abiertos, parones, ritmo y resoluciones |
 | `probe.py` | tareas de fondo de `[collect]` (sondas periódicas y *scrapes*) y `ProbeSwarm`: abre cada canal como un espectador pidiendo una sola pieza y guarda el veredicto |
 | `record.py` | grabar un canal para depurar (`log.record`): mensajes, piezas, salida y log |
@@ -80,7 +81,7 @@ Código en `src/aceclient/`:
 4. `Output` las pasa por `Timeline`, que quita las repeticiones del emisor, y deja el resultado en la cola de cada espectador.
 5. El servidor lo envía por HTTP.
 
-Las imágenes de `/status` del principio de los READMEs (`docs/img/status-*.png`, en español e inglés, tema claro y oscuro) salen de la página real (`status.html`) con datos inventados (`docs/img/status.json`). Si cambias la página, vuelve a generarlas:
+Las imágenes de `/status` del principio de los READMEs (`docs/img/status-*.png`, en español e inglés, tema claro y oscuro) salen de la página real (`src/aceclient/web/`) con datos inventados (`docs/img/status.json`). Si cambias la página, vuelve a generarlas:
 
 ```bash
 uv run --with playwright==1.63.0 playwright install chromium   # solo la primera vez

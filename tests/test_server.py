@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import gc
 import json
+import logging
 from types import SimpleNamespace
 
 import pytest
@@ -9,7 +10,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from netutil import connect, free_port
 
-from aceclient import server
+from aceclient import server, stats, web
 from aceclient.channel import Output
 from aceclient.config import cfg
 
@@ -350,6 +351,45 @@ def test_fuzz_request_head(raw):
 def test_the_root_leads_to_the_status_page(api):
     first, headers, _ = api(lambda port, outs: ask(port, "/"))
     assert first.startswith("HTTP/1.1 302") and headers["Location"] == "status"
+
+
+@pytest.mark.parametrize("target", ["/stats", "/stats/"])
+def test_the_stats_page_is_served(api, target):
+    first, headers, body = api(lambda port, outs: ask(port, target))
+    assert first == "HTTP/1.1 200 OK" and headers["Cache-Control"] == "no-store"
+    assert headers["Content-Type"] == "text/html; charset=utf-8"
+    assert body.decode() == web.render("stats")
+
+
+@pytest.mark.parametrize("target", ["/stats.json", "/stats/stats.json"])
+def test_the_stats_are_served_as_data(api, target, caplog):
+    stats.open_channel(IH.hex(), "Test channel")
+    with caplog.at_level(logging.DEBUG, logger="ace"):
+        first, headers, body = api(lambda port, outs: ask(port, target))
+    assert first == "HTTP/1.1 200 OK" and headers["Cache-Control"] == "no-store"
+    assert headers["Content-Type"] == "application/json"
+    d = json.loads(body)
+    (c,) = d["channels"]
+    assert (c["infohash"], c["name"], c["open"]) == (IH.hex(), "Test channel", False)
+    assert d["totals"]["opens"] == 1 and d["refresh"] == 10
+    # asked every few seconds: only in the debug log
+    lines = [r for r in caplog.records if "stats" in r.getMessage()]
+    assert len(lines) == 2 and {r.levelno for r in lines} == {logging.DEBUG}
+
+
+@pytest.mark.parametrize("target", ["/stats", "/stats.json", "/status"])
+def test_head_of_a_page_has_no_body(api, target):
+    async def head(port, outs):
+        reader, writer = await connect(port)
+        writer.write(f"HEAD {target} HTTP/1.1\r\n\r\n".encode())
+        answer = await reader.read()
+        writer.close()
+        return answer
+
+    headers, body = api(head).split(b"\r\n\r\n")
+    assert headers.startswith(b"HTTP/1.1 200 OK") and body == b""
+    length = headers.partition(b"Content-Length: ")[2].partition(b"\r\n")[0]
+    assert int(length) > 100
 
 
 async def ask_with(port, target, extra):

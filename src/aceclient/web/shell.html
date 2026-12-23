@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>aceclient</title>
+<script>
+// the saved theme before anything is drawn: no flash of the other one
+try {
+  const t = localStorage.getItem("theme");
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
+} catch (e) {}
+// the language: the one picked with the button, else the browser's if Spanish
+let lang = "en";
+try { lang = localStorage.getItem("lang") || ""; } catch (e) {}
+if (lang !== "en" && lang !== "es")
+  lang = (navigator.languages || [navigator.language]).some(l => /^es\b/i.test(l)) ? "es" : "en";
+document.documentElement.lang = lang;
+</script>
+<style>
+/*BASE_CSS*/
+/*PAGE_CSS*/
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>aceclient</h1>
+  <nav class="nav" id="nav">
+    <a href="status" data-page="status"></a>
+    <a href="stats" data-page="stats"></a>
+  </nav>
+  <span class="announced" id="announced"></span>
+  <span class="updated" id="updated" hidden></span>
+  <button class="lang" id="lang" type="button"></button>
+  <button class="theme" id="theme" type="button"></button>
+</header>
+<div id="warnings" class="notice" hidden></div>
+<!--BODY-->
+</main>
+<script>
+const PAGE = "/*PAGE*/";
+/*BASE_JS*/
+/*PAGE_JS*/
+</script>
+</body>
+</html>

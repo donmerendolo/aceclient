@@ -16,7 +16,7 @@ A minimal Ace Stream client for **live** channels, without the official engine. 
 - **M3U lists with only the live channels, according to Ace Stream's channel index.** Filters your lists against that index and drops the dead channels, so Dispatcharr or your player never wastes time on them. **Not working well for now, so it is off by default:** the index leaves out channels that are live, and the filter would drop them too ([#10](https://github.com/donmerendolo/aceclient/issues/10)).
 - **Downloads and uploads, like a real P2P client.** Shares what it downloads with other peers, who drop those who don't upload first, with an optional speed limit.
 - **Accepts incoming connections.** With port forwarding through your VPN, peers behind NAT can reach you, and channels with few peers still find the video.
-- **A status page.** `/status` shows every open channel live: playing or stalled, its peers, download and upload, how old the video is, and its log.
+- **A status page.** `/status` shows every open channel live: playing or stalled, its peers, download and upload, how old the video is, and its log; `/stats` keeps all-time totals, peaks and per-channel figures.
 - **Logs that explain what happens.** Every stall says how long it lasted and whose fault it was (the emitter, the peers or the download), and every channel that closes says why.
 - **Configuration applied without a restart.** Save your changes to `config.toml` and aceclient applies them without cutting what you are watching; only the server's port and address need a restart.
 
@@ -61,7 +61,7 @@ aceclient --http 6878
 - The `200 OK` goes out with the first video. A channel that dies first answers `503`, so Dispatcharr can fail over to its next stream.
 - It listens on `127.0.0.1` only. Add `--bind 0.0.0.0` to reach it from your LAN or from Docker.
 - Only 40-hex content ids in `id=` or infohashes in `infohash=` (resolved over P2P `ut_metadata`) are accepted; anything else gets `400`.
-- `/ace/playlist/<name>.m3u` serves your M3U lists (with `[playlists] filter = true`, only the channels Ace's index lists as live), `/ace/playlist/index.m3u` serves Ace's public live index as a filterable M3U, and `/status` shows what every open channel and its peers are doing. See [`docs/servidor.md`](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md).
+- `/ace/playlist/<name>.m3u` serves your M3U lists (with `[playlists] filter = true`, only the channels Ace's index lists as live), `/ace/playlist/index.m3u` serves Ace's public live index as a filterable M3U, and `/status` shows what every open channel and its peers are doing (`/stats`, the all-time totals). See [`docs/servidor.md`](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md).
 
 ## Configuration
 

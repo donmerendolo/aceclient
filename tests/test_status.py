@@ -4,10 +4,13 @@ import json
 import logging
 from types import SimpleNamespace
 
+import fake
 from netutil import connect, free_port
 
-from aceclient import status
+from aceclient import stats, status
 from aceclient.config import cfg
+from aceclient.swarm import Swarm
+from aceclient.writer import state
 
 log = logging.getLogger("ace")
 
@@ -245,6 +248,73 @@ def test_a_dead_infohash_and_its_channel_share_one_card(monkeypatch):
     (card,) = status.view()["channels"]
     assert card["id"] == "a" * 40 and card["closed"] is None
     assert [e["text"] for e in card["events"]] == ["no peer"]
+
+
+def test_stats_are_up_to_date_and_written_nowhere(monkeypatch, tmp_path):
+    monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
+    monkeypatch.setattr(status, "records", {})
+    t = fake.transport()
+    stats.open_channel(t.infohash.hex()).sync(1000, 500, 60.0, 1, 4.5, 2, 1, 9.0)
+    r, _ = status.opened(t)
+    stats.open_channel("9" * 40, "Closed long ago")
+    r.swarm = s = Swarm(t, [], None)
+    s.pieces.received, s.upload.uploaded = 100, 50
+    s.opened_at -= 10
+    for _ in range(2):  # asked again, nothing is counted twice
+        v = status.stats_view()
+        by_ih = {c["infohash"]: c for c in v["channels"]}
+        c = by_ih[t.infohash.hex()]
+        for kept in (v["totals"], c):
+            assert (kept["got"], kept["sent"]) == (1100, 550)
+            assert (kept["stalls"], kept["repeats"], kept["remux_repeats"]) == (1, 2, 1)
+            assert 70 <= kept["secs"] < 80
+        assert c["opens"] == 2 and v["totals"]["opens"] == 3
+        assert c["open"] is True and by_ih["9" * 40]["open"] is False
+    assert v["refresh"] == status.STATS_REFRESH == 10.0
+    assert v["totals"]["peak_up"] is None and v["totals"]["since"] > 0
+    assert json.loads(json.dumps(v)) == v
+    state.join()
+    assert not (tmp_path / "stats.json").exists()  # asking writes nothing
+
+    s.pieces.received = 200
+    s.sync_stats()  # as on closing
+    r.close("closed: no viewers left")
+    c = next(c for c in status.stats_view()["channels"] if c["got"])
+    assert c["open"] is False and c["got"] == 1200
+
+
+def test_status_only_has_what_is_live(monkeypatch):
+    monkeypatch.setattr(status, "records", {})
+    r, _ = status.opened(fake.transport())
+    synced = []
+    r.swarm = SimpleNamespace(
+        status=lambda now: {}, sync_stats=lambda *a, **kw: synced.append(kw)
+    )
+    v = status.view()
+    assert "totals" not in v and "history" not in v["channels"][0]
+    assert not synced  # asked every 2 s: it leaves the stats alone
+    status.stats_view()
+    assert synced == [{"save": False}]
+
+
+def test_both_pages_say_the_address_and_the_warnings(monkeypatch):
+    from aceclient import config
+
+    monkeypatch.setattr(status, "records", {})
+    monkeypatch.setattr(status.listener, "public_ip", "198.51.100.10")
+    monkeypatch.setattr(status.listener, "port", 54321)
+    monkeypatch.setattr(config, "warnings", ["peers.window is no longer used"])
+    for v in (status.view(), status.stats_view()):
+        assert v["announced"] == "198.51.100.10:54321"
+        assert v["warnings"] == ["peers.window is no longer used"]
+
+
+def test_a_channel_that_never_opened_has_no_stats(monkeypatch):
+    monkeypatch.setattr(status, "records", {})
+    status.failed("1" * 40, "D1", "ended: nobody gave it")
+    status.opened(transport("a" * 40))  # opening: no infohash, no swarm yet
+    v = status.stats_view()
+    assert v["channels"] == [] and v["totals"]["opens"] == 0
 
 
 def test_status_refreshes_every_2s_and_omits_updated_clock():

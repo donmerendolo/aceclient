@@ -3,7 +3,7 @@
 # dependencies = ["playwright==1.63.0"]
 # ///
 """Draws the /status images at the top of the READMEs, from the real page
-(src/aceclient/status.html) and invented data (docs/img/status.json), so they
+(src/aceclient/web/) and invented data (docs/img/status.json), so they
 follow every change to the page (and checks that switching its language moves
 nothing):
 
@@ -16,13 +16,21 @@ status.json holds the answers the page gets, in order, one per refresh: the
 second one drops a peer, which the third shows as gone a few seconds ago. Every id and
 address in it is made up (the addresses come from reserved ranges)."""
 
+import importlib.util
 import json
+import sys
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
 ROOT = Path(__file__).resolve().parent.parent
-PAGE = (ROOT / "src/aceclient/status.html").read_text("utf-8")
+# aceclient.web alone: importing aceclient would need its dependencies
+spec = importlib.util.spec_from_file_location(
+    "aceclient_web", ROOT / "src/aceclient/web/__init__.py"
+)
+web = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(web)
+PAGE = web.render("status")
 DATA = (ROOT / "docs/img/status.json").read_text("utf-8")
 # the channel's name in each image's language (the log stays in English, as it does)
 NAMES = {"es": "Canal de ejemplo", "en": "Example channel"}
@@ -76,7 +84,7 @@ def draw(browser, lang, scheme):
 
 def boxes(page):
     return page.eval_on_selector_all(
-        "th, td, .fact, .badge",
+        "th, td, .fact, .badge, .nav a",
         "es => es.map(e => { const r = e.getBoundingClientRect();"
         " return [r.left, r.top, r.width, r.height]; })",
     )

@@ -1,4 +1,5 @@
-"""What the open channels are doing, for the /status page.
+"""What the open channels are doing, for the /status page, and what they have done
+since stats.json began, for /stats.
 
 Each channel's tasks run with `current` set to its Record, so whatever they log
 (the swarm, its peers, the output) is kept with that channel too, with no need
@@ -7,15 +8,13 @@ from the swarm itself (Swarm.status)."""
 
 import collections
 import contextvars
-import functools
 import logging
 import secrets
 import threading
 import time
 import types
-from importlib import resources
 
-from . import config
+from . import config, stats, web
 from .listen import listener
 from .net import hostport
 
@@ -26,6 +25,7 @@ EVENTS = 200
 CLOSED = 10
 REFRESH = 2.0
 GONE = 30.0
+STATS_REFRESH = 10.0  # how often /stats does: totals change slowly
 
 # log lines are numbered across channels, so the page asks only for the ones after
 # the last it has; BOOT tells it the numbers started again
@@ -151,6 +151,21 @@ class Capture(logging.Handler):
 capture = Capture(logging.DEBUG)
 
 
+def shared_view(refresh):
+    """What both pages show in their header, and when to ask again."""
+    announced = (
+        hostport((listener.public_ip, listener.port))
+        if listener.public_ip and listener.port
+        else None
+    )
+    return {
+        "now": time.time(),  # the page tells old from new by this clock, not its own
+        "refresh": refresh,
+        "announced": announced,
+        "warnings": config.status_warnings(),
+    }
+
+
 def view(after=None, boot=None):
     """after, boot: `seq` and `boot` of the page's last answer, to get only the log
     lines since then. All of them without it, or if aceclient restarted."""
@@ -163,24 +178,26 @@ def view(after=None, boot=None):
         records.values(),
         key=lambda r: (r.closed is not None, -(r.closed or r.opened)),
     )
-    announced = (
-        hostport((listener.public_ip, listener.port))
-        if listener.public_ip and listener.port
-        else None
-    )
-    return {
-        "now": time.time(),  # the page tells old from new by this clock, not its own
-        "refresh": REFRESH,
+    return shared_view(REFRESH) | {
         "gone_for": GONE,
         "boot": BOOT,
         "seq": seq,
-        "announced": announced,
-        "warnings": config.status_warnings(),
         "channels": [r.view(now, after) for r in rs],
     }
 
 
-@functools.cache
+def stats_view():
+    """The stats kept, of all channels together and of each: up to now for the open
+    ones, but written to disk only when they always are."""
+    now, live = time.monotonic(), [r for r in records.values() if r.closed is None]
+    for r in live:
+        if hasattr(r.swarm, "sync_stats"):
+            r.swarm.sync_stats(now, save=False)
+    open_ihs = {r.infohash for r in live if r.infohash}
+    channels = [c | {"open": c["infohash"] in open_ihs} for c in stats.channels()]
+    return shared_view(STATS_REFRESH) | {"totals": stats.totals(), "channels": channels}
+
+
 def page():
-    """The page itself (status.html, next to this module)."""
-    return resources.files(__package__).joinpath("status.html").read_text("utf-8")
+    """The /status page itself."""
+    return web.render("status")

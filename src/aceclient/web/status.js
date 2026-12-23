@@ -1,183 +1,8 @@
-<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>aceclient</title>
-<script>
-// the saved theme before anything is drawn: no flash of the other one
-try {
-  const t = localStorage.getItem("theme");
-  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t;
-} catch (e) {}
-// the language: the one picked with the button, else the browser's if Spanish
-let lang = "en";
-try { lang = localStorage.getItem("lang") || ""; } catch (e) {}
-if (lang !== "en" && lang !== "es")
-  lang = (navigator.languages || [navigator.language]).some(l => /^es\b/i.test(l)) ? "es" : "en";
-document.documentElement.lang = lang;
-</script>
-<style>
-/* Nothing moves when the figures change: fixed slots shown even when empty,
-   tabular figures right-aligned in a constant format, units in the headings,
-   rows in a stable order. Texts wrap instead of being cut (no hover on a phone
-   to read the rest). */
-:root { color-scheme: light; --bg: #d8dbe0; --fg: #111111; --muted: #575b61;
-  --old: #6c7178; --card: #ffffff; --line: #d0d4da; --ok: #1a7f37; --warn: #8f5300;
-  --bad: #c62828; --focus: #2563eb; }
-/* the theme: the system's unless the button picked one (data-theme) */
-@media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { color-scheme: dark; --bg: #161616; --fg: #e8e8e8;
-    --muted: #a3a3a3; --old: #a3a3a3; --card: #202020; --line: #353535; --ok: #4cc26b;
-    --warn: #e3a33a; --bad: #ef6b6b; --focus: #7aa7ff; }
-}
-:root[data-theme="dark"] { color-scheme: dark; --bg: #161616; --fg: #e8e8e8;
-  --muted: #a3a3a3; --old: #a3a3a3; --card: #202020; --line: #353535; --ok: #4cc26b;
-  --warn: #e3a33a; --bad: #ef6b6b; --focus: #7aa7ff; }
-* { box-sizing: border-box; }
-/* room for the scrollbar always: its appearing must not move the page */
-html { scrollbar-gutter: stable; }
-body { margin: 0; background: var(--bg); color: var(--fg);
-  font: 14px/1.45 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
-main { max-width: 1000px; margin: 0 auto; padding: 16px; }
-header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
-h1 { font-size: 18px; margin: 0; flex: 1; }
-.announced { font-size: 12px; color: var(--muted); }
-.updated { font-size: 12px; color: var(--bad); }
-.theme, .lang { flex: none; width: 28px; height: 28px; padding: 0; display: grid;
-  place-items: center; color: var(--muted); background: none;
-  border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
-.theme:hover, .lang:hover { color: var(--fg); }
-.lang { width: auto; min-width: 28px; padding: 0 6px; font: 600 11px system-ui, sans-serif; }
-.theme svg { width: 16px; height: 16px; }
-section { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
-  margin-bottom: 20px; }
-.body { padding: 0 12px 12px; }
-/* the whole header folds and unfolds the card: at least two lines high, the same
-   for every card whatever its name (names don't change, so a long one that
-   needs more lines doesn't move anything later) */
-.head { display: flex; gap: 8px 12px; align-items: center; min-height: 64px;
-  padding: 8px 12px; cursor: pointer; border-radius: 8px; }
-.head:hover { background: color-mix(in srgb, var(--fg) 4%, transparent); }
-.toggle { flex: 1; min-width: 0; display: flex; gap: 8px; align-items: center;
-  padding: 0; font: inherit; color: inherit; text-align: left; background: none;
-  border: none; cursor: pointer; }
-.chevron { flex: none; width: 16px; height: 16px; color: var(--muted);
-  transition: transform .15s; }
-.toggle[aria-expanded="false"] .chevron { transform: rotate(-90deg); }
-@media (prefers-reduced-motion: reduce) { .chevron { transition: none; } }
-/* narrow screens: the name gets the whole width, the id and state go below it */
-@media (max-width: 640px) {
-  header { flex-wrap: wrap; row-gap: 4px; }
-  .announced { order: 10; flex-basis: 100%; }
-  .head { flex-wrap: wrap; gap: 4px 12px; }
-  .toggle { flex-basis: 100%; }
-  .head .toggle + .id { margin-left: 20px; }
-  .head .id + .badge { margin-left: auto; }
-}
-h2 { font-size: 16px; font-weight: 600; margin: 0; min-width: 0; line-height: 1.4;
-  overflow-wrap: break-word; }
-.id { flex: none; width: 9ch; min-height: 24px; padding: 0 4px; font: 12px ui-monospace, monospace;
-  color: var(--muted); background: none; border: 1px solid transparent; border-radius: 4px;
-  cursor: copy; text-align: center; }
-.id:hover { border-color: var(--line); }
-/* a shape and a word, no box: the slot is as wide as the longest word, but an
-   empty slot doesn't show, and the shape tells the states apart without color */
-.badge { flex: none; width: 8.5em; display: flex; align-items: center; gap: 5px;
-  font-size: 12px; line-height: 20px; }
-.badge svg { flex: none; width: 12px; height: 12px; }
-.playing { color: var(--ok); } .stalled { color: var(--bad); }
-.starting, .buffering, .closed { color: var(--muted); }
-:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.sr { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden;
-  clip-path: inset(50%); white-space: nowrap; }  /* for screen readers only */
-.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
-  gap: 6px 12px; margin: 10px 0 6px; }
-.fact span { display: block; font-size: 11px; color: var(--muted); }
-.fact b { display: block; font-weight: 600; white-space: nowrap; }
-/* a closed channel's last figures (not when it opened and closed) */
-.facts.old .fact:nth-child(n+3) b { color: var(--old); font-weight: 400; }
-.line { min-height: 2.9em; color: var(--muted); overflow-wrap: break-word; }
-.line.bad { color: var(--bad); }
-h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 8px 0 2px; }
-.empty { font-size: 12px; color: var(--muted); padding: 4px 0; }
-.earlier { font: inherit; font-size: 12px; color: var(--muted); background: none;
-  border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
-.earlier:hover { color: var(--fg); }
-/* fixed widths (set by colWidths): what a cell says (a peer leaving, a figure
-   growing a digit) never moves the columns; several tags wrap */
-.peers { max-height: 20em; overflow-y: auto; }
-table { border-collapse: separate; border-spacing: 0; font-size: 12px; line-height: 18px;
-  width: 100%; table-layout: fixed; }
-th { color: var(--muted); font-weight: 500; text-align: left; position: sticky; top: 0;
-  background: var(--card); z-index: 1; border-bottom: 1px solid var(--line); }
-th.addr { font-family: inherit; }
-/* top, not baseline: a baseline-aligned inline-grid (.both) pokes 1 px below the
-   last row, and that pixel is enough for a scrollbar on .peers */
-td, th { padding: 3px 8px 3px 0; vertical-align: top; }
-tbody tr:not(:first-child) td { border-top: 1px solid var(--line); }
-tr.gone { opacity: .5; }
-.num { text-align: right; white-space: nowrap; }
-.both { display: inline-grid; }
-.both > * { grid-area: 1 / 1; }
-.both > .off { visibility: hidden; }
-.num .both { justify-items: end; }
-.addr { font-family: ui-monospace, monospace; overflow-wrap: break-word; }
-/* narrow screens: each peer becomes a small block, figures labelled in a grid */
-@media (max-width: 960px) {
-  table, tbody, tr, td { display: block; }
-  thead { display: none; }
-  tr { display: grid; grid-template-columns: repeat(3, 1fr); gap: 2px 8px;
-    padding: 6px 0; border-top: 1px solid var(--line); }
-  td { border: none; padding: 0; }
-  td.addr, td.tags { grid-column: 1 / -1; }
-  td.tags:has(.both > :not(.off):empty) { display: none; }
-  td.num { text-align: left; }
-  td.num::before { content: attr(data-label); display: block; font-size: 11px;
-    color: var(--muted); }
-}
-.events { height: 16em; overflow-y: auto; scrollbar-gutter: stable; border: 1px solid var(--line);
-  border-radius: 6px; padding: 0 8px; }
-ul { list-style: none; padding: 0; margin: 0; font-size: 12px; }
-li { padding: 2px 0; border-top: 1px solid var(--line); overflow-wrap: break-word; }
-li:first-child { border-top: none; }
-time { color: var(--muted); font-family: ui-monospace, monospace; margin-right: 6px; }
-.WARNING { color: var(--warn); } .ERROR, .CRITICAL { color: var(--bad); }
-.notice { background: var(--card); border: 1px solid var(--warn); border-radius: 8px;
-  padding: 8px 12px; margin-bottom: 16px; font-size: 12px; color: var(--warn); }
-.notice h3 { margin: 0 0 4px; color: var(--warn); }
-.notice li { border-top-color: color-mix(in srgb, var(--warn) 25%, transparent); }
-[hidden] { display: none !important; }
-</style>
-</head>
-<body>
-<main>
-<header><h1>aceclient</h1><span class="announced" id="announced"></span>
-<span class="updated" id="updated" hidden></span>
-<button class="lang" id="lang" type="button"></button>
-<button class="theme" id="theme" type="button"></button></header>
-<div id="warnings" class="notice" hidden></div>
-<div id="channels"><p class="empty"></p></div>
-</main>
-<script>
 const MAX_EVENTS = 200;
-const el = (tag, cls, text) => {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  if (text !== undefined) e.textContent = text;
-  return e;
-};
-const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
-const setClass = (node, cls) => { if (node.className !== cls) node.className = cls; };
-const setAttr = (node, k, v) => { if (node.getAttribute(k) !== v) node.setAttribute(k, v); };
-
-// every text the page writes itself; what comes from aceclient (stall causes,
-// why a channel ended, its log lines) stays in English, like its log
-const TEXT = {
+// this page's own texts, over the shared ones (base.js)
+addText({
   en: {
-    loading: "loading...", copied: "copied",
     copyId: id => "copy the content id: " + id, copyIdLabel: id => id.slice(0, 8) + ": copy the whole content id",
-    copyIh: id => "copy the infohash: " + id, copyIhLabel: id => id.slice(0, 8) + ": copy the whole infohash",
     playing: "playing", stalled: "stalled", starting: "starting", buffering: "buffering",
     closed: "closed", opened: "opened", viewers: "viewers", behind: "behind live",
     down: "down", up: "up", gotTotal: "received", sentTotal: "sent", pace: "pace", declared: "declared pace", peers: "peers",
@@ -188,24 +13,15 @@ const TEXT = {
     emitter: "emitter", support: "support", bootstrap: "bootstrap",
     incoming: "incoming", choked: "choked", lagging: "time shift",
     downCol: "down KB/s", upCol: "up KB/s", got: "got MB", sent: "sent MB", pieces: "pieces",
-    pending: "pending", events: "events", eventsOf: n => "events of " + n,
+    pending: "pending", kind: "kind", events: "events", eventsOf: n => "events of " + n,
     noneYet: "none yet", noChannels: "no channels open",
     hideEarlier: "hide the channels closed before this page was loaded",
     showEarlier: n => "show " + n + " channel" + (n > 1 ? "s" : "") +
       " closed before this page was loaded",
     open: n => n + " open", stalledN: n => n + " stalled",
-    noAnswer: t => "no answer since " + t,
-    announced: a => "announced " + (a || DASH),
-    unreachable: "can't reach aceclient",
-    system: "system", light: "light", dark: "dark",
-    theme: n => "theme: " + n + " (click to change)", themeLabel: n => "theme: " + n + ", change",
-    langTitle: "language: English (click for Spanish)", langLabel: "EN: language English, change to Spanish", kind: "kind",
-    configWarn: "configuration",
   },
   es: {
-    loading: "cargando...", copied: "copiado",
     copyId: id => "copiar el content id: " + id, copyIdLabel: id => id.slice(0, 8) + ": copiar el content id entero",
-    copyIh: id => "copiar el infohash: " + id, copyIhLabel: id => id.slice(0, 8) + ": copiar el infohash entero",
     playing: "reproduciendo", stalled: "parado", starting: "abriendo", buffering: "cargando",
     closed: "cerrado", opened: "abierto", viewers: "espectadores", behind: "retraso",
     down: "bajada", up: "subida", gotTotal: "recibido", sentTotal: "enviado", pace: "ritmo", declared: "ritmo declarado", peers: "peers",
@@ -216,28 +32,15 @@ const TEXT = {
     emitter: "emisor", support: "soporte", bootstrap: "arranque",
     incoming: "entrante", choked: "choked", lagging: "atrasado",
     downCol: "bajada KB/s", upCol: "subida KB/s", got: "recibido MB", sent: "enviado MB", pieces: "piezas",
-    pending: "pendientes", events: "eventos", eventsOf: n => "eventos de " + n,
+    pending: "pendientes", kind: "tipo", events: "eventos", eventsOf: n => "eventos de " + n,
     noneYet: "ninguno todavía", noChannels: "ningún canal abierto",
     hideEarlier: "ocultar los canales cerrados antes de cargar la página",
     showEarlier: n => "mostrar " + (n > 1 ? "los " + n + " canales cerrados" : "el canal cerrado") +
       " antes de cargar la página",
     open: n => n + (n === 1 ? " abierto" : " abiertos"),
     stalledN: n => n + (n === 1 ? " parado" : " parados"),
-    noAnswer: t => "sin respuesta desde " + t,
-    announced: a => "anunciado " + (a || DASH),
-    unreachable: "aceclient no responde",
-    system: "sistema", light: "claro", dark: "oscuro",
-    theme: n => "tema: " + n + " (pulsa para cambiarlo)", themeLabel: n => "tema: " + n + ", cambiar",
-    langTitle: "idioma: español (pulsa para inglés)", langLabel: "ES: idioma español, cambiar a inglés", kind: "tipo",
-    configWarn: "configuración",
   },
-};
-const LANGS = Object.keys(TEXT);
-const In = l => (key, ...args) => {
-  const v = TEXT[l][key];
-  return typeof v === "function" ? v(...args) : v;
-};
-const T = (...a) => In(lang)(...a);
+});
 
 // each state's shape, in its color (currentColor), 12x12
 const SHAPE = {
@@ -247,29 +50,6 @@ const SHAPE = {
   buffering: '<circle cx="6" cy="6" r="4.75" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6 6V1.25A4.75 4.75 0 0 1 10.75 6z" fill="currentColor"/>',
   closed: '<path d="M2 2h8v8H2z" fill="currentColor"/>',
 };
-const pad = n => String(n).padStart(2, "0");
-const clock = s => {  // always HH:MM:SS: a 12-hour clock changes width
-  const d = new Date(s * 1000);
-  return pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds());
-};
-const DASH = "–";
-// a time span for people: 40 s, 12 min, 23 h, 3 d (DASH if unknown)
-function ago(secs) {
-  if (secs == null) return DASH;
-  for (const [size, name] of [[86400, "d"], [3600, "h"], [60, "min"]])
-    if (secs >= size) return fmt(secs / size, 0) + " " + name;
-  return fmt(Math.max(0, secs), 0) + " s";
-}
-// a point for decimals and a thin space between thousands (as the SI does): read
-// the same in any language, which a comma for either would not be
-const fmt = (v, digits) => {
-  if (v == null) return DASH;
-  const [whole, frac] = Math.abs(v).toFixed(digits).split(".");
-  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, "\u202f");
-  return (v < 0 ? "-" : "") + grouped + (frac ? "." + frac : "");
-};
-const unit = (v, digits, u) => v == null ? DASH : fmt(v, digits) + " " + u;
-const kb = b => b == null ? null : b / 1000;
 
 function peerTags(p, t) {
   if (p.gone != null) return t("left", ago(p.gone));
@@ -303,74 +83,13 @@ const PEER_COLS = [
 // whichever is wider, and gets that share of the table's width (as an automatic
 // layout would, but never changing). Rarer, wider values wrap (an IPv6 address,
 // several tags) or spill over, rather than move every column
-let colWidthsDone;
-function colWidths() {
-  if (colWidthsDone) return colWidthsDone;
-  const t = el("table"), r = el("tr"), th = el("th"), td = el("td");
-  t.style.cssText = "position: absolute; visibility: hidden; table-layout: auto; width: auto";
-  r.append(th, td);
-  t.append(r);
-  document.body.append(t);
-  const wide = (cell, cls, text) => {
-    const s = el("span", cls, text), css = getComputedStyle(cell);
-    s.style.whiteSpace = "nowrap";
-    cell.append(s);
-    const w = s.getBoundingClientRect().width;
-    s.remove();
-    return w + parseFloat(css.paddingLeft) + parseFloat(css.paddingRight);
-  };
-  const need = PEER_COLS.map(([hKey, cls, widest]) => Math.ceil(Math.max(...LANGS.flatMap(l => {
-    const fn = In(l);
-    const items = [hKey ? fn(hKey) : "", ...widest(fn)];
-    return items.map((text, j) => j ? wide(td, cls, text) : wide(th, "", text));
-  }))));
-  t.remove();
-  const sum = need.reduce((a, w) => a + w, 0);
-  colWidthsDone = need.map(w => w / sum * 100);
-  return colWidthsDone;
-}
-
-// a text in every language, stacked in one place and only the current one
-// shown: as wide as the longest, so switching language moves nothing
-function makeBoth(textFn) {
-  const s = el("span", "both");
-  const spans = {};
-  for (const l of LANGS) {
-    const x = el("span", l === lang ? "" : "off", textFn ? textFn(In(l)) : "");
-    if (l !== lang) x.setAttribute("aria-hidden", "true");
-    spans[l] = x;
-    s.append(x);
+let peerWidthsDone;
+function peerWidths() {
+  if (!peerWidthsDone) {
+    const need = colWidths(PEER_COLS), sum = need.reduce((a, w) => a + w, 0);
+    peerWidthsDone = need.map(w => w / sum * 100);
   }
-  return {el: s, spans};
-}
-function syncBothLang(both) {
-  for (const l of LANGS) {
-    const on = l === lang;
-    setClass(both.spans[l], on ? "" : "off");
-    if (on) both.spans[l].removeAttribute("aria-hidden");
-    else setAttr(both.spans[l], "aria-hidden", "true");
-  }
-}
-
-function copy(text, button) {
-  // navigator.clipboard only works over https or on localhost; this page is
-  // usually opened over plain http on the LAN, where execCommand still does
-  const done = () => {
-    button.textContent = T("copied");
-    clearTimeout(button._copyTimer);
-    button._copyTimer = setTimeout(() => { button.textContent = text.slice(0, 8); }, 1200);
-  };
-  if (navigator.clipboard && window.isSecureContext) {
-    navigator.clipboard.writeText(text).then(done);
-    return;
-  }
-  const area = el("textarea");
-  area.value = text;
-  area.style.position = "fixed"; area.style.opacity = "0";
-  document.body.append(area);
-  area.select();
-  if (document.execCommand("copy")) done();
-  area.remove();
+  return peerWidthsDone;
 }
 
 // persistent peer table row: mutated in place so refreshes never rebuild the table
@@ -385,8 +104,7 @@ class PeerRow {
       return td;
     });
     setText(this.tds[0], addr);
-    this.tagsBoth = makeBoth(null);
-    this.tds[1].append(this.tagsBoth.el);
+    this.tagsBoth = makeBoth(this.tds[1]);
     this.tagsKey = null;
   }
 
@@ -399,7 +117,7 @@ class PeerRow {
         (p.incoming ? 8 : 0) | (p.choked ? 16 : 0) | (p.lagging ? 32 : 0);
     if (tagsKey !== this.tagsKey) {
       this.tagsKey = tagsKey;
-      for (const l of LANGS) setText(this.tagsBoth.spans[l], peerTags(p, In(l)));
+      LANGS.forEach((l, i) => setText(this.tagsBoth.children[i], peerTags(p, In(l))));
     }
     setText(this.tds[2], isGone ? DASH : fmt(kb(p.rate), 0));
     setText(this.tds[3], isGone ? DASH : fmt(kb(p.up), 0));
@@ -414,7 +132,6 @@ class PeerRow {
     PEER_COLS.forEach(([hKey], i) => {
       if (hKey) this.tds[i].dataset.label = T(hKey);
     });
-    syncBothLang(this.tagsBoth);
   }
 }
 
@@ -470,14 +187,7 @@ class CardView {
 
     this.body = el("div", "body");
     this.factsEl = el("div", "facts");
-    this.facts = FACT_KEYS.map(key => {
-      const f = el("div", "fact");
-      const labelEl = el("span", "", T(key));
-      const valueEl = el("b", "", DASH);
-      f.append(labelEl, valueEl);
-      this.factsEl.append(f);
-      return {key, labelEl, valueEl};
-    });
+    this.facts = makeFacts(this.factsEl, FACT_KEYS);
 
     this.lineEl = el("div", "line");
     this.peersHeading = el("h3", "", T("peers"));
@@ -486,21 +196,16 @@ class CardView {
     this.peersTable = el("table");
     this.peersTable.hidden = true;
     const thead = el("thead"), hr = el("tr");
-    const widths = colWidths();
-    this.headBoths = [];
+    const widths = peerWidths();
     PEER_COLS.forEach(([hKey, cls], i) => {
       const th = el("th", cls === "tags" ? "" : cls);
       th.style.width = widths[i] + "%";
       th.scope = "col";
-      const b = makeBoth(t => hKey ? t(hKey) : "");
-      this.headBoths.push(b);
-      th.append(b.el);
+      makeBoth(th, hKey);
       // the tags have no heading to see (it would only take room), but one to hear
       if (cls === "tags") {
         const sr = el("span", "sr");
-        const sb = makeBoth(t => t("kind"));
-        this.headBoths.push(sb);
-        sr.append(sb.el);
+        makeBoth(sr, "kind");
         th.append(sr);
       }
       hr.append(th);
@@ -569,8 +274,7 @@ class CardView {
     // header: name, id buttons, state badge, fold
     if (c.name !== this.rawName) {
       this.rawName = c.name;
-      // a hyphen is a place to break a line: keep arrows like "-->" whole
-      setText(this.titleEl, c.name.replace(/-(?=[->])/g, "-\u2060"));
+      setText(this.titleEl, wholeArrows(c.name));
       setAttr(this.eventsEl, "aria-label", T("eventsOf", c.name));
     }
     const ids = c.ids || [c.id];
@@ -585,7 +289,7 @@ class CardView {
         b._kind = cid === c.infohash ? "copyIh" : "copyId";
         b.title = T(b._kind, cid);
         b.setAttribute("aria-label", T(b._kind + "Label", cid));
-        b.onclick = e => { e.stopPropagation(); copy(cid, b); };
+        b.onclick = e => { e.stopPropagation(); copyText(cid, b, cid.slice(0, 8)); };
         this.head.insertBefore(b, this.badge);
         return b;
       });
@@ -743,6 +447,7 @@ class CardView {
   }
 
   setLang() {
+    syncBothLang(this.el);  // it may be out of the page (closed before it was loaded)
     for (const b of this.idButtons) {
       b.title = T(b._kind, b._cid);
       b.setAttribute("aria-label", T(b._kind + "Label", b._cid));
@@ -752,7 +457,6 @@ class CardView {
     this.renderLine();
     setText(this.peersHeading, T("peers"));
     setText(this.peersEmpty, this.closed ? DASH : T("noPeer"));
-    for (const b of this.headBoths) syncBothLang(b);
     for (const row of this.peerRows.values()) row.setLang();
     setText(this.eventsHeading, T("events"));
     setText(this.eventsEmpty, T("noneYet"));
@@ -765,40 +469,12 @@ class CardView {
   }
 }
 
-// the theme button: system, light, dark; remembered in this browser if it can
-const THEMES = ["system", "light", "dark"];
-const ICON = {  // 24x24 strokes: half-filled circle, sun, moon
-  system: '<circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18z" fill="currentColor"/>',
-  light: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/>',
-  dark: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
-};
-function theme(name) {
-  if (name === "system") delete document.documentElement.dataset.theme;
-  else document.documentElement.dataset.theme = name;
-  const b = document.getElementById("theme");
-  b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" ' +
-    'stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + ICON[name] + "</svg>";
-  b.title = T("theme", T(name));
-  b.setAttribute("aria-label", T("themeLabel", T(name)));
-  try { localStorage.setItem("theme", name); } catch (e) {}
-}
-document.getElementById("theme").onclick = () => {
-  const now = document.documentElement.dataset.theme || "system";
-  theme(THEMES[(THEMES.indexOf(now) + 1) % THEMES.length]);
-};
-
 // persistent page-level elements
-const root = document.getElementById("channels");
+const root = $("channels");
 const emptyEl = root.querySelector(".empty");
 const earlierBtn = el("button", "earlier");
 earlierBtn.type = "button";
 earlierBtn.onclick = () => { earlier = !earlier; syncChannelList(); };
-
-const warnBox = document.getElementById("warnings");
-const warnTitle = el("h3", "", T("configWarn"));
-const warnUl = el("ul");
-warnBox.append(warnTitle, warnUl);
-let lastWarnKey = "";
 
 const cards = new Map();  // content id -> CardView
 let channelOrder = [];    // content ids, in the order they are shown
@@ -806,10 +482,6 @@ let channelOrder = [];    // content ids, in the order they are shown
 // for (aceclient's clock: the page's may differ)
 let since = null, earlier = false, shown = null;
 let openCount = 0, stalledCount = 0, oldCount = 0;
-let announcedAddr = null;
-const announcedEl = document.getElementById("announced");
-const updatedEl = document.getElementById("updated");
-const renderAnnounced = () => setText(announcedEl, T("announced", announcedAddr));
 
 function updateTitle() {
   if (!shown) return;
@@ -842,52 +514,10 @@ function syncChannelList() {
   if (moved) for (const cv of cards.values()) cv.place();
 }
 
-// the language button: English and Spanish; remembered like the theme
-function language() {
-  document.documentElement.lang = lang;
-  const b = document.getElementById("lang");
-  b.textContent = lang.toUpperCase();
-  b.title = T("langTitle");
-  b.setAttribute("aria-label", T("langLabel"));
-}
-document.getElementById("lang").onclick = () => {
-  lang = lang === "en" ? "es" : "en";
-  try { localStorage.setItem("lang", lang); } catch (e) {}
-  language();
-  theme(document.documentElement.dataset.theme || "system");
-  setText(warnTitle, T("configWarn"));
-  renderAnnounced();
-  if (shown) {
-    for (const cv of cards.values()) cv.setLang();
-    syncChannelList();
-    updateTitle();
-  } else {
-    setText(emptyEl, T("loading"));
-  }
-  if (!updatedEl.hidden) stamp();
-};
-language();
-renderAnnounced();
-setText(emptyEl, T("loading"));
-let saved = "system";
-try { saved = localStorage.getItem("theme") || "system"; } catch (e) {}
-theme(THEMES.includes(saved) ? saved : "system");
-
-let last = 0;  // when the last answer came
 function render(s) {
   if (since === null) since = s.now;
   serverNow = s.now;
   goneFor = s.gone_for;
-  announcedAddr = s.announced || null;
-  renderAnnounced();
-
-  const warns = s.warnings || [];
-  const warnKey = warns.join("\0");
-  if (warnKey !== lastWarnKey) {
-    lastWarnKey = warnKey;
-    warnBox.hidden = !warns.length;
-    warnUl.replaceChildren(...warns.map(w => el("li", "", w)));
-  }
 
   const allIds = new Set();
   channelOrder = [];
@@ -927,43 +557,18 @@ function render(s) {
   updateTitle();
 }
 
-function stamp() {
-  setText(updatedEl, last ? T("noAnswer", clock(last)) : T("unreachable"));
-}
+initShell({onLang: () => {
+  if (!shown) return setText(emptyEl, T("loading"));
+  for (const cv of cards.values()) cv.setLang();
+  syncChannelList();
+  updateTitle();
+}});
+setText(emptyEl, T("loading"));
 
-// in a tab nobody is looking at: only so its title still says what is stalled
-const HIDDEN_REFRESH = 15;
-let timer = null, inFlight = false;
 let boot = null, seq = null;  // the last answer's: the next one brings what came after
-
-async function refresh() {
-  if (inFlight) return;
-  inFlight = true;
-  clearTimeout(timer);
-  let wait = 5;
-  try {
-    const r = await fetch("status.json" + (boot ? `?after=${seq}&boot=${boot}` : ""),
-      {cache: "no-store"});
-    const s = await r.json();
-    wait = s.refresh;
-    last = Date.now() / 1000;
-    render(s);
-    ({boot, seq} = s);
-    updatedEl.hidden = true;
-    setText(updatedEl, "");
-  } catch (e) {
-    // keep what was shown, and say it may be out of date
-    boot = null;
-    updatedEl.hidden = false;
-    stamp();
-  } finally {
-    inFlight = false;
-  }
-  timer = setTimeout(refresh, (document.hidden ? Math.max(wait, HIDDEN_REFRESH) : wait) * 1000);
-}
-
-document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-refresh();
-</script>
-</body>
-</html>
+poll({
+  url: () => "status.json" + (boot ? `?after=${seq}&boot=${boot}` : ""),
+  render: s => { render(s); ({boot, seq} = s); },
+  failed: () => { boot = null; },
+  hidden: 15,  // only so its title still says what is stalled
+});

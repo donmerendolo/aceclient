@@ -307,6 +307,11 @@ def totals():
     return load().totals() | {"top_up_rate": top_up_rate()}
 
 
+def channels():
+    """The stats of each channel, copies."""
+    return [{"infohash": ih, **c} for ih, c in load().channels.items()]
+
+
 def channel(infohash_hex):
     """A channel's stats, or None if it was never opened."""
     c = load().channels.get(infohash_hex)

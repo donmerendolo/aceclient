@@ -1,0 +1,91 @@
+/* What /status and /stats share. Nothing moves when the figures change: fixed
+   slots shown even when empty, tabular figures right-aligned in a constant
+   format, units in the headings, rows in a stable order. Texts wrap instead of
+   being cut (no hover on a phone to read the rest). */
+:root { color-scheme: light; --bg: #d8dbe0; --fg: #111111; --muted: #575b61;
+  --old: #6c7178; --card: #ffffff; --line: #d0d4da; --ok: #1a7f37; --warn: #8f5300;
+  --bad: #c62828; --focus: #2563eb; }
+/* the theme: the system's unless the button picked one (data-theme) */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { color-scheme: dark; --bg: #161616; --fg: #e8e8e8;
+    --muted: #a3a3a3; --old: #a3a3a3; --card: #202020; --line: #353535; --ok: #4cc26b;
+    --warn: #e3a33a; --bad: #ef6b6b; --focus: #7aa7ff; }
+}
+:root[data-theme="dark"] { color-scheme: dark; --bg: #161616; --fg: #e8e8e8;
+  --muted: #a3a3a3; --old: #a3a3a3; --card: #202020; --line: #353535; --ok: #4cc26b;
+  --warn: #e3a33a; --bad: #ef6b6b; --focus: #7aa7ff; }
+* { box-sizing: border-box; }
+/* room for the scrollbar always: its appearing must not move the page */
+html { scrollbar-gutter: stable; }
+body { margin: 0; background: var(--bg); color: var(--fg);
+  font: 14px/1.45 system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+main { max-width: 1000px; margin: 0 auto; padding: 16px; }
+header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
+h1 { flex: none; font-size: 18px; margin: 0; }
+.nav { display: flex; align-items: center; gap: 4px; margin-right: auto; }
+.nav a { padding: 3px 9px; border-radius: 6px; font-size: 13px; font-weight: 500;
+  color: var(--muted); text-decoration: none; border: 1px solid transparent; }
+.nav a:hover { color: var(--fg); }
+.nav a[aria-current="page"] { color: var(--fg); background: var(--card);
+  border-color: var(--line); }
+.nav .both { justify-items: center; }
+.announced { font-size: 12px; color: var(--muted); }
+.updated { font-size: 12px; color: var(--bad); }
+.theme, .lang { flex: none; width: 28px; height: 28px; padding: 0; display: grid;
+  place-items: center; color: var(--muted); background: none;
+  border: 1px solid var(--line); border-radius: 6px; cursor: pointer; }
+.theme:hover, .lang:hover { color: var(--fg); }
+.lang { font: 600 11px system-ui, sans-serif; }
+.theme svg { width: 16px; height: 16px; }
+@media (max-width: 640px) {
+  header { flex-wrap: wrap; row-gap: 6px; }
+  .announced { order: 10; flex-basis: 100%; }
+}
+@media (max-width: 380px) {  /* the buttons still fit in the first line */
+  header { column-gap: 6px; }
+  h1 { font-size: 16px; }
+  .nav { gap: 0; }
+  .nav a { padding: 3px 5px; }
+}
+section { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
+  margin-bottom: 20px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(6rem, 1fr));
+  gap: 6px 12px; margin: 10px 0 6px; }
+.fact span { display: block; font-size: 11px; color: var(--muted); }
+.fact b { display: block; font-weight: 600; white-space: nowrap; }
+.id { flex: none; width: 9ch; min-height: 24px; padding: 0 4px; font: 12px ui-monospace, monospace;
+  color: var(--muted); background: none; border: 1px solid transparent; border-radius: 4px;
+  cursor: copy; text-align: center; }
+.id:hover { border-color: var(--line); }
+.earlier { font: inherit; font-size: 12px; color: var(--muted); background: none;
+  border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+.earlier:hover { color: var(--fg); }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.sr { position: absolute; top: 0; left: 0; width: 1px; height: 1px; overflow: hidden;
+  clip-path: inset(50%); white-space: nowrap; }  /* for screen readers only */
+.empty { font-size: 12px; color: var(--muted); padding: 4px 0; }
+h3 { font-size: 12px; font-weight: 500; color: var(--muted); margin: 8px 0 2px; }
+ul { list-style: none; padding: 0; margin: 0; font-size: 12px; }
+li { padding: 2px 0; border-top: 1px solid var(--line); overflow-wrap: break-word; }
+li:first-child { border-top: none; }
+/* fixed widths (set by colWidths): what a cell says (a peer leaving, a figure
+   growing a digit) never moves the columns */
+table { border-collapse: separate; border-spacing: 0; font-size: 12px; line-height: 18px;
+  width: 100%; table-layout: fixed; }
+th { color: var(--muted); font-weight: 500; text-align: left; position: sticky; top: 0;
+  background: var(--card); z-index: 1; border-bottom: 1px solid var(--line); }
+/* top, not baseline: a baseline-aligned inline-grid (.both) pokes 1 px below the
+   last row, and that pixel is enough for a scrollbar on .peers */
+td, th { padding: 3px 8px 3px 0; vertical-align: top; }
+tbody tr:not(:first-child) td { border-top: 1px solid var(--line); }
+.num { text-align: right; white-space: nowrap; }
+/* a text in every language, one over the other: see makeBoth */
+.both { display: inline-grid; }
+.both > * { grid-area: 1 / 1; }
+.both > .off { visibility: hidden; }
+.num .both { justify-items: end; }
+.notice { background: var(--card); border: 1px solid var(--warn); border-radius: 8px;
+  padding: 8px 12px; margin-bottom: 16px; font-size: 12px; color: var(--warn); }
+.notice h3 { margin: 0 0 4px; color: var(--warn); }
+.notice li { border-top-color: color-mix(in srgb, var(--warn) 25%, transparent); }
+[hidden] { display: none !important; }
