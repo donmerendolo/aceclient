@@ -500,8 +500,11 @@ class Swarm:
         age = time.time() - made if made is not None else None
         old = age is not None and age > cfg.stream.max_age
         why = []
-        if self.phase is Phase.BUFFERING and not self.live(peers):
-            why.append(f"only peers in time shift ({len(peers)})")
+        if self.phase is Phase.BUFFERING:
+            if peers and not self.live(peers):
+                why.append(f"only peers in time shift ({len(peers)})")
+            elif not peers and self.startup is not None and not self.startup.live:
+                why.append("only peers in time shift, gone since")
         if why or old:
             if age is not None:
                 why.append(f"video made {ago(age)} ago")
@@ -824,10 +827,25 @@ class Swarm:
         self.pieces.next, self.progress_at = target, now
         self.jumped = True
 
+    def _schedule_peerless(self, now):
+        """No peer with pieces: play what is already here, and count the stall."""
+        if self.pieces.next is None:
+            return
+        secs = self.pace.secs()
+        self._emit_ready([], self.newest, now)
+        last = max(self.pieces.done, default=-1)
+        # not before the first piece went out: it would open at the live-edge
+        # probe, with no cushion, instead of waiting for a peer to come back
+        if self.startup is None and last > self.pieces.next:
+            self._recover_stall([], last, 0, secs, now)
+            self._emit_ready([], self.newest, now)
+        self.stalls.watch([], self.newest, now, secs)
+
     def schedule(self):
         now = time.monotonic()
         peers = [p for p in self.connected.values() if p.writer and p.have]
         if not peers:
+            self._schedule_peerless(now)
             return
         if self.startup is not None and not self.startup.live and self.live(peers):
             log.warning(

@@ -196,6 +196,91 @@ def test_a_piece_is_asked_for_when_a_long_choke_ends_not_skipped(monkeypatch):
     assert s.pieces.next == s.newest - int(cfg.stream.start_behind)
 
 
+def test_losing_every_peer_plays_what_is_here_and_is_a_stall(monkeypatch, caplog):
+    tick = ticking(monkeypatch)
+    s, p, out = playing_swarm(range(1000, 1100))
+    s.stalls.edge_gaps.extend([1.0] * 30)  # its rhythm is known: 3 s is a stall
+    gone, data = s.pieces.next + 1, b"v" * T.content_len
+    s.pieces.done.update({gone - 1: data, gone + 1: data, gone + 2: data})
+    del s.connected[p.addr]
+    s.schedule()
+    assert len(out) == 2 and s.pieces.next == gone  # what is next still plays
+    for _ in range(4):
+        tick(1.0)
+        s.schedule()
+    assert s.phase is Phase.STALLED and s.stalls.totals(time.monotonic()) == (1, 4.0)
+    assert s.status(time.monotonic())["stall"]["cause"].startswith("no peers")
+    for _ in range(3):
+        tick(1.0)
+        s.schedule()
+    assert len(out) == 4 and s.pieces.next == gone + 3  # the missing one, skipped
+    assert s.phase is Phase.PLAYING
+    assert f"at piece {gone}, going on from piece {gone + 1}. Cause: no peers" in (
+        caplog.text
+    )
+    for _ in range(4):
+        tick(1.0)
+        s.schedule()
+    assert s.phase is Phase.STALLED
+    assert s.stalls.totals(time.monotonic()) == (2, 11.0)
+
+
+def test_a_channel_dead_for_lack_of_peers_says_so(monkeypatch):
+    s, p, _ = playing_swarm(range(1000, 1100))
+    s.peers.known.clear()
+    monkeypatch.setattr(s.peers, "spawn", lambda coro: coro.close())
+    monkeypatch.setattr(s.peers, "dial", lambda now: None)
+    del s.connected[p.addr]
+    clock = [time.monotonic()]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+
+    async def sleep(secs):
+        clock[0] += secs
+
+    monkeypatch.setattr(swarm.asyncio, "sleep", sleep)
+    with pytest.raises(swarm.ChannelDead, match=r"no video for 60s.*Cause: no peers"):
+        swarm.asyncio.run(s.loop())
+
+
+def test_a_stall_over_between_two_ticks_leaves_the_channel_playing(monkeypatch):
+    tick = ticking(monkeypatch)
+    s, _, _ = playing_swarm(range(1000, 1100))
+    s.stalls.edge_gaps.extend([1.0] * 30)
+    tick(2.9)
+    s.schedule()
+    assert s.phase is Phase.PLAYING
+    tick(0.5)
+    s.pieces.done[s.pieces.next] = b"v" * T.content_len
+    s.schedule()
+    assert s.phase is Phase.PLAYING
+    assert s.stalls.totals(time.monotonic()) == (1, pytest.approx(3.4))
+
+
+def test_losing_every_peer_while_opening_keeps_the_start(monkeypatch):
+    tick = ticking(monkeypatch)
+    s, p, out = _calibrating_swarm(1.0, range(1000, 1100))
+    s.schedule()
+    start, probe = s.pieces.next, s.startup.probe
+    _deliver(s, probe, _video_piece(probe * 1.0, 1.0))
+    del s.connected[p.addr]
+    for _ in range(int(swarm.STALL_SKIP) + 3):
+        tick(1.0)
+        s.schedule()
+    # not opened at the live-edge probe, with no cushion
+    assert not out and s.pieces.next == start and s.held is None
+
+
+@pytest.mark.parametrize("lag", [0, 86400])
+def test_the_start_plays_without_peers_unless_they_were_in_time_shift(lag):
+    s, (p,) = swarm_with(range(1000, 1100), lag=lag)
+    s.schedule()
+    s.pieces.done[s.pieces.next] = b"v" * T.content_len
+    del s.connected[p.addr]
+    s.schedule()
+    assert bool(s.written) is (lag == 0)
+    assert s.held == ("only peers in time shift, gone since" if lag else None)
+
+
 def swarm_with(*peers_have, lag=0):
     """A swarm (1 s per piece) and peers with these pieces, `lag` pieces behind
     the newest one by their own MYINFO (time shift if far)."""

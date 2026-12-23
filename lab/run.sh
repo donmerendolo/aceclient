@@ -157,7 +157,7 @@ scenario_freeze() {
 	start_emitter || return 1
 	aceclient 100 "$RUN/out.ts" &
 	local ac=$!
-	sleep 25
+	sleep 30  # over 20 pieces out by then: aceclient knows the rhythm
 	say "freezing the emitter for 22 s"
 	kill -STOP -- "-$EMITTER"
 	sleep 22

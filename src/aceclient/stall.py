@@ -40,11 +40,31 @@ class Stall:
     told: int = 0  # newest piece peers' MYINFO said exists, that none of them had
     lacking_since: float | None = None  # since when that is so, while it lasts
     lacking: float = 0.0  # longest time it was
+    peerless_since: float | None = None  # since when no peer had pieces, while it lasts
+    peerless: float = 0.0  # longest time none had
 
     def __post_init__(self):
         self.top_edge, self.edge_moved_at = self.edge, self.since
 
-    def update(self, peers, newest, piece, now):
+    def finish(self, now):
+        """Count what is going on up to now: nothing said it ended before."""
+        self.still = max(self.still, now - self.edge_moved_at)
+        if self.peerless_since is not None:
+            self.peerless = max(self.peerless, now - self.peerless_since)
+        if self.lacking_since is not None:
+            self.lacking = max(self.lacking, now - self.lacking_since)
+
+    def update(self, peers, newest, now):
+        """Note what the peers with pieces, maybe none, have now."""
+        # before looking at the edge: if it moves now, it stood still until now
+        self.finish(now)
+        if newest is not None and newest > self.top_edge:
+            self.top_edge, self.edge_moved_at = newest, now
+        if not peers:
+            self.peerless_since = self.peerless_since or now
+            self.lacking_since = None
+            return
+        self.peerless_since = None
         self.peers = max(self.peers, len(peers))
         self.emitter |= any(getattr(p, "is_emitter", False) for p in peers)
         told = [n for p in peers if (n := getattr(p, "newest_known", None))]
@@ -54,21 +74,18 @@ class Stall:
         if told and max(told) > max(max(p.have) for p in peers) + 2:
             self.told = max(told)
             self.lacking_since = self.lacking_since or now
-            self.lacking = max(self.lacking, now - self.lacking_since)
         else:
             self.lacking_since = None
-        if newest > self.top_edge:
-            self.top_edge, self.edge_moved_at = newest, now
-        self.still = max(self.still, now - self.edge_moved_at)
-        self.offered |= any(not p.choked and piece in p.have for p in peers)
-        self.asked |= any(piece in p.pending for p in peers)
+        # the piece the output stopped at, even once it is skipped
+        self.offered |= any(not p.choked and self.piece in p.have for p in peers)
+        self.asked |= any(self.piece in p.pending for p in peers)
 
     def cause(self, received, secs, needed, piece_secs, made_gap=None):
         """Why the output stopped, in a few words. made_gap: the longest gap, by
         the source's clock, between making the pieces around the stall."""
         moved = self.top_edge - self.edge
         rate = (received - self.received) / secs / 1e3
-        if not self.peers:
+        if not self.peers or self.peerless >= secs / 2:
             return "no peers: every peer with pieces was gone"
         # their stats say there are newer pieces, and none of them has any: not
         # the emitter. Nor frozen connections, those stats came through them.
@@ -128,35 +145,40 @@ class Stalls:
         self.t, self.pace, self.pieces = t, pace, pieces
         self.changed = changed or (lambda stalled: None)
         self.current = None  # Stall while the output is stopped
+        # what is seen since the last piece went out: the current Stall, if the
+        # pause gets that long
+        self._pending = None
         self.took = []  # durations of the stalls since the last status line
         self.total_stalls, self.total_secs = 0, 0.0  # over, since the channel opened
         self.edge_gaps = collections.deque(maxlen=60)  # seconds between edge moves
         self.emitted_at = now  # when a piece last went out (opening, before any)
         self.emitted_any = False
-        self.edge_at_emit, self.received_at_emit = None, 0
 
     def emitted(self, now, newest):
         """A piece is about to go out."""
-        if self.current:
+        if self.current is not None:
             self.end(now)
+        elif self._pending is not None and (
+            now - self._pending.since > self.threshold(self.pace.secs())
+        ):
+            # over before watch() saw it: it counts, but changed(True) was never
+            # said, so its end isn't either
+            self.current = self._pending
+            self.end(now, notify=False)
         self.emitted_at, self.emitted_any = now, True
-        self.edge_at_emit, self.received_at_emit = newest, self.pieces.received
+        waiting = self.pieces.next + 1  # for the one after this
+        edge = newest if newest is not None else self.pieces.next
+        self._pending = Stall(now, waiting, edge, self.pieces.received)
 
     def watch(self, peers, newest, now, secs):
-        """Start a stall once the output has paused too long; while it lasts,
-        note what the peers do."""
-        if not self.emitted_any:
+        """Note what the peers with pieces (maybe none) do since the last piece
+        went out, and start a stall once that is too long ago."""
+        if not self.emitted_any or self._pending is None:
             return
-        if self.current is None and now - self.emitted_at > self.threshold(secs):
-            self.current = Stall(
-                self.emitted_at,
-                self.pieces.next,
-                self.edge_at_emit,
-                self.received_at_emit,
-            )
+        self._pending.update(peers, newest, now)
+        if self.current is None and now - self._pending.since > self.threshold(secs):
+            self.current = self._pending
             self.changed(True)
-        if s := self.current:
-            s.update([p for p in peers if p.have], newest, self.pieces.next, now)
 
     def threshold(self, secs):
         """How long the output may pause before it counts as a stall: some
@@ -168,23 +190,27 @@ class Stalls:
         recording). Until the rhythm is known, only what the cushion viewers
         start with can't hide counts."""
         cushion = max(STALL_MIN, cfg.stream.start_behind)
-        if len(self.edge_gaps) < 20:
-            return cushion
         gaps = sorted(g for g in self.edge_gaps if g >= secs / 4)
+        # nor do the moves of a single burst (the opening one) tell the rhythm
+        if len(self.edge_gaps) < 20 or len(gaps) < 4:
+            return cushion
         # three in four: a long freeze now and then doesn't make it the usual
-        usual = gaps[len(gaps) * 3 // 4] if gaps else 0.0
+        usual = gaps[len(gaps) * 3 // 4]
         # but a pause longer than the cushion always counts
         return min(max(STALL_MIN, 3 * secs, 1.5 * usual), cushion)
 
     def cause(self, now):
         """Why the current stall happened, in a few words."""
         s, secs = self.current, self.pace.secs()
+        s.finish(now)
         return s.cause(
             self.pieces.received,
             now - s.since,
             self.t.content_len / secs / 1e3,
             secs,
-            self.pace.gap(s.edge, max(s.piece, s.top_edge)),
+            # from the last piece that went out: the source may have paused while
+            # making the next one, announced before it is finished
+            self.pace.gap(s.piece - 1, max(s.piece, s.top_edge)),
         )
 
     def totals(self, now):
@@ -194,12 +220,15 @@ class Stalls:
         lasting = max(0.0, now - self.current.since)
         return self.total_stalls + 1, self.total_secs + lasting
 
-    def end(self, now):
+    def end(self, now, *, notify=True):
         """The video is back: say how long it stopped, and why (this line is
-        written only now; one that never comes back ends the channel instead)."""
+        written only now; one that never comes back ends the channel instead).
+        notify: whether changed(True) was said, and so its end is due."""
         took = now - self.current.since
-        why, piece, self.current = self.cause(now), self.current.piece, None
-        self.changed(False)
+        why, piece = self.cause(now), self.current.piece
+        self.current = self._pending = None
+        if notify:
+            self.changed(False)
         self.took.append(took)
         self.total_stalls += 1
         self.total_secs += took
