@@ -384,8 +384,11 @@ class Channel:
             cid = content_id(source)
             if cid and await asyncio.to_thread(resolver.is_unknown, cid):
                 raise ChannelDead(f"content id {cid}: no server knew it lately")
+            # kept already: opening it asks the servers nothing, so it says nothing
+            # of whether they answer
+            cached = bool(cid and await asyncio.to_thread(have_transport, cid))
             wait = resolver.down_until - time.monotonic()
-            if cid and wait > 0 and not await asyncio.to_thread(have_transport, cid):
+            if cid and wait > 0 and not cached:
                 raise ResolveFailed(
                     f"content id {cid}: resolving paused for {wait:.0f}s"
                 )
@@ -399,13 +402,18 @@ class Channel:
                     asyncio.to_thread(known_paces),
                     asyncio.to_thread(stats.load),
                 )
-            except (UnknownContentId, ValueError):  # unknown, or not a live stream
+            except (UnknownContentId, ValueError) as e:  # or not a live stream
                 if cid:
+                    # "unknown" is always the servers' own answer
+                    if isinstance(e, UnknownContentId) or not cached:
+                        resolver.answered()
                     resolver.mark_unknown(cid)
                 raise
             except ResolveFailed as e:
                 resolver.outage(e)
                 raise
+            if cid and not cached:
+                resolver.answered()
         if require_listed and index is not None and t.infohash.hex() not in index:
             raise ChannelDead(f"{t.name.strip()}: not in Ace's index of live channels")
         if open_one and (chan := open_one(t.infohash)):

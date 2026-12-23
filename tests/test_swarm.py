@@ -8,7 +8,7 @@ import pytest
 from aceclient import collect, stall, swarm
 from aceclient.bencode import bdecode, bencode
 from aceclient.config import cfg
-from aceclient.peer import EXTEND, PIECE, Peer
+from aceclient.peer import CHOKE, EXTEND, PIECE, UNCHOKE, Peer
 from aceclient.swarm import HANDSHAKE_STATS, Phase, Swarm
 
 T = fake.transport()
@@ -164,6 +164,38 @@ def test_no_progress_for_long_resyncs_near_the_edge():
     assert s.pieces.next == 1099 - int(cfg.stream.start_behind)
 
 
+def ticking(monkeypatch):
+    """A clock the test moves by hand: tick(secs) moves it."""
+    clock = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+
+    def tick(secs):
+        clock[0] += secs
+
+    return tick
+
+
+def test_a_piece_is_asked_for_when_a_long_choke_ends_not_skipped(monkeypatch):
+    tick = ticking(monkeypatch)
+    s, p, _ = playing_swarm(range(1000, 1100))
+    waiting = s.pieces.next
+    p.on_message(bytes([CHOKE]))
+    for k in range(int(stall.RESYNC) + 5):  # the live edge goes on meanwhile
+        tick(1.0)
+        p.have.add(1100 + k)
+        s.schedule()
+    assert s.pieces.next == waiting and not p.pending
+    p.on_message(bytes([UNCHOKE]))
+    s.schedule()
+    assert s.pieces.next == waiting and waiting in p.pending
+    tick(stall.RESYNC - 1)  # it gets all the time any piece gets
+    s.schedule()
+    assert s.pieces.next == waiting
+    tick(2.0)  # and no more
+    s.schedule()
+    assert s.pieces.next == s.newest - int(cfg.stream.start_behind)
+
+
 def swarm_with(*peers_have, lag=0):
     """A swarm (1 s per piece) and peers with these pieces, `lag` pieces behind
     the newest one by their own MYINFO (time shift if far)."""
@@ -209,6 +241,25 @@ def test_a_live_peer_showing_up_moves_the_start_to_the_live_edge():
     s.pieces.done[s.pieces.next] = b"v" * T.content_len
     s.schedule()
     assert s.phase is Phase.PLAYING and s.held is None
+
+
+def test_starting_over_forgets_how_long_the_old_piece_was_waited_for(monkeypatch):
+    tick = ticking(monkeypatch)
+    s, (old,) = swarm_with(range(1000, 1100), lag=86400)
+    old.choked = True
+    s.schedule()
+    assert s.stall_since is not None
+    tick(swarm.STALL_SKIP + 1)
+    live = Peer(s, ("192.0.2.9", 1))
+    live.send, live.writer, live.choked = (lambda *a: None), True, False
+    start = 1299 - int(cfg.stream.start_behind)
+    live.have = set(range(1095, 1300)) - {start}  # not there yet
+    s.connected[live.addr] = live
+    s.schedule()
+    assert s.pieces.next == start  # waited for, not skipped at once
+    tick(swarm.STALL_SKIP + 1)
+    s.schedule()
+    assert s.pieces.next == start + 1
 
 
 def test_video_made_long_ago_is_not_played(monkeypatch):
@@ -640,6 +691,67 @@ def test_startup_calibration_falls_back_on_timeout_or_no_video_dts():
     assert s.phase is Phase.PLAYING and s.startup is None and len(out) == 1
 
 
+def test_startup_calibration_waits_for_a_peer_that_can_send(monkeypatch):
+    # declared 2 s/piece, real 0.6: the first start is only ~9.6 s back
+    tick = ticking(monkeypatch)
+    s, p, out = _calibrating_swarm(2.0, range(1000, 1100))
+    p.on_message(bytes([CHOKE]))
+    s.schedule()
+    assert s.pieces.next == 1084 and s.startup.started_at is None
+    for _ in range(4):  # choked for longer than PACE_WAIT
+        tick(1.0)
+        s.schedule()
+    assert s.startup.started_at is None and not s.startup.ready
+
+    p.on_message(bytes([UNCHOKE]))
+    s.schedule()
+    assert s.startup.started_at == time.monotonic()
+    probe = s.startup.probe
+    assert 1084 in p.pending
+    tick(1.0)
+    for i in (1084, probe):
+        _deliver(s, i, _video_piece(i * 0.6, 0.6))
+    s.schedule()
+    assert s.pieces.next == 1049 and not out  # 30 s back
+    _deliver(s, 1049, _video_piece(1049 * 0.6, 0.6))
+    s.schedule()
+    assert s.phase is Phase.PLAYING and s.start_piece == 1049
+
+
+def test_the_start_moves_back_when_the_first_video_comes_after_pace_wait(monkeypatch):
+    tick = ticking(monkeypatch)
+    s, _, out = _calibrating_swarm(2.0, range(1000, 1100))
+    s.schedule()
+    assert s.pieces.next == 1084
+    tick(swarm.PACE_WAIT + 0.5)  # an unchoked but slow peer: nothing came
+    s.schedule()
+    assert s.startup.ready and s.pace.piece_secs is None
+    _deliver(s, 1084, _video_piece(1084 * 0.6, 0.6))
+    s.schedule()
+    assert s.phase is Phase.BUFFERING and not out
+    assert s.pieces.next == s.start_piece == 1049  # 30 s back, not 9
+    _deliver(s, 1049, _video_piece(1049 * 0.6, 0.6))
+    s.schedule()
+    assert s.phase is Phase.PLAYING and s.start_piece == 1049
+
+
+def test_with_no_calibration_a_choked_start_still_plays(monkeypatch):
+    monkeypatch.setattr(cfg.stream, "start_behind", 0.0)  # nothing to calibrate
+    tick = ticking(monkeypatch)
+    s, p, out = _calibrating_swarm(1.0, range(1000, 1100))
+    p.on_message(bytes([CHOKE]))
+    s.schedule()
+    assert s.startup.ready and s.startup.started_at is None
+    p.on_message(bytes([UNCHOKE]))
+    s.schedule()
+    _deliver(s, s.pieces.next, b"audio-only" * 100)  # no video: no pace either
+    s.schedule()
+    assert not out
+    tick(swarm.PACE_WAIT)
+    s.schedule()
+    assert out and s.phase is Phase.PLAYING
+
+
 def test_startup_calibration_steps_past_start_piece_with_internal_jump():
     # Regression for 20261216-025714: if the candidate start piece itself
     # contains an internal backward DTS jump (cut of an emitter repeat), step
@@ -699,7 +811,7 @@ def test_stateful_swarm_invariants(monkeypatch):
     )
     from tsdata import PAT, PMT, VIDEO_PID, pes
 
-    from aceclient.peer import CHOKE, HAVE, LOST, UNCHOKE
+    from aceclient.peer import HAVE, LOST
 
     def make_ts_piece(idx, dur):
         n = max(2, round(dur / 0.04))
@@ -740,6 +852,7 @@ def test_stateful_swarm_invariants(monkeypatch):
                         is_closing=lambda: False, get_write_buffer_size=lambda: 0
                     ),
                     close=lambda: None,
+                    is_closing=lambda: False,
                 )
                 p.since, p.choked = self.now, False
                 self.s.connected[p.addr] = p

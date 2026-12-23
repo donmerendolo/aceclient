@@ -36,7 +36,9 @@ log = logging.getLogger("ace")
 LAGGING = 60.0
 LAGGING_BACK = 45.0
 EDGE_OUTLIER = 30.0  # ignore HAVE claims this many seconds beyond most peers'
-PACE_WAIT = 3.0  # seconds the first video may wait for the pace to be measured
+# seconds the first video may wait for the pace to be measured, from when a peer
+# can send us pieces (unchoked)
+PACE_WAIT = 3.0
 STALL_SKIP = 6.0  # a piece nobody has is skipped after this long
 STATUS_EVERY = 30.0  # seconds between a channel's status lines (info)
 NO_PEERS_ROUNDS = 1  # tracker rounds after which, with no peer ever, give up
@@ -168,8 +170,10 @@ class Startup:
     """State during Phase.BUFFERING (before the first piece goes out):
     calibrating the start piece with signed MPEG-TS DTS and waiting for pace."""
 
-    started_at: float  # monotonic time BUFFERING began (PACE_WAIT counts from here)
     live: bool  # True if peers at the live edge placed the start
+    # monotonic time PACE_WAIT counts from: the first unchoked peer, or piece, seen
+    # while BUFFERING; None until then, as nothing can be measured
+    started_at: float | None = None
     probe: int | None = None  # live-edge piece requested alongside next
     dts_info: dict = dataclasses.field(default_factory=dict)  # idx -> piece_duration()
     hops: int = 0  # corrective start moves so far
@@ -387,6 +391,7 @@ class Swarm:
             return
         if _valid_video(info) and self.pace.note_video(info[0]):
             self._report_first_pace()
+            self.restart_further_back()  # nothing came within PACE_WAIT
         if self.pace.note(idx, ts):
             self._report_first_pace()
             self.restart_further_back()
@@ -476,6 +481,7 @@ class Swarm:
         self.pace.reset()
         self.pieces.next = None
         self.pieces.urgent = None
+        self.stall_since = None  # it was about a piece no longer waited for
         self.jumped = self.written > 0  # the new start won't follow what went out
 
     def not_live(self, peers):
@@ -523,7 +529,7 @@ class Swarm:
                 )
                 probe = cand if cand > self.pieces.next else None
             self.startup = Startup(
-                started_at=now,
+                started_at=now if any(not p.choked for p in peers) else None,
                 live=self.live(peers),
                 probe=probe,
                 ready=ready,
@@ -567,7 +573,14 @@ class Swarm:
         """Calibrate the starting piece before emitting video, using signed
         MPEG-TS DTS durations of the candidate start piece and a live-edge probe."""
         st = self.startup
-        if st is None or st.ready:
+        if st is None:
+            return
+        # before looking at ready: _emit_ready waits for it even then
+        if st.started_at is None and (
+            any(not p.choked for p in peers) or self.pieces.done
+        ):
+            st.started_at = now
+        if st.ready:
             return
         target = cfg.stream.start_behind
         a, b = self.pieces.next, st.probe
@@ -577,7 +590,7 @@ class Swarm:
             st.probe = b = None
         oldest = min(min(p.have) for p in peers)
 
-        if now - st.started_at >= PACE_WAIT:
+        if st.started_at is not None and now - st.started_at >= PACE_WAIT:
             info_a = st.dts_info.get(a)
             info_b = st.dts_info.get(b) if b is not None else None
             rate = (
@@ -726,12 +739,12 @@ class Swarm:
             self._place_start(peers, newest, now)
 
     def _emit_ready(self, peers, newest, now):
-        # flush in-order pieces; the very first ones wait (PACE_WAIT at most from
-        # when BUFFERING began) until startup calibration lands or pace is known
+        # flush in-order pieces; the very first ones wait (PACE_WAIT at most, from
+        # Startup.started_at) until startup calibration lands or pace is known
         if (
             (st := self.startup) is not None
             and (not st.ready or self.pace.piece_secs is None)
-            and now - st.started_at < PACE_WAIT
+            and (st.started_at is None or now - st.started_at < PACE_WAIT)
         ):
             return
         while self.pieces.next in self.pieces.done:
@@ -791,7 +804,10 @@ class Swarm:
                 )
             return
         # peers claim to have it but nothing arrives: jump ahead to near the live edge
-        self.stall_since = None
+        if self.stall_since is not None:
+            # nobody could send it until now: it hasn't even been asked for, so
+            # the time to deliver it counts from here
+            self.stall_since, self.progress_at = None, now
         # counted from when the live edge last resumed: after the emitter
         # stood still, what it sends when it resumes is worth waiting for
         waited = now - max(self.progress_at, self.edge_resumed_at)
@@ -829,7 +845,9 @@ class Swarm:
         if newest > self.pieces.next:
             self._recover_stall(peers, newest, behind, secs, now)
         probe = self.startup.probe if self.startup is not None else None
-        self.pieces.request_missing(peers, newest, now, probe=probe)
+        self.pieces.request_missing(
+            peers, newest, now, probe=probe, starting=self.startup is not None
+        )
 
     async def run(self):
         swarms[self.t.infohash] = self

@@ -34,6 +34,9 @@ class FakePeer:
     def close(self):
         self.closed = True
 
+    def is_closing(self):  # as its writer
+        return self.closed
+
 
 def pieces(peers, next_piece=100):
     t = SimpleNamespace(
@@ -76,6 +79,41 @@ def test_a_peer_too_slow_again_and_again_is_hung_up_on(monkeypatch):
     for _ in range(3):
         s.too_slow(slow)
     assert slow.closed and not good.closed
+
+
+def test_many_pieces_late_at_once_count_as_slow_once():
+    # our own network cut for a while: everything asked for times out together
+    burst = range(100, 100 + schedule.KICK_SLOW + 2)
+    late, other = FakePeer("late", 900_000), FakePeer("other", 900_000)
+    s = pieces([late, other])
+    late.pending = dict.fromkeys(burst, 0.0)
+    s.request_missing([late, other], 129, now=schedule.REQUEST_TIMEOUT + 1)
+    assert late.slow == 1 and not late.closed
+
+
+def test_peers_slow_at_the_same_time_are_not_all_hung_up_on():
+    a, b = FakePeer("a", 900_000), FakePeer("b", 900_000)
+    s = pieces([a, b])
+    a.slow = b.slow = schedule.KICK_SLOW - 1
+    a.pending, b.pending = {100: 0.0}, {101: 0.0}
+    s.request_missing([a, b], 129, now=schedule.REQUEST_TIMEOUT + 1)
+    # a is still in connected, but no longer someone to download from
+    assert a.closed and not b.closed
+    s.too_slow(b)
+    assert not b.closed
+
+
+def test_a_peer_already_hung_up_on_is_not_closed_again():
+    closes = []
+    slow, good = FakePeer("slow", 1_000), FakePeer("good", 900_000)
+    slow.writer = SimpleNamespace(
+        close=lambda: closes.append(1), is_closing=lambda: bool(closes)
+    )
+    s = pieces([slow, good])
+    slow.slow = schedule.KICK_SLOW - 1
+    s.too_slow(slow)
+    s.too_slow(slow)
+    assert closes == [1]
 
 
 def test_slow_peers_get_few_chunk_requests_at_once():

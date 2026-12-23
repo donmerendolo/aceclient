@@ -164,22 +164,28 @@ class Pieces:
         secs = cfg.stream.start_behind + BACKLOG
         return min(MAX_WINDOW, max(1, math.ceil(secs / self.secs())))
 
-    def request_missing(self, peers, newest, now, *, probe=None):
+    def request_missing(self, peers, newest, now, *, probe=None, starting=False):
         """Ask peers for missing pieces in the window. `probe`: a single live-edge
         piece requested alongside `next` while calibrating startup (disables
-        full-window requests and `p.have` pruning)."""
+        full-window requests). `starting`: the start may still move back, further
+        than the window at a wrong declared pace: `p.have` is not pruned."""
         window = self.window()
         for d in (self.chunks, self.done, self.bad_copies):
             for i in [i for i in d if i < self.next]:
                 del d[i]
         for p in peers:
+            timed_out = False
             for i, t0 in list(p.pending.items()):
                 if i < self.next:
                     p.forget(i, cancel=True)
                 elif now - t0 > REQUEST_TIMEOUT:
                     p.forget(i, cancel=True)
-                    self.too_slow(p)
-            if probe is None:
+                    timed_out = True
+            # once however many timed out: they were asked for together, and a cut
+            # of our own network makes all of them late at the same time
+            if timed_out:
+                self.too_slow(p)
+            if probe is None and not starting:
                 for i in [i for i in p.have if i < self.next - window]:
                     p.have.discard(i)
         # as the official engine: each peer gets pieces in proportion to how fast
@@ -295,13 +301,23 @@ class Pieces:
         return max(URGENT_MIN, URGENT_FACTOR * usual)
 
     def too_slow(self, p):
-        """A piece timed out on it, or another peer delivered it first."""
+        """Pieces timed out on it, or another peer delivered one first."""
         p.slow += 1
         kick = KICK_SLOW
-        if not kick or p.slow < kick or p.is_emitter or not p.writer:
+        if not kick or p.slow < kick or p.is_emitter:
             return
+        if not p.writer or p.writer.is_closing():
+            return
+        # a peer hung up on stays in connected until its task ends: it doesn't
+        # count, or several slow at once would each be closed on account of the rest
         others = [
-            q for q in self.connected.values() if q is not p and q.have and not q.choked
+            q
+            for q in self.connected.values()
+            if q is not p
+            and q.have
+            and not q.choked
+            and q.writer
+            and not q.writer.is_closing()
         ]
         if others:
             log.info(

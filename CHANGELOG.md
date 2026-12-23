@@ -49,6 +49,10 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Un canal cuyo emisor se paraba podía cerrarse con `the stream has only repeated itself`, sin haberse repetido nada. Ahora se cierra con `no video for 60s`.
 - El log achacaba algunos parones a conexiones congeladas (`stale peer connections`) cuando no lo estaban: el emisor se había parado, o ninguno de nuestros peers tenía aún las piezas nuevas. Ahora dice `emitter` o `peers`, y esa causa ya no existe.
 - Con el directo parado 15 s, aceclient colgaba a los dos peers de los que más recibía para volver a conectar con ellos, por si la conexión se había quedado congelada. No sirvió ninguna de las veces grabadas, y se arriesgaba a perderlos: ya no lo hace.
+- Un corte breve de tu conexión podía hacer que aceclient colgara a todos los peers de golpe, por lentos: se retrasaban a la vez todas las piezas pedidas, y cada una contaba. Ahora cuentan como un solo retraso, y nunca cuelga por eso al último que queda con piezas.
+- Si ningún peer nos dejaba descargar durante más de 15 s, aceclient saltaba hacia delante justo cuando uno volvía a dejar, sin haberle pedido la pieza que tocaba. Ahora se la pide y le da tiempo a mandarla.
+- Un canal podía empezar con mucho menos colchón que `stream.start_behind` si, al abrirlo, los peers tardaban más de 3 s en dejarnos descargar o en mandar la primera pieza, y el bitrate que declara no era el real. Ahora el ritmo del emisor se mide igualmente, y el vídeo empieza donde toca.
+- Tras varios fallos de los servidores que resuelven los content ids, sin listas en `[playlists.sources]`, un solo fallo más bastaba para dejar de preguntarles 15 minutos, aunque entre medias hubieran contestado bien. Ahora, cuando contestan al abrir un canal, la espera vuelve a empezar desde 1 minuto.
 
 ### Cambiado
 

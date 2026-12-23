@@ -9,6 +9,7 @@ from tsdata import IDR, P_SLICE, PAT, PMT, VIDEO_PID, packet, pes_with_pts
 from aceclient import channel
 from aceclient.channel import Channel, Output
 from aceclient.swarm import ChannelDead
+from aceclient.transport import ResolveFailed, UnknownContentId
 
 
 def first_send(pieces):
@@ -199,7 +200,6 @@ def test_another_content_id_of_an_open_stream_shares_its_channel(monkeypatch):
 
 def test_an_id_no_server_knows_is_not_asked_about_again(monkeypatch, tmp_path):
     from aceclient.resolver import Resolver
-    from aceclient.transport import UnknownContentId
 
     monkeypatch.setenv("STATE_DIRECTORY", str(tmp_path))
     monkeypatch.setattr(channel, "resolver", Resolver())
@@ -215,6 +215,35 @@ def test_an_id_no_server_knows_is_not_asked_about_again(monkeypatch, tmp_path):
         with pytest.raises(error):
             asyncio.run(Channel.open("c" * 40))
     assert asked == ["c" * 40]
+
+
+@pytest.mark.parametrize(
+    ("kept", "error", "failures"),
+    [
+        (False, None, 0),
+        (False, UnknownContentId, 0),
+        (False, ValueError, 0),  # an answer too, if not a live stream
+        (True, None, 1),  # read from disk: the servers weren't asked
+        (True, ValueError, 1),
+    ],
+)
+def test_only_an_answer_from_the_servers_ends_their_outage(
+    monkeypatch, kept, error, failures
+):
+    def load(cid):
+        if error:
+            raise error(cid)
+        return SimpleNamespace(content_id=cid, infohash=b"i" * 20, name="x")
+
+    monkeypatch.setattr(channel, "load_source", load)
+    monkeypatch.setattr(channel, "live_index", lambda: None)
+    monkeypatch.setattr(channel, "have_transport", lambda cid: kept)
+    channel.resolver.outage(ResolveFailed("no answer"))
+    channel.resolver.down_until = 0.0  # the pause is over
+    open_chan = SimpleNamespace(also=lambda t: None)
+    with pytest.raises(error) if error else contextlib.nullcontext():
+        asyncio.run(Channel.open("d" * 40, False, lambda ih: open_chan))
+    assert channel.resolver.failures == failures
 
 
 def test_what_the_timeline_sees_is_kept_for_collect(monkeypatch):
