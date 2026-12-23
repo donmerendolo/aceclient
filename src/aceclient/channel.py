@@ -302,9 +302,35 @@ class Channel:
             end = f"ended: {task.exception()}"
         sw = self.record.swarm
         video = sw and sw.video_at and sw.video_at - sw.opened_at
-        collect.channel(self.t, self.record.opened, video, end)
-        self.record.close(end)
+        summary = self.summary(video, end)
+        collect.channel(self.t, self.record.opened, video, end, summary)
+        self.record.close(end, summary)
         self.out.close()
+
+    def summary(self, video, end):
+        """How this session went, as it ends: for its recording (summary.json)
+        and [collect]."""
+        sw, out, opened = self.record.swarm, self.record.out, self.record.opened
+        now, wall = time.monotonic(), time.time()
+        got, sent = (sw.pieces.received, sw.upload.uploaded) if sw else (0, 0)
+        stalls, stall_secs = sw.stalls.totals(now) if sw else (0, 0.0)
+        return {
+            "opened": opened,
+            "closed": wall,
+            "secs": round(max(0.0, now - sw.opened_at if sw else wall - opened), 1),
+            "video_after": None if video is None else round(video, 3),
+            "end": end,
+            "got": got,  # bytes, and so is sent
+            "sent": sent,
+            "ratio": round(sent / got, 3) if got > 0 else None,
+            "top_down_rate": sw.top_rate if sw else 0,  # bytes/s, as top_up_rate
+            "top_up_rate": sw.upload.top_rate if sw else 0,
+            "stalls": stalls,
+            "stall_secs": round(stall_secs, 1),
+            "repeats": getattr(out, "repeats", 0),
+            "remux_repeats": getattr(out, "remux_repeats", 0),
+            "repeat_secs": round(getattr(out, "repeat_secs", 0.0), 1),
+        }
 
     def also(self, t):
         """Another content id for the same stream: its transport file differs

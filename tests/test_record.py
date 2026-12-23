@@ -87,6 +87,41 @@ def test_a_disk_error_ends_the_recording_not_the_channel(tmp_path, monkeypatch):
     r.out(b"y")  # nothing more is tried
 
 
+def test_the_session_summary_is_written_on_closing(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    summary = {"end": "closed: no viewers left", "got": 100, "ratio": None}
+    r = Recorder(T, now=1_000_000.0)
+    r.out(b"TS")
+    r.close(summary)
+    old = Recorder(T, now=1_000_001.0)
+    old.close()  # without one
+    record._writer.join()
+    assert json.loads(read(r.dir, "summary.json")) == summary
+    assert os.path.exists(os.path.join(r.dir, "info.json"))
+    assert r.files is None and not r.broken
+    assert os.listdir(old.dir) and "summary.json" not in os.listdir(old.dir)
+
+
+def test_a_disk_error_never_breaks_closing_with_a_summary(
+    tmp_path, monkeypatch, caplog
+):
+    monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    broken = Recorder(T, now=1_000_000.0)
+    record._writer.join()
+    broken.fail(OSError(28, "No space left on device"))
+    broken.close({"got": 1})  # broken before: not tried
+    late = Recorder(T, now=1_000_001.0)
+    late.out(b"TS")
+    record._writer.join()
+    os.mkdir(os.path.join(late.dir, "summary.json"))  # can't be written
+    late.close({"got": 1})
+    record._writer.join()
+    assert "summary.json" not in os.listdir(broken.dir)
+    assert late.broken and late.files is None
+    assert caplog.text.count("recording stopped") == 2
+    assert "a write failed" not in caplog.text
+
+
 def test_a_slow_disk_never_holds_up_the_channel(tmp_path, monkeypatch, caplog):
     import threading
 

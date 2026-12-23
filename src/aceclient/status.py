@@ -56,11 +56,12 @@ class Record:
             _seq += 1
             self.events.append((_seq, at, level, text))
 
-    def close(self, end):
+    def close(self, end, summary=None):
+        """summary: how the session went, for its recording (Channel.summary)."""
         self.last = self.figures(time.monotonic())
         self.closed, self.end = time.time(), end
         if self.recorder:
-            self.recorder.close()
+            self.recorder.close(summary)
         self.swarm = self.out = self.recorder = None  # their memory goes with them
         closed = sorted(
             (r for r in records.values() if r.closed), key=lambda r: r.closed

@@ -99,6 +99,55 @@ def test_what_peers_and_trackers_say_is_kept_as_given(db):
     assert len(db("SELECT * FROM transports")) == 1
 
 
+SUMMARY = {
+    "closed": 160.0,
+    "got": 1000,
+    "sent": 500,
+    "stalls": 2,
+    "stall_secs": 7.5,
+    "repeats": 3,
+    "remux_repeats": 1,
+    "repeat_secs": 12.5,
+}
+TOTALS = "got, sent, stalls, stall_secs, repeats, remux_repeats, repeat_secs"
+
+
+def test_a_closed_channels_totals_are_kept(db):
+    t = SimpleNamespace(content_id="c" * 40, infohash=bytes(20))
+    collect.channel(t, 100.0, 1.5, "closed", SUMMARY)
+    collect.channel(t, 200.0, None, "closed")  # without them
+    assert db(f"SELECT closed, {TOTALS} FROM channels WHERE opened = 100") == [
+        (160.0, 1000, 500, 2, 7.5, 3, 1, 12.5)
+    ]
+    ((closed, *totals),) = db(
+        f"SELECT closed, {TOTALS} FROM channels WHERE opened = 200"
+    )
+    assert closed > 200 and totals == [None] * 7
+
+
+def test_a_database_from_before_the_totals_takes_them(db, tmp_path):
+    old = sqlite3.connect(tmp_path / "c.sqlite")
+    old.execute(
+        "CREATE TABLE channels (opened REAL, closed REAL, content_id TEXT, "
+        "infohash TEXT, video_after REAL, end_ TEXT)"
+    )
+    old.execute("INSERT INTO channels VALUES (1, 2, 'c', 'i', 0.5, 'closed')")
+    old.commit()
+    old.close()
+    t = SimpleNamespace(content_id="c" * 40, infohash=bytes(20))
+    collect.channel(t, 100.0, 1.5, "closed", SUMMARY)
+    assert db("SELECT * FROM channels ORDER BY opened") == [
+        (1, 2, "c", "i", 0.5, "closed", *[None] * 7),
+        (100, 160, "c" * 40, "00" * 20, 1.5, "closed", 1000, 500, 2, 7.5, 3, 1, 12.5),
+    ]
+    migrated = [c[1:3] for c in db("PRAGMA table_info(channels)")]
+    fresh = sqlite3.connect(":memory:")
+    fresh.executescript(collect.SCHEMA)
+    created = [c[1:3] for c in fresh.execute("PRAGMA table_info(channels)")]
+    fresh.close()
+    assert migrated == created  # rows go in by position: the same order in both
+
+
 def test_how_the_video_went_is_kept(db):
     t = SimpleNamespace(infohash=bytes(20), content_len=1000, bitrate=500)
     collect.stall(t, 4.56789, 13, 14, "no peers")

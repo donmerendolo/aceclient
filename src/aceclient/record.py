@@ -4,6 +4,7 @@ its last log.record_minutes, in a folder of its own (docs/parones.md).
     <dir>/<YYYYmmdd-HHMMSS> <name> <id>/
         transport.acelive   the channel's transport file
         info.json           aceclient's version, the channel, the settings in use
+        summary.json        how the whole session went, written as the channel closes
         seg-<HHMMSS>/       one per minute, the older ones deleted as new ones come:
             events.jsonl    a line per thing: every message to and from each peer
                             (handshakes included; a PIECE's header only), every
@@ -211,10 +212,20 @@ class Recorder:
     def line(self, record):
         self.write(kind="log", level=record.levelname, text=record.getMessage())
 
-    def close(self):
-        """Once what is waiting is written."""
+    def close(self, summary=None):
+        """Once what is waiting is written; summary: what goes in summary.json."""
         _open.discard(self)
-        _writer.put(self.shut, 0)
+        _writer.put(lambda: self.finish(summary), 0)
+
+    def finish(self, summary):
+        if summary is not None and not self.broken:
+            path = os.path.join(self.dir, "summary.json")
+            try:
+                with open(path, "w", encoding="utf-8") as f:
+                    json.dump(summary, f, indent=1, default=str)
+            except OSError as e:
+                self.fail(e)
+        self.shut()
 
     def flush(self):
         try:

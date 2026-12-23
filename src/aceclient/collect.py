@@ -11,7 +11,8 @@ Raw observations only, in an SQLite file; nothing here decides anything:
 - scrapes: each tracker asked, in batches, how many peers each listed channel
   has (counts only), every `scrape_every`;
 - every PEERS (PEX) message and every node type (EXTEND `nt`) a peer states;
-- each opened channel: when, how long until video, how it ended;
+- each opened channel: when, how long until video, how it ended, and its totals
+  (bytes received and sent, stalls, repeats);
 - the probes: each listed channel, in turn, spread evenly over a round, opened
   as for a viewer (its swarm connects as a channel's does) but asking for just
   one piece: the newest one a peer announced (HAVE), whole. Kept: what each
@@ -78,7 +79,8 @@ CREATE TABLE IF NOT EXISTS broadcasts (
     kind INTEGER, ttl INTEGER);
 CREATE TABLE IF NOT EXISTS channels (
     opened REAL, closed REAL, content_id TEXT, infohash TEXT, video_after REAL,
-    end_ TEXT);
+    end_ TEXT, got INTEGER, sent INTEGER, stalls INTEGER, stall_secs REAL,
+    repeats INTEGER, remux_repeats INTEGER, repeat_secs REAL);
 CREATE TABLE IF NOT EXISTS pieces (
     at REAL, infohash TEXT, peer TEXT, idx INTEGER, made REAL, good INTEGER,
     secs REAL, bytes INTEGER, ended TEXT);
@@ -101,6 +103,13 @@ ADDED = [
     ("probes", "source TEXT"),
     ("probes", "timings TEXT"),
     ("broadcasts", "payload TEXT"),
+    ("channels", "got INTEGER"),
+    ("channels", "sent INTEGER"),
+    ("channels", "stalls INTEGER"),
+    ("channels", "stall_secs REAL"),
+    ("channels", "repeats INTEGER"),
+    ("channels", "remux_repeats INTEGER"),
+    ("channels", "repeat_secs REAL"),
 ]
 
 MAX_TEXT = 300  # an error, a LAST_PIECE_V2 in hex: no more than this kept
@@ -423,15 +432,24 @@ def unknown(swarm, sender, m):
     )
 
 
-def channel(t, opened, video_after, end):
+def channel(t, opened, video_after, end, summary=None):
+    """A channel closed; summary: how its session went (Channel.summary)."""
+    s = summary or {}
     row(
         "channels",
         opened,
-        time.time(),
+        s.get("closed", time.time()),
         t.content_id,
         t.infohash.hex(),
         video_after,
         end,
+        s.get("got"),
+        s.get("sent"),
+        s.get("stalls"),
+        s.get("stall_secs"),
+        s.get("repeats"),
+        s.get("remux_repeats"),
+        s.get("repeat_secs"),
     )
 
 

@@ -395,6 +395,60 @@ def test_a_closed_channel_lets_go_of_its_video_at_once():
     assert not any(asyncio.run(run()))
 
 
+def test_how_the_session_went_goes_to_its_recording_and_collect(monkeypatch):
+    recorded, collected = [], []
+    recorder = SimpleNamespace(
+        close=recorded.append, line=lambda r: None, wire=lambda *a, **k: None
+    )
+    monkeypatch.setattr(channel, "wanted", lambda cid: True)
+    monkeypatch.setattr(channel, "Recorder", lambda t: recorder)
+    monkeypatch.setattr(channel.collect, "channel", lambda *a: collected.append(a))
+
+    async def run():
+        chan = Channel(transport(name="x", trackers=[]), None)
+        await asyncio.sleep(0)
+        sw, out = chan.swarm, chan.out
+        sw.opened_at -= 60
+        sw.video_at = sw.opened_at + 1.23456
+        sw.pieces.received, sw.upload.uploaded = 3000, 1000
+        sw.top_rate, sw.upload.top_rate = 900, 400
+        sw.stalls.total_stalls, sw.stalls.total_secs = 2, 7.54
+        out.repeats, out.remux_repeats, out.repeat_secs = 3, 1, 12.46
+        opened = chan.record.opened
+        chan.task.cancel()
+        await asyncio.gather(chan.task, return_exceptions=True)
+        await asyncio.sleep(0)  # its done callback
+        return chan.t, opened
+
+    t, opened = asyncio.run(run())
+    (summary,) = recorded
+    end = "closed: no viewers left"
+    assert collected == [(t, opened, pytest.approx(1.23456), end, summary)]
+    assert 60 <= summary.pop("secs") < 70 and summary.pop("closed") >= opened
+    assert summary == {
+        "opened": opened,
+        "video_after": 1.235,
+        "end": end,
+        "got": 3000,
+        "sent": 1000,
+        "ratio": 0.333,
+        "top_down_rate": 900,
+        "top_up_rate": 400,
+        "stalls": 2,
+        "stall_secs": 7.5,
+        "repeats": 3,
+        "remux_repeats": 1,
+        "repeat_secs": 12.5,
+    }
+
+
+def test_a_channel_closed_with_no_swarm_still_has_a_summary():
+    record = SimpleNamespace(swarm=None, out=None, opened=100.0)
+    s = Channel.summary(SimpleNamespace(record=record), None, "ended: x")
+    assert s["secs"] > 0 and s["video_after"] is None and s["ratio"] is None
+    assert (s["got"], s["stalls"], s["stall_secs"], s["repeats"]) == (0, 0, 0.0, 0)
+
+
 def test_what_is_kept_for_viewers_is_a_view_of_the_pieces():
     # the pieces are in memory to upload: their video isn't kept a second time
     video = (
