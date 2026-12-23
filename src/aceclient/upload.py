@@ -65,7 +65,7 @@ class Uploads:
         up = rate(self.rates)
         if len(self.rates) >= 2:
             self.smooth.update(now, up)
-        for p in self.connected.values():  # each peer's too, shown in /status
+        for p in self.connected.values():  # each peer's too, shown in /live
             if p.since is None:
                 continue
             p.up_samples.append((now, p.uploaded))

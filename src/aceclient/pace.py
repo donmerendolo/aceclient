@@ -67,11 +67,11 @@ def rate(samples):
     return int((b1 - b0) / (t1 - t0)) if t1 > t0 else 0
 
 
-SMOOTH_TAU = 2.5  # seconds: light EMA over 1s rate samples for /status display
+SMOOTH_TAU = 2.5  # seconds: light EMA over 1s rate samples for /live display
 
 
 class Smooth:
-    """Light time-aware exponential moving average for /status speeds."""
+    """Light time-aware exponential moving average for /live speeds."""
 
     def __init__(self, tau=SMOOTH_TAU):
         self.tau = tau

@@ -194,7 +194,7 @@ def test_another_content_id_of_an_open_stream_shares_its_channel(monkeypatch):
         return await Channel.open("b" * 40, False, lambda ih: open_chan)
 
     assert asyncio.run(run()) is open_chan
-    assert record.ids == ["a" * 40, "b" * 40]  # /status shows both
+    assert record.ids == ["a" * 40, "b" * 40]  # /live shows both
 
 
 def test_an_id_no_server_knows_is_not_asked_about_again(monkeypatch, tmp_path):

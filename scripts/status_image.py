@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = ["playwright==1.63.0"]
 # ///
-"""Draws the /status images at the top of the READMEs, from the real page
+"""Draws the /live images at the top of the READMEs, from the real page
 (src/aceclient/web/) and invented data (docs/img/status.json), so they
 follow every change to the page (and checks that switching its language moves
 nothing):
@@ -30,11 +30,11 @@ spec = importlib.util.spec_from_file_location(
 )
 web = sys.modules[spec.name] = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(web)
-PAGE = web.render("status")
+PAGE = web.render("live")
 DATA = (ROOT / "docs/img/status.json").read_text("utf-8")
 # the channel's name in each image's language (the log stays in English, as it does)
 NAMES = {"es": "Canal de ejemplo", "en": "Example channel"}
-URL = "http://aceclient.invalid/status"  # never reached: every request is answered here
+URL = "http://aceclient.invalid/live"  # never reached: every request is answered here
 # the image's corners: concentric with the cards' (their 8px radius + main's 16px
 # padding), so both curves run parallel; transparent outside them
 RADIUS = 8 + 16
@@ -52,10 +52,10 @@ def draw(browser, lang, scheme):
     answers = iter(snapshots)
     last = snapshots[-1]
 
-    def status(route):
+    def live(route):
         route.fulfill(json=next(answers, last))
 
-    page.route("**/status.json*", status)
+    page.route("**/live.json*", live)
     page.route(URL, lambda r: r.fulfill(body=PAGE, content_type="text/html"))
     # the page's clock at the time of the first answer, then one refresh per answer
     page.clock.install(time=snapshots[0]["now"])
@@ -77,7 +77,7 @@ def draw(browser, lang, scheme):
     # while here: switching language must not move a single cell or figure
     before = boxes(page)
     page.click("#lang")
-    assert boxes(page) == before, "switching language moves things on /status"
+    assert boxes(page) == before, "switching language moves things on /live"
     page.close()
     print(out.relative_to(ROOT))
 

@@ -36,7 +36,7 @@ What peers, emitters and swarms do is measured, not assumed: on a recording (`[l
 
 ## Logging
 
-`log.warning` is what the user must see (the default level); `log.info` is a channel's story, also shown in its `/status` card; `log.debug` is the rest. A line says what happened in words a user understands, with the channel's id prefix (`t.content_id[:8]`) when it is about one channel.
+`log.warning` is what the user must see (the default level); `log.info` is a channel's story, also shown in its `/live` card; `log.debug` is the rest. A line says what happened in words a user understands, with the channel's id prefix (`t.content_id[:8]`) when it is about one channel.
 
 ## Documentation
 
@@ -46,7 +46,7 @@ User docs are in Spanish; code, comments, log lines and `--help` are in English.
 | --- | --- |
 | Install, use, server mode, configuration, limits, roadmap | `README.md` |
 | The same essentials, short, in English | `README.en.md`: keep it in step when those change |
-| Index of live channels, M3U lists, `/status` | `docs/servidor.md` |
+| Index of live channels, M3U lists, `/live`, `/stats` | `docs/servidor.md` |
 | VPN, port forwarding, the systemd service | `docs/vpn.md` |
 | The container image, gluetun, Docker against systemd | `docs/docker.md` |
 | Uploading to other peers | `docs/subida.md` |

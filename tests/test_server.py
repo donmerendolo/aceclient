@@ -348,9 +348,40 @@ def test_fuzz_request_head(raw):
     asyncio.run(read())
 
 
-def test_the_root_leads_to_the_status_page(api):
-    first, headers, _ = api(lambda port, outs: ask(port, "/"))
-    assert first.startswith("HTTP/1.1 302") and headers["Location"] == "status"
+@pytest.mark.parametrize(
+    "target, to", [("/", "live"), ("/status", "live"), ("/status/", "../live")]
+)
+def test_the_root_and_the_old_name_lead_to_the_live_page(api, caplog, target, to):
+    with caplog.at_level(logging.DEBUG, logger="ace"):
+        first, headers, _ = api(lambda port, outs: ask(port, target))
+    assert first == "HTTP/1.1 302 Found" and headers["Location"] == to
+    if target != "/":
+        lines = [r for r in caplog.records if "/live" in r.getMessage()]
+        lines += [r for r in caplog.records if "GET /status" in r.getMessage()]
+        assert len(lines) == 2 and {r.levelno for r in lines} == {logging.DEBUG}
+
+
+@pytest.mark.parametrize("target", ["/live", "/live/"])
+def test_the_live_page_is_served(api, target):
+    first, headers, body = api(lambda port, outs: ask(port, target))
+    assert first == "HTTP/1.1 200 OK" and headers["Cache-Control"] == "no-store"
+    assert headers["Content-Type"] == "text/html; charset=utf-8"
+    assert body.decode() == web.render("live")
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["/live.json", "/live/live.json", "/status.json", "/status/status.json"],
+)
+def test_the_live_data_is_served_under_its_old_name_too(api, target, caplog):
+    with caplog.at_level(logging.DEBUG, logger="ace"):
+        first, headers, body = api(lambda port, outs: ask(port, target))
+    assert first == "HTTP/1.1 200 OK" and headers["Cache-Control"] == "no-store"
+    assert headers["Content-Type"] == "application/json"
+    assert {"channels", "seq", "boot"} <= json.loads(body).keys()
+    # asked every few seconds: only in the debug log
+    lines = [r for r in caplog.records if r.getMessage().endswith((target, ": live"))]
+    assert len(lines) == 2 and {r.levelno for r in lines} == {logging.DEBUG}
 
 
 @pytest.mark.parametrize("target", ["/stats", "/stats/"])
@@ -377,7 +408,9 @@ def test_the_stats_are_served_as_data(api, target, caplog):
     assert len(lines) == 2 and {r.levelno for r in lines} == {logging.DEBUG}
 
 
-@pytest.mark.parametrize("target", ["/stats", "/stats.json", "/status"])
+@pytest.mark.parametrize(
+    "target", ["/stats", "/stats.json", "/live", "/live.json", "/status.json"]
+)
 def test_head_of_a_page_has_no_body(api, target):
     async def head(port, outs):
         reader, writer = await connect(port)

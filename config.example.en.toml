@@ -127,7 +127,7 @@
 # level = "warning"
 # channels to record for debugging, everything they do: their messages with
 # each peer, the pieces, the video that went out and their log, debug lines
-# included (docs/parones.md). Content ids or their start (as /status shows
+# included (docs/parones.md). Content ids or their start (as /live shows
 # them: ["1a2b3c4d"]), or ["all"]; read when a channel opens. Takes a lot of disk:
 # about twice the channel's bitrate, for record_minutes
 # record = []

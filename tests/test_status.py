@@ -79,7 +79,7 @@ def test_the_page_and_its_data_are_served(monkeypatch, caplog):
     async def main():
         task = asyncio.create_task(server.serve_http())
         try:
-            return await get("/status"), await get("/status.json")
+            return await get("/live"), await get("/live.json")
         finally:
             task.cancel()
 
@@ -87,9 +87,9 @@ def test_the_page_and_its_data_are_served(monkeypatch, caplog):
         page, data = asyncio.run(main())
     # asked every few seconds: only in the debug log
     assert all(
-        r.levelno == logging.DEBUG for r in caplog.records if "status" in r.message
+        r.levelno == logging.DEBUG for r in caplog.records if "live" in r.message
     )
-    assert any("/status.json" in r.message for r in caplog.records)
+    assert any("/live.json" in r.message for r in caplog.records)
     assert page.startswith(b"HTTP/1.1 200 OK") and b"<title>aceclient</title>" in page
     body = json.loads(data.split(b"\r\n\r\n", 1)[1])
     assert body["channels"][0]["name"] == "Channel e"
@@ -193,7 +193,7 @@ def test_incremental_status_events_and_boot_resync(monkeypatch):
     ]
 
 
-def test_http_status_json_supports_after_and_boot(monkeypatch):
+def test_http_live_json_supports_after_and_boot(monkeypatch):
     from aceclient import server
 
     monkeypatch.setattr(status, "records", {})
@@ -213,15 +213,15 @@ def test_http_status_json_supports_after_and_boot(monkeypatch):
     async def main():
         task = asyncio.create_task(server.serve_http())
         try:
-            first = await get_json("/status.json")
+            first = await get_json("/live.json")
             empty = await get_json(
-                f"/status.json?after={first['seq']}&boot={first['boot']}"
+                f"/live.json?after={first['seq']}&boot={first['boot']}"
             )
             r.add_event(1001.0, "INFO", "two")
             second = await get_json(
-                f"/status.json?after={first['seq']}&boot={first['boot']}"
+                f"/live.json?after={first['seq']}&boot={first['boot']}"
             )
-            bad = await get_json("/status.json?after=notanint&boot=x")
+            bad = await get_json("/live.json?after=notanint&boot=x")
             return first, empty, second, bad
         finally:
             task.cancel()

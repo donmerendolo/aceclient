@@ -31,17 +31,19 @@ def test_the_pages_share_their_look_and_header(name):
 
 
 def test_each_page_has_only_its_own():
-    status, stats = web.render("status"), web.render("stats")
-    assert '<div id="channels">' in status and "status.json" in status
+    live, stats = web.render("live"), web.render("stats")
+    assert '<div id="channels">' in live and '"live.json"' in live
     for gone in ("totals", "history", "stats.json"):
-        assert gone not in status
-    assert "status.json" not in stats and '"stats.json"' in stats
+        assert gone not in live
+    assert "live.json" not in stats and '"stats.json"' in stats
     for part in ("summary", "peaks", "filter", "table", "more"):
-        assert part in stats and f'id="{part}"' not in status
+        assert part in stats and f'id="{part}"' not in live
     assert '<input type="search" id="filter"' in stats
 
 
-@pytest.mark.parametrize("name", ["", "shell", "base", "../config", "status.html"])
+@pytest.mark.parametrize(
+    "name", ["", "shell", "base", "../config", "status", "live.html"]
+)
 def test_an_unknown_page_is_an_error(name):
     with pytest.raises(ValueError):
         web.render(name)

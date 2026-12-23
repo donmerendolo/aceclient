@@ -24,7 +24,17 @@ from .transport import CID_RE, content_id
 
 log = logging.getLogger("ace")
 
-STATUS_PATHS = ("/status", "/status.json", "/status/status.json")
+# /status.json is what /live.json was called: an alias, not a redirect, for the
+# scripts and healthchecks that ask for it without following any
+LIVE_PATHS = (
+    "/live",
+    "/live.json",
+    "/live/live.json",
+    "/status.json",
+    "/status/status.json",
+)
+# what /live was called -> where it is, relative: right behind a proxy's sub-path too
+OLD_LIVE = {"/status": b"live", "/status/": b"../live"}
 STATS_PATHS = ("/stats", "/stats.json", "/stats/stats.json")
 HEAD_TIMEOUT = 10.0  # seconds a client has to send its request line and headers
 # seconds a write may block on a client that reads nothing (not video's: a
@@ -130,7 +140,11 @@ class Request:
         self.proxied(headers)
         url = urllib.parse.urlsplit(target)
         path = url.path.rstrip("/")
-        if path in STATUS_PATHS + STATS_PATHS or path.startswith("/ace/stat/"):
+        if (
+            path in LIVE_PATHS + STATS_PATHS
+            or url.path in OLD_LIVE
+            or path.startswith("/ace/stat/")
+        ):
             # these pages, and proxies, ask every few seconds: not news
             self.level = logging.DEBUG
         log.log(self.level, "%s %s %s", self.client, method, target)
@@ -189,14 +203,20 @@ class Server:
             method, url = await r.head()
             if url.path.startswith("/ace/playlist/"):
                 return await self.playlist(r, method, url)
-            if url.path.rstrip("/") in STATUS_PATHS:
-                return await self.status(r, method, url)
+            if url.path.rstrip("/") in LIVE_PATHS:
+                return await self.live(r, method, url)
+            if to := OLD_LIVE.get(url.path):
+                return await r.status(
+                    b"302 Found", "302 to /live", b"Location: %s\r\n" % to
+                )
             if url.path.rstrip("/") in STATS_PATHS:
                 return await self.stats(r, method, url)
             if self.fixed:
                 return await self.stream(r, method, self.fixed)
             if url.path == "/":  # relative: right behind a proxy's sub-path too
-                return await r.status(b"302 Found", "status", b"Location: status\r\n")
+                return await r.status(
+                    b"302 Found", "302 to /live", b"Location: live\r\n"
+                )
             if m := SESSION_PATH.fullmatch(url.path):
                 return await self.session(r, method, url, *m.groups())
             await self.getstream(r, url)
@@ -268,10 +288,10 @@ class Server:
             + (b"" if method == "HEAD" else data)
         )
 
-    async def status(self, r, method, url):
-        """/status: a page with what the open channels are doing; /status.json:
+    async def live(self, r, method, url):
+        """/live: a page with what the open channels are doing; /live.json:
         the same, as data (the page asks for it every few seconds)."""
-        if url.path.endswith(".json"):
+        if url.path.rstrip("/").endswith(".json"):
             q = dict(urllib.parse.parse_qsl(url.query))
             try:
                 after = int(q.get("after", ""))
@@ -281,7 +301,7 @@ class Server:
             kind = b"application/json"
         else:
             data, kind = status.page().encode(), HTML
-        await r.page(method, kind, data, "status")
+        await r.page(method, kind, data, "live")
 
     async def stats(self, r, method, url):
         """/stats: a page with what is kept in stats.json, of all channels together

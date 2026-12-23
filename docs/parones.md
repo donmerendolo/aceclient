@@ -2,7 +2,7 @@
 
 Las claves de MYINFO que se citan aquí están en [Protocolo](protocolo.md#claves-de-myinfo).
 
-Cuando el vídeo que sale de aceclient se para más de lo normal (2 s, o 3 piezas en canales de piezas lentas), al reanudarse queda una línea con la duración y la causa (si se saltó piezas, también desde cuál sigue). Mientras dura, `/status` lo enseña en rojo (`stopped 6 s: …`); si no vuelve, el canal acaba con `closed while the video was stopped` o `ended: no video for 60s`, con la causa también:
+Cuando el vídeo que sale de aceclient se para más de lo normal (2 s, o 3 piezas en canales de piezas lentas), al reanudarse queda una línea con la duración y la causa (si se saltó piezas, también desde cuál sigue). Mientras dura, `/live` lo enseña en rojo (`stopped 6 s: …`); si no vuelve, el canal acaba con `closed while the video was stopped` o `ended: no video for 60s`, con la causa también:
 
 ```text
 01234567: video back after stopping 9.2s at piece 3627. Cause: emitter: the live edge stood still for 9.0s on all 3 peers (a new piece is due every 1.0s)
@@ -26,7 +26,7 @@ aceclient también sigue las marcas de tiempo del vídeo que sale para detectar 
 
 Un peer cuyas piezas van más de 60 s (vuelve a contar por debajo de 45, para que no entre y salga una y otra vez) por detrás de la más nueva que él mismo dice que existe (MYINFO `r`, o `lsp` en su handshake) va atrasado (está viendo un trozo viejo del canal): se le sigue pidiendo lo que tenga, pero no se usa para saber por dónde va el directo (`peer … is N pieces (S s) behind the newest one`). Si no, uno así podía decidir dónde empezar y acabar sirviendo vídeo de hace horas.
 
-Si **solo** hay peers atrasados (un canal apagado del que algunos peers aún guardan un trozo viejo), aceclient no lo reproduce: descarga el principio para ver qué es, pero no lo manda (`not playing: only peers in time shift (2), video made 23 h ago`) y espera a un peer en directo. Si aparece, empieza desde el directo; si no, a los 20 s (`stream.start_deadline`) responde 503 y Dispatcharr puede probar otra fuente. Igual si la pieza más nueva que ha llegado la hizo el emisor hace más de 10 min (`stream.max_age`), según su hora y la nuestra, aunque nadie diga ir atrasado: es un canal muerto, o un emisor que solo saca una pieza de vez en cuando; `0` desactiva ambas comprobaciones (permite reproducir vídeo viejo y canales donde solo hay peers atrasados). Una vez reproduciendo, nunca vuelve atrás al vídeo viejo de peers atrasados: mejor parado que vídeo viejo. `/status` enseña la antigüedad del vídeo que sale y la de lo que manda cada peer: así se ve si un peer reenvía la hora original del emisor o la cambia.
+Si **solo** hay peers atrasados (un canal apagado del que algunos peers aún guardan un trozo viejo), aceclient no lo reproduce: descarga el principio para ver qué es, pero no lo manda (`not playing: only peers in time shift (2), video made 23 h ago`) y espera a un peer en directo. Si aparece, empieza desde el directo; si no, a los 20 s (`stream.start_deadline`) responde 503 y Dispatcharr puede probar otra fuente. Igual si la pieza más nueva que ha llegado la hizo el emisor hace más de 10 min (`stream.max_age`), según su hora y la nuestra, aunque nadie diga ir atrasado: es un canal muerto, o un emisor que solo saca una pieza de vez en cuando; `0` desactiva ambas comprobaciones (permite reproducir vídeo viejo y canales donde solo hay peers atrasados). Una vez reproduciendo, nunca vuelve atrás al vídeo viejo de peers atrasados: mejor parado que vídeo viejo. `/live` enseña la antigüedad del vídeo que sale y la de lo que manda cada peer: así se ve si un peer reenvía la hora original del emisor o la cambia.
 
 Si abres un canal mientras el emisor está parado, aceclient reproduce en el acto los últimos segundos que guardan los peers (`stream.start_behind`) y sigue en cuanto el emisor vuelve. Si no vuelve en 60 s desde lo último que salió (`stream.dead_after`), cierra el canal.
 
@@ -38,7 +38,7 @@ Cuando el log no basta para entender qué pasa en un canal, aceclient puede grab
 
 ```toml
 [log]
-record = ["1a2b3c4d"]   # content ids o su principio, como los muestra /status; o ["all"]
+record = ["1a2b3c4d"]   # content ids o su principio, como los muestra /live; o ["all"]
 record_minutes = 10.0   # se guardan los últimos 10 minutos de cada grabación
 ```
 

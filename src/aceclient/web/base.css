@@ -1,4 +1,4 @@
-/* What /status and /stats share. Nothing moves when the figures change: fixed
+/* What /live and /stats share. Nothing moves when the figures change: fixed
    slots shown even when empty, tabular figures right-aligned in a constant
    format, units in the headings, rows in a stable order. Texts wrap instead of
    being cut (no hover on a phone to read the rest). */
@@ -22,9 +22,11 @@ body { margin: 0; background: var(--bg); color: var(--fg);
 main { max-width: 1000px; margin: 0 auto; padding: 16px; }
 header { display: flex; align-items: center; gap: 12px; margin-bottom: 12px; }
 h1 { flex: none; font-size: 18px; margin: 0; }
-.nav { display: flex; align-items: center; gap: 4px; margin-right: auto; }
-.nav a { padding: 3px 9px; border-radius: 6px; font-size: 13px; font-weight: 500;
-  color: var(--muted); text-decoration: none; border: 1px solid transparent; }
+.nav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 4px;
+  margin-right: auto; }
+.nav a { display: grid; place-items: center; padding: 3px 9px; border-radius: 6px;
+  font-size: 13px; font-weight: 500; color: var(--muted); text-decoration: none;
+  border: 1px solid transparent; }
 .nav a:hover { color: var(--fg); }
 .nav a[aria-current="page"] { color: var(--fg); background: var(--card);
   border-color: var(--line); }
@@ -44,8 +46,8 @@ h1 { flex: none; font-size: 18px; margin: 0; }
 @media (max-width: 380px) {  /* the buttons still fit in the first line */
   header { column-gap: 6px; }
   h1 { font-size: 16px; }
-  .nav { gap: 0; }
-  .nav a { padding: 3px 5px; }
+  .nav { gap: 2px; }
+  .nav a { padding: 3px 5px; font-size: 12px; }
 }
 section { background: var(--card); border: 1px solid var(--line); border-radius: 8px;
   margin-bottom: 20px; }

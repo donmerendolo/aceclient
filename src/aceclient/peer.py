@@ -191,7 +191,7 @@ class Peer:
 
     def recent_rate(self, now):
         """Bytes per second actually delivered in the last RATE_WINDOW seconds
-        (0 when silent or choked). Used for tit-for-tat upload slots and /status,
+        (0 when silent or choked). Used for tit-for-tat upload slots and /live,
         unlike rate() which keeps last_rate while an unchoked peer is idle."""
         self.rate(now)  # expire old deliveries and refresh delivery_bytes
         if not self.deliveries:
@@ -472,7 +472,7 @@ class Peer:
             if len(m) < 19:
                 return False
             idx, ts, chunk = struct.unpack(">QdH", m[1:19])
-            if math.isfinite(ts):  # shown in /status: how old what it gives is
+            if math.isfinite(ts):  # shown in /live: how old what it gives is
                 self.made_at = ts
             key = (idx, chunk)
             if key in self.inflight:

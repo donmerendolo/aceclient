@@ -1,4 +1,4 @@
-// What /status and /stats share; shell.html puts the page's own script right after
+// What /live and /stats share; shell.html puts the page's own script right after
 // this one, and sets PAGE just before and `lang` in its head.
 const $ = id => document.getElementById(id);
 const el = (tag, cls, text) => {
@@ -19,7 +19,7 @@ const DASH = "–";
 // in English, like its log
 const TEXT = {
   en: {
-    navStatus: "live", navStats: "stats", navLabel: "views",
+    navLive: "live", navStats: "stats", navLabel: "views",
     loading: "loading...", copied: "copied", ratio: "ratio",
     copyIh: id => "copy the infohash: " + id, copyIhLabel: id => id.slice(0, 8) + ": copy the whole infohash",
     noAnswer: t => "no answer since " + t,
@@ -31,7 +31,7 @@ const TEXT = {
     configWarn: "configuration",
   },
   es: {
-    navStatus: "directo", navStats: "estadísticas", navLabel: "vistas",
+    navLive: "directo", navStats: "estadísticas", navLabel: "vistas",
     loading: "cargando...", copied: "copiado", ratio: "ratio",
     copyIh: id => "copiar el infohash: " + id, copyIhLabel: id => id.slice(0, 8) + ": copiar el infohash entero",
     noAnswer: t => "sin respuesta desde " + t,
@@ -215,13 +215,13 @@ function language() {
 
 // the header both pages have; onLang redraws the page's own texts in `lang`
 function initShell({onLang}) {
-  // relative, for a proxy's sub-path: /ace/status and /ace/status/ lead to /ace/stats
+  // relative, for a proxy's sub-path: /ace/live and /ace/live/ lead to /ace/stats
   const up = location.pathname.endsWith("/") ? "../" : "";
   for (const a of $("nav").children) {
     const p = a.dataset.page;
     a.href = up + p;
     if (p === PAGE) a.setAttribute("aria-current", "page");
-    makeBoth(a, p === "status" ? "navStatus" : "navStats");
+    makeBoth(a, p === "live" ? "navLive" : "navStats");
   }
   $("theme").onclick = () => theme(THEMES[(THEMES.indexOf(themeNow()) + 1) % THEMES.length]);
   $("lang").onclick = () => {

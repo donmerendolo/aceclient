@@ -508,7 +508,7 @@ reload_error: str | None = None
 
 
 def status_warnings():
-    """Active configuration warnings to display in /status."""
+    """Active configuration warnings to display in /live."""
     out = list(warnings)
     if reload_error:
         out.append(reload_error)
@@ -531,7 +531,7 @@ def apply(new, started, notices=None):
     if notices is not None:
         warnings[:] = notices
         reload_error = None
-    # info lines are always made, for each channel's /status; the log itself
+    # info lines are always made, for each channel's /live; the log itself
     # only shows log.level and up
     level = LEVELS[cfg.log.level]
     root = logging.getLogger()

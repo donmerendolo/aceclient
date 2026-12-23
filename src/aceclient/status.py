@@ -1,4 +1,4 @@
-"""What the open channels are doing, for the /status page, and what they have done
+"""What the open channels are doing, for the /live page, and what they have done
 since stats.json began, for /stats.
 
 Each channel's tasks run with `current` set to its Record, so whatever they log
@@ -18,7 +18,7 @@ from . import config, stats, web
 from .listen import listener
 from .net import hostport
 
-# /status: log lines kept per channel, closed channels still shown, how often
+# /live: log lines kept per channel, closed channels still shown, how often
 # the page refreshes, and how long a peer that left stays listed, dimmed (the
 # rows below don't move at once, and you see who left), in seconds
 EVENTS = 200
@@ -199,5 +199,5 @@ def stats_view():
 
 
 def page():
-    """The /status page itself."""
-    return web.render("status")
+    """The /live page itself."""
+    return web.render("live")

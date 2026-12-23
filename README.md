@@ -3,7 +3,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-es-dark.png">
-    <img src="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-es-light.png" width="100%" alt="La página /status de aceclient: un canal reproduciéndose, sus peers y su log">
+    <img src="https://raw.githubusercontent.com/donmerendolo/aceclient/main/docs/img/status-es-light.png" width="100%" alt="La página /live de aceclient: un canal reproduciéndose, sus peers y su log">
   </picture>
 </p>
 
@@ -18,7 +18,7 @@ Cliente Ace Stream mínimo, solo para **live**. Su única dependencia es `crypto
 - **Listas M3U solo con los canales vivos, según el índice de canales de Ace Stream.** Filtra tus listas con ese índice y deja fuera los canales caídos, así que Dispatcharr o tu reproductor no pierden tiempo con ellos. **Ahora mismo no funciona bien y viene desactivado:** el índice deja fuera canales que sí están emitiendo, así que el filtro también los quitaría ([#10](https://github.com/donmerendolo/aceclient/issues/10)). [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#listas-con-solo-los-canales-vivos-para-dispatcharr)
 - **Baja y sube, como un cliente P2P de verdad.** Comparte lo que descarga con los demás peers, que cortan antes a quien no sube, con límite de velocidad si lo quieres. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/subida.md)
 - **Acepta conexiones entrantes.** Con port forwarding por la VPN, los peers que están detrás de NAT pueden llegar a ti, y encuentras vídeo en canales con pocos peers. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md#peers-entrantes-por-la-vpn-port-forwarding-de-protonvpn)
-- **Página de estado.** `/status` enseña en directo cada canal abierto: si se está reproduciendo o está parado, sus peers, cuánto bajas y subes, la antigüedad del vídeo y su log; `/stats`, los totales y picos de siempre y los de cada canal. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#estado-de-los-canales-status)
+- **Página de estado.** `/live` enseña en directo cada canal abierto: si se está reproduciendo o está parado, sus peers, cuánto bajas y subes, la antigüedad del vídeo y su log; `/stats`, los totales y picos de siempre y los de cada canal. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md#estado-de-los-canales-live)
 - **Logs que explican lo que pasa.** Cada parón dice cuánto duró y de quién fue la culpa (el emisor, los peers o la descarga), y cada canal que se cierra dice por qué. [Más](https://github.com/donmerendolo/aceclient/blob/main/docs/parones.md)
 - **Configuración que se aplica sin reiniciar.** Guarda los cambios del `config.toml` y aceclient los aplica sin cortar lo que estás viendo; solo el puerto y la dirección del servidor piden reiniciar. [Más](#configuración)
 
@@ -79,13 +79,13 @@ aceclient -c config.toml --http 6878
 
 [`config.example.toml`](https://github.com/donmerendolo/aceclient/blob/main/config.example.toml) lista todas las opciones con sus valores por defecto, explicadas en español (en inglés: [`config.example.en.toml`](https://github.com/donmerendolo/aceclient/blob/main/config.example.en.toml)): puertos, plazos (`start_deadline`, `dead_after`, `idle_close`...), límites de peers, trackers y peers extra, el índice de Ace, la VPN y el nivel de log. Todas son opcionales. Si no pasas `-c`, aceclient lee automáticamente el `config.toml` de `$CONFIGURATION_DIRECTORY` (la imagen de Docker la pone en `/etc/aceclient`) o, si no, el de usuario, si ya existen (`%APPDATA%\aceclient\config.toml` en Windows, `~/Library/Application Support/aceclient/config.toml` en macOS, `~/.config/aceclient/config.toml` en Linux), sin crearlo por su cuenta. Los flags de la línea de comandos mandan sobre el fichero.
 
-El fichero se vuelve a leer cuando cambia (se mira cada segundo). Cada valor se aplica desde su siguiente uso (siguiente canal, siguiente ronda de trackers, siguiente petición...) sin reiniciar. La excepción son `server.port` y `server.bind`, que necesitan reinicio. Si el fichero nuevo tiene un error o lleva claves retiradas/renombradas, se avisa en el log y en `/status`, y en caso de error se siguen usando los valores anteriores. Cada cambio aplicado se registra en el log (`config: stream.start_deadline = 15.0 (was 20.0)`).
+El fichero se vuelve a leer cuando cambia (se mira cada segundo). Cada valor se aplica desde su siguiente uso (siguiente canal, siguiente ronda de trackers, siguiente petición...) sin reiniciar. La excepción son `server.port` y `server.bind`, que necesitan reinicio. Si el fichero nuevo tiene un error o lleva claves retiradas/renombradas, se avisa en el log y en `/live`, y en caso de error se siguen usando los valores anteriores. Cada cambio aplicado se registra en el log (`config: stream.start_deadline = 15.0 (was 20.0)`).
 
 ## Documentación
 
 | Para | Lee |
 |---|---|
-| Servir listas M3U solo con canales vivos, el índice de Ace, las páginas `/status` y `/stats` | [Servidor](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md) |
+| Servir listas M3U solo con canales vivos, el índice de Ace, las páginas `/live` y `/stats` | [Servidor](https://github.com/donmerendolo/aceclient/blob/main/docs/servidor.md) |
 | Ejecutarlo en Docker, con o sin VPN (gluetun), y cómo de seguro es frente al servicio de systemd | [Docker](https://github.com/donmerendolo/aceclient/blob/main/docs/docker.md) |
 | Sacar todo por una VPN, aceptar peers entrantes, instalarlo como servicio aislado | [VPN y servicio](https://github.com/donmerendolo/aceclient/blob/main/docs/vpn.md) |
 | Qué sube aceclient a otros peers y cómo limitarlo | [Subida](https://github.com/donmerendolo/aceclient/blob/main/docs/subida.md) |

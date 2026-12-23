@@ -271,7 +271,7 @@ class Channel:
     """One live stream being downloaded, shared by all its viewers."""
 
     def __init__(self, t, index):
-        # what this channel logs, and its tasks, is kept for /status too
+        # what this channel logs, and its tasks, is kept for /live too
         self.record, context = status.opened(t)
         context.run(self.start, t, index)
 

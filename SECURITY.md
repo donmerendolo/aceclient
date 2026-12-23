@@ -29,4 +29,4 @@ Solo la última versión publicada.
 
 - Ace Stream: su engine, sus servidores y su red. Eso es cosa de sus autores.
 - El contenido de los canales.
-- Exponer el servidor HTTP o `/status` fuera de tu red: por defecto solo escucha en `127.0.0.1`.
+- Exponer el servidor HTTP o `/live` fuera de tu red: por defecto solo escucha en `127.0.0.1`.

@@ -135,7 +135,7 @@
 # level = "warning"
 # canales que se graban para depurar, todo lo que hacen: sus mensajes con cada
 # peer, las piezas, el vídeo que salió y su log, también las líneas de debug
-# (docs/parones.md). Content ids o su principio (como los muestra /status:
+# (docs/parones.md). Content ids o su principio (como los muestra /live:
 # ["1a2b3c4d"]), o ["all"]; se lee al abrir un canal. Ocupa mucho disco: más o
 # menos el doble del bitrate del canal, durante record_minutes
 # record = []

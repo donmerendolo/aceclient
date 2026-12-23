@@ -1,4 +1,4 @@
-"""The web pages, /status and /stats: each is one HTML document with its CSS and
+"""The web pages, /live and /stats: each is one HTML document with its CSS and
 JS inside, put together here from the shell and base files both share and its own.
 One request per page: nothing else to serve, nothing older left in a cache after
 an upgrade, and it works behind any proxy's sub-path.
@@ -8,7 +8,7 @@ Only the standard library here: scripts/status_image.py loads this file alone.""
 import functools
 from importlib import resources
 
-PAGES = ("status", "stats")
+PAGES = ("live", "stats")
 
 
 @functools.cache

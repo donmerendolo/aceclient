@@ -19,7 +19,7 @@ T = SimpleNamespace(
 def test_which_channels_are_recorded(monkeypatch):
     monkeypatch.setattr(cfg.log, "record", [])
     assert not wanted(T.content_id)
-    monkeypatch.setattr(cfg.log, "record", ["1A2B3C4D"])  # as /status shows it
+    monkeypatch.setattr(cfg.log, "record", ["1A2B3C4D"])  # as /live shows it
     assert wanted(T.content_id) and not wanted("ff" + T.content_id[2:])
     monkeypatch.setattr(cfg.log, "record", [""])  # an entry left empty
     assert not wanted(T.content_id)

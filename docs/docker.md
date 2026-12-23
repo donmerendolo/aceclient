@@ -15,9 +15,9 @@ Así, sin VPN, todo el tráfico de aceclient sale por tu conexión de casa y tu 
 
 ## Configuración y estado
 
-- La configuración es opcional. Si la carpeta montada en `/etc/aceclient` tiene un `config.toml`, aceclient lo lee sin pasarle nada más: `-v ./config:/etc/aceclient:ro`. Monta la **carpeta**, no el fichero suelto: Docker fija un fichero montado al que había al arrancar, y muchos editores y herramientas guardan escribiendo uno nuevo encima, así que el contenedor no vería los cambios y aceclient no lo recargaría. Las claves obsoletas o un error al recargarlo salen en el log y arriba en `/status`.
+- La configuración es opcional. Si la carpeta montada en `/etc/aceclient` tiene un `config.toml`, aceclient lo lee sin pasarle nada más: `-v ./config:/etc/aceclient:ro`. Monta la **carpeta**, no el fichero suelto: Docker fija un fichero montado al que había al arrancar, y muchos editores y herramientas guardan escribiendo uno nuevo encima, así que el contenedor no vería los cambios y aceclient no lo recargaría. Las claves obsoletas o un error al recargarlo salen en el log y arriba en `/live`.
 - `/var/lib/aceclient` guarda lo que aceclient aprende entre reinicios: los transport files, los ids ya resueltos y los peers buenos. Con un volumen con nombre no hay que hacer nada. Con una carpeta del host, tiene que ser del uid 10001: `sudo chown 10001:10001 carpeta`.
-- `docker logs aceclient` muestra el log, y la imagen comprueba su propia salud pidiendo `/status.json`.
+- `docker logs aceclient` muestra el log, y la imagen comprueba su propia salud pidiendo `/live.json`.
 
 ## Con VPN (gluetun)
 

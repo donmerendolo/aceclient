@@ -138,7 +138,7 @@ class ChannelDead(Exception):
 
 
 class Phase(enum.Enum):
-    """Where the playback of a channel is (its value is what /status shows).
+    """Where the playback of a channel is (its value is what /live shows).
 
     STARTING   no start piece chosen yet: no peer has told us its pieces
     BUFFERING  a start piece chosen; nothing gone out yet (the first pieces may
@@ -968,7 +968,7 @@ class Swarm:
         )
 
     def status(self, now):
-        """Live figures for /status."""
+        """Live figures for /live."""
         secs, wall = self.pace.secs(), time.time()
         made = self.made_out
         if made is None and self.pieces.next is not None:

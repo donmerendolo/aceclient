@@ -26,6 +26,6 @@ USER aceclient
 VOLUME /var/lib/aceclient
 EXPOSE 6878
 HEALTHCHECK --interval=30s --timeout=5s \
-    CMD wget -q -O /dev/null http://127.0.0.1:6878/status.json || exit 1
+    CMD wget -q -O /dev/null http://127.0.0.1:6878/live.json || exit 1
 ENTRYPOINT ["aceclient"]
 CMD ["--http", "6878", "--bind", "0.0.0.0"]

@@ -567,7 +567,7 @@ setText(emptyEl, T("loading"));
 
 let boot = null, seq = null;  // the last answer's: the next one brings what came after
 poll({
-  url: () => "status.json" + (boot ? `?after=${seq}&boot=${boot}` : ""),
+  url: () => "live.json" + (boot ? `?after=${seq}&boot=${boot}` : ""),
   render: s => { render(s); ({boot, seq} = s); },
   failed: () => { boot = null; },
   hidden: 15,  // only so its title still says what is stalled
