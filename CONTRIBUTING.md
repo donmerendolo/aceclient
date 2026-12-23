@@ -36,6 +36,7 @@ Código en `src/aceclient/`:
 | `schedule.py` | qué pieza pedir a qué peer, perseguir las que llegan tarde, montar piezas con sus trozos |
 | `stall.py` | parones: detectarlos, decir de quién es la culpa |
 | `pace.py` | el ritmo real del emisor, por la hora a la que hizo cada pieza |
+| `stats.py` | estadísticas que se conservan (`stats.json`), globales y por infohash, los picos históricos de subida y bajada, y el pico de subida de los últimos 7 días |
 | `upload.py` | subida: piezas guardadas para dar, quién recibe (choker) y límite de velocidad |
 | `connections.py` | peers: trackers, conectar, aceptar entrantes, reintentos y los buenos de otras veces |
 | `peer.py` | conexión TCP con un peer y su máquina de estados |

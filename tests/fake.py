@@ -9,6 +9,7 @@ def transport(**changes):
     a piece being 8 bytes of video + 4 of signature, in chunks of 4."""
     t = SimpleNamespace(
         infohash=bytes(20),
+        name="Test channel",
         content_id="ab" * 20,
         content_len=8,
         bitrate=8,

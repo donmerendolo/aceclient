@@ -8,7 +8,9 @@ from aceclient.swarm import Swarm
 from aceclient.wire import REQUEST
 from aceclient.writer import state
 
-T = SimpleNamespace(infohash=bytes(20), content_len=60000, bitrate=60000)
+T = SimpleNamespace(
+    infohash=bytes(20), name="Test channel", content_len=60000, bitrate=60000
+)
 
 
 def test_silent_peers_are_retried_less_and_less():

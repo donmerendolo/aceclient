@@ -6,7 +6,7 @@ import logging
 import math
 import time
 
-from . import collect, status
+from . import collect, stats, status
 from .config import cfg
 from .connections import good_peers
 from .index import describe, live_index, name_of
@@ -330,11 +330,12 @@ class Channel:
             if open_one and (chan := open_one(bytes.fromhex(ih))):
                 return chan
             try:
-                t, index, _, _ = await asyncio.gather(
+                t, index, *_ = await asyncio.gather(
                     resolve_infohash(ih, parse_peers(cfg.peers.extra)),
                     asyncio.to_thread(live_index),
                     asyncio.to_thread(good_peers),
                     asyncio.to_thread(known_paces),
+                    asyncio.to_thread(stats.load),
                 )
             except NoPeerHasIt as e:
                 # no transport, so no channel: its card says so, as a dead one's,
@@ -362,14 +363,15 @@ class Channel:
                 raise ResolveFailed(
                     f"content id {cid}: resolving paused for {wait:.0f}s"
                 )
-            # preload peers.json / paces.json off the event loop alongside resolving
-            # so Swarm.__init__ never blocks on a slow (9p) state directory
+            # preload peers.json, paces.json and stats.json off the event loop while
+            # resolving, so Swarm.__init__ never blocks on a slow (9p) state directory
             try:
-                t, index, _, _ = await asyncio.gather(
+                t, index, *_ = await asyncio.gather(
                     asyncio.to_thread(load_source, source),
                     asyncio.to_thread(live_index),
                     asyncio.to_thread(good_peers),
                     asyncio.to_thread(known_paces),
+                    asyncio.to_thread(stats.load),
                 )
             except (UnknownContentId, ValueError):  # unknown, or not a live stream
                 if cid:

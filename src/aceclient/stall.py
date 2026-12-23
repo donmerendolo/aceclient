@@ -129,6 +129,7 @@ class Stalls:
         self.changed = changed or (lambda stalled: None)
         self.current = None  # Stall while the output is stopped
         self.took = []  # durations of the stalls since the last status line
+        self.total_stalls, self.total_secs = 0, 0.0  # over, since the channel opened
         self.edge_gaps = collections.deque(maxlen=60)  # seconds between edge moves
         self.emitted_at = now  # when a piece last went out (opening, before any)
         self.emitted_any = False
@@ -186,6 +187,13 @@ class Stalls:
             self.pace.gap(s.edge, max(s.piece, s.top_edge)),
         )
 
+    def totals(self, now):
+        """(stalls, seconds stopped) since the channel opened, with the current one."""
+        if self.current is None:
+            return self.total_stalls, self.total_secs
+        lasting = max(0.0, now - self.current.since)
+        return self.total_stalls + 1, self.total_secs + lasting
+
     def end(self, now):
         """The video is back: say how long it stopped, and why (this line is
         written only now; one that never comes back ends the channel instead)."""
@@ -193,6 +201,8 @@ class Stalls:
         why, piece, self.current = self.cause(now), self.current.piece, None
         self.changed(False)
         self.took.append(took)
+        self.total_stalls += 1
+        self.total_secs += took
         jumped = (
             f", going on from piece {self.pieces.next}"
             if self.pieces.next != piece

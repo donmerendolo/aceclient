@@ -12,7 +12,7 @@ import time
 import urllib.error
 import urllib.parse
 
-from . import status
+from . import stats, status
 from .channel import Channel
 from .config import cfg
 from .metadata import valid_infohash
@@ -562,6 +562,7 @@ def stat(swarm, s):
 
 
 async def serve_http(fixed=None):
+    await asyncio.to_thread(stats.load)  # not on the event loop: a slow disk
     server = Server(fixed)
     host, port = cfg.server.bind, cfg.server.port
     try:

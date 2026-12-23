@@ -151,3 +151,20 @@ def test_resync_after_scales_with_piece_duration_on_slow_channels(monkeypatch):
     assert st.resync_after(1.0) == st.RESYNC
     assert st.resync_after(9.5) == 28.5  # 3 * 9.5 s
     assert st.resync_after(20.0) == 30.0  # capped at dead_after / 2
+
+
+def test_totals_count_the_stalls_over_and_the_current_one(monkeypatch):
+    monkeypatch.setattr(collect, "stall", lambda *a: None)
+    t = SimpleNamespace(content_id="ab" * 20, content_len=1000, infohash=bytes(20))
+    pieces = SimpleNamespace(next=14, received=0)
+    pace = SimpleNamespace(secs=lambda: 1.0, gap=lambda first, last: None)
+    s = Stalls(t, pace, pieces, 0.0)
+    assert s.totals(5.0) == (0, 0.0)
+    s.current = Stall(since=10.0, piece=13, edge=12, received=0)
+    assert s.totals(14.0) == (1, 4.0)
+    assert s.totals(9.0) == (1, 0.0)  # never less than none
+    s.end(15.0)
+    s.took = []  # the status line's, started again every time
+    assert s.totals(100.0) == (1, 5.0)
+    s.current = Stall(since=20.0, piece=14, edge=12, received=0)
+    assert s.totals(22.0) == (2, 7.0)

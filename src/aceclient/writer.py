@@ -101,18 +101,21 @@ class Writer:
         self.queue.join()
 
 
-# the small state files (peers.json, paces.json, unknown.json, the id cache): each write is
-# the whole file, so with too many waiting, one left out is made up by the next
+# the small state files (peers.json, paces.json, stats.json, unknown.json, the id
+# cache): each write is the whole file, so with too many waiting, one left out is
+# made up by the next
 state = Writer("state", 100)
 
 
 def keep(path, data, what):
-    """write_atomic(path, data) by the state thread; failing is a warning."""
+    """write_atomic(path, data) by the state thread; failing is a warning. data may
+    be a function returning the bytes, run in the thread too: for a file that takes
+    long to put together. False if too many writes are waiting: this one is not made."""
 
     def job():
         try:
-            write_atomic(path, data)
+            write_atomic(path, data() if callable(data) else data)
         except OSError as e:
             log.warning("can't keep %s in %s: %r", what, path, e)
 
-    state.put(job)
+    return state.put(job)

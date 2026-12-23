@@ -26,4 +26,4 @@ Lo que sigue sale de leer el código del motor oficial (3.2.11), no de medirlo:
 - El emisor y los nodos de soporte de Ace, cuando ya tienen todas las conexiones que admiten, solo se quedan con un peer nuevo si dice subir mucho, o lo dejan 60 s a prueba (como mucho 5 a la vez). Si en ese tiempo no ha subido lo bastante, lo echan con una lista de peers (PEERS) y un CLOSE, y no lo vuelven a aceptar en una hora.
 - Los nodos de arranque, que dan los primeros datos a quien acaba de llegar, cortan las conexiones que llevan 10 s sin interés y, en cualquier caso, a los 120 s.
 
-aceclient dice en MYINFO lo que sube de verdad. Sin port forwarding sube poco, así que es de los primeros en caer cuando sobran conexiones.
+aceclient dice en MYINFO lo que sube de verdad: la velocidad de ahora, el pico de la sesión del canal (`e`) y el pico real de los últimos 7 días UTC, de todos los canales juntos (`d`), sin pasar de `upload.max_rate`; con la subida desactivada, los picos van a 0 ([claves de MYINFO](protocolo.md#claves-de-myinfo)). Sin port forwarding sube poco, así que es de los primeros en caer cuando sobran conexiones.

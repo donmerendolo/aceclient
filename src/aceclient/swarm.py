@@ -14,7 +14,7 @@ import time
 from cryptography.hazmat.primitives.asymmetric import ed25519
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
-from . import collect
+from . import collect, stats
 from .bencode import bencode
 from .config import ago, cfg
 from .connections import Connections
@@ -227,6 +227,12 @@ class Swarm:
         self.made_out = None  # when the source made the last piece that went out
         self.stats_at, self.stats_from = self.opened_at, (None, 0)  # (edge, written)
         self._schedule_handle = None
+        # what it adds to stats.json; a probe adds nothing
+        self._stats = (
+            None
+            if collect.probing.get()
+            else stats.open_channel(transport.infohash.hex(), transport.name.strip())
+        )
 
     def need_schedule(self):
         """Coalesce schedule() calls triggered by a burst of wire messages."""
@@ -288,12 +294,21 @@ class Swarm:
         last = self.pieces.next - 1 if self.pieces.next is not None else -1
         first = self.start_piece if self.start_piece is not None else -1
         newest = self.newest if self.newest is not None else last
+        top = top_session = 0
+        if cfg.upload.enabled:
+            top_session = self.upload.top_rate
+            # the rate of now, as it may not be noted yet, but not the session's top:
+            # a channel open for longer than those days would go on telling a rate
+            # it had before them
+            top = max(self.upload.rate(), stats.top_up_rate())
+            if cfg.upload.max_rate > 0:  # it may have been higher, or off, then
+                top = min(top, int(cfg.upload.max_rate * 1000))
         return {
             "is_accessible": int(listener.port is not None),
             "down_rate": rate(self.rates),
             "up_rate": self.upload.rate(),
-            "top_up_rate": self.upload.top_rate,
-            "top_session_up_rate": self.upload.top_rate,
+            "top_up_rate": top,
+            "top_session_up_rate": top_session,
             "upload_rating": int(time.monotonic() - self.opened_at < STARTUP),
             # peers only announce pieces within their live window (823 by default)
             # of our position. Sending the start piece, as the official client
@@ -839,6 +854,7 @@ class Swarm:
                 collect.pace(self.t, self.pace.piece_secs, "closed")
             self.pace.remember()
             self.peers.remember()
+            self.sync_stats(time.monotonic(), save=True)
             if swarms.get(self.t.infohash) is self:
                 del swarms[self.t.infohash]
             self.peers.close()
@@ -869,18 +885,56 @@ class Swarm:
                 if len(p.down_samples) >= 2:
                     p.down_smooth.update(now, rate(p.down_samples))
             self.upload.sample(now)
+            self.note_rates()
             self.upload.rechoke()
             if now - self.stats_at >= STATUS_EVERY:
                 self.stats(now)
                 self.log_peers(now, logging.DEBUG)
                 self.pace.remember()
                 self.peers.remember()
+                self.sync_stats(now, save=True, force=False)
             if dead := self.dead(now):
                 if self.stalls.current:
                     dead += f". Cause: {self.stalls.cause(now)}"
                 self.log_peers(now)
                 raise ChannelDead(dead)
             await asyncio.sleep(1)
+
+    def note_rates(self):
+        """Tell the stats what all the open channels are uploading and downloading
+        now, together."""
+        if self._stats is None:  # a probe
+            return
+        # by infohash; itself too, should it not be in swarms
+        channels = {self.t.infohash: self} | {
+            s.t.infohash: s
+            for s in swarms.values()
+            if getattr(s, "_stats", None) is not None  # not a probe
+        }
+        up, down = [], []
+        for s in channels.values():
+            who = s.t.infohash.hex(), s.t.name.strip()
+            if cfg.upload.enabled:
+                up.append((*who, s.upload.rate()))
+            down.append((*who, rate(s.rates)))
+        stats.note_rates(up, down)
+
+    def sync_stats(self, now=None, *, save=False, force=True):
+        """Bring stats.json's figures up to date (now: monotonic, as elsewhere)."""
+        if self._stats is None:
+            return
+        now = time.monotonic() if now is None else now
+        self._stats.sync(
+            self.pieces.received,
+            self.upload.uploaded,
+            max(0.0, now - self.opened_at),
+            *self.stalls.totals(now),
+            getattr(self.out, "repeats", 0),
+            getattr(self.out, "remux_repeats", 0),
+            getattr(self.out, "repeat_secs", 0.0),
+            save=save,
+            force=force,
+        )
 
     def stats(self, now):
         """Log how far behind the live edge we are and whether we keep up with it."""

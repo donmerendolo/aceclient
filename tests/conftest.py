@@ -1,7 +1,7 @@
 import pytest
 from hypothesis import HealthCheck, settings
 
-from aceclient import channel, config, playlist
+from aceclient import channel, config, playlist, stats
 from aceclient import resolver as res
 
 # the fuzz tests (test_fuzz_*): a few hundred inputs each in every run; many more
@@ -26,6 +26,7 @@ def fresh_resolver(monkeypatch):
     monkeypatch.delenv("CONFIGURATION_DIRECTORY", raising=False)
     monkeypatch.setattr(config, "warnings", [])
     monkeypatch.setattr(config, "reload_error", None)
+    monkeypatch.setattr(stats, "_store", None)
     r = res.Resolver()
     r.load_cache = r.save_cache = lambda: None
     monkeypatch.setattr(channel, "resolver", r)

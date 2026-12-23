@@ -8,6 +8,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - `[collect]` guarda también los mensajes de los peers que aceclient no entiende, y el contenido de los avisos que se reenvían por el swarm que no usa, para saber qué dicen ([servidor](docs/servidor.md)).
 - `contrib/same_stream.py`: qué entradas de tus listas son el mismo stream, por tener el mismo content id o el mismo infohash ([servidor](docs/servidor.md)).
+- aceclient guarda en `stats.json`, en el directorio de estado, cuánto ha bajado y subido, cuántas veces y cuánto tiempo ha tenido canales abiertos, y sus parones y repeticiones, en total y de cada canal; también los picos históricos de subida y de bajada de todos juntos, con la fecha y los canales que había abiertos. Se conserva al reiniciar. Si el archivo no se puede leer, avisa y no lo sobrescribe.
 
 ### Corregido
 
@@ -49,6 +50,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ### Cambiado
 
+- La subida máxima que aceclient dice a los otros peers (MYINFO `d`) es ahora el pico real de los últimos 7 días, de todos los canales juntos, no solo el de la sesión, sin pasar de `upload.max_rate`.
 - Cuando un emisor repite un trozo, aceclient ya no salta sus piezas adivinando dónde acaba: las descarga (unos 10 MB por repetición) y deja fuera solo los fotogramas que ya habían salido, así que ya no tira vídeo nuevo por calcular mal ese final. La espera es casi siempre la misma. El log ya no dice `skipping pieces …` y las grabaciones ya no tienen `skipped.bin`: todas las piezas están en `pieces.bin`.
 - aceclient avisa si en `server.trusted_proxies` hay algo que no es una IP, como una subred (`10.0.0.0/8`) o un nombre. Antes lo ignoraba sin decir nada.
 - aceclient avisa también de las entradas de `log.record` y `trackers.extra` que no sirven, como un content id con `acestream://` delante o un tracker sin `udp://`.
