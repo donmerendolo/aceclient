@@ -122,16 +122,27 @@ def test_what_a_viewer_behind_waits_for_is_served_until_it_has_it(monkeypatch):
 def test_each_peers_upload_rate_is_sampled():
     import collections
 
+    from aceclient.pace import Smooth
     from aceclient.upload import rate
 
-    a, b = peer([]), peer([])
-    for p in (a, b):
+    a, b, connecting = peer([]), peer([]), peer([])
+    connecting.since = None
+    for p in (a, b, connecting):
         p.uploaded, p.up_samples = 0, collections.deque(maxlen=6)
-    s = uploads(a, b)
+        p.up_smooth = Smooth()
+    s = uploads(a, b, connecting)
     for t in range(4):
         a.uploaded = 1000 * t  # 1000 B/s; b sends nothing
+        connecting.uploaded = 5000 * t
         s.sample(100.0 + t)
     assert rate(a.up_samples) == 1000 and rate(b.up_samples) == 0
+    assert a.up_smooth.get() == 1000 and b.up_smooth.get() == 0
+    # connecting peers (since is None) are not sampled
+    assert len(connecting.up_samples) == 0 and connecting.up_smooth.value is None
+    # channel smooth rate tracks upload samples too
+    s.uploaded = 4000
+    s.sample(104.0)
+    assert s.smooth.get() > 0
 
 
 def test_bitfield_caps_huge_piece_gap():

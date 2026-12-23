@@ -20,7 +20,7 @@ from .config import ago, cfg
 from .connections import Connections
 from .listen import listener, swarms
 from .net import hostport
-from .pace import Pace, rate
+from .pace import Pace, Smooth, rate
 from .peer import Peer
 from .schedule import Pieces
 from .stall import Stalls, resync_after
@@ -186,6 +186,7 @@ class Swarm:
             ed25519.Ed25519PrivateKey.generate()
         )  # our node_id, signs EXTEND
         self.rates = collections.deque(maxlen=6)  # (time, received) once a second
+        self.down_smooth = Smooth()
         self.top_rate = 0
         self.start_piece = None
         self.pace = Pace(transport)
@@ -857,7 +858,16 @@ class Swarm:
             except Exception:
                 log.exception("scheduler error")
             self.rates.append((now, self.pieces.received))
-            self.top_rate = max(self.top_rate, rate(self.rates))
+            down = rate(self.rates)
+            if len(self.rates) >= 2:
+                self.down_smooth.update(now, down)
+            self.top_rate = max(self.top_rate, down)
+            for p in self.connected.values():
+                if p.since is None:
+                    continue
+                p.down_samples.append((now, p.got_bytes))
+                if len(p.down_samples) >= 2:
+                    p.down_smooth.update(now, rate(p.down_samples))
             self.upload.sample(now)
             self.upload.rechoke()
             if now - self.stats_at >= STATUS_EVERY:
@@ -921,8 +931,8 @@ class Swarm:
             "behind_live": behind,
             "pace": self.pace.piece_secs,
             "declared_pace": self.pace.declared,
-            "down": rate(self.rates),
-            "up": self.upload.rate(),
+            "down": self.down_smooth.get(rate(self.rates)),
+            "up": self.upload.smooth.get(self.upload.rate()),
             "got": self.pieces.received,  # bytes, since the channel opened
             "sent": self.upload.uploaded,
             "stall": stall
@@ -942,8 +952,8 @@ class Swarm:
                     "incoming": p.incoming,
                     "choked": p.choked,
                     "lagging": p.lagging,
-                    "rate": p.recent_rate(now),
-                    "up": rate(p.up_samples),
+                    "rate": p.down_smooth.get(rate(p.down_samples)),
+                    "up": p.up_smooth.get(rate(p.up_samples)),
                     "got": p.got_bytes,
                     "sent": p.uploaded,
                     "pieces": len(p.have),

@@ -116,3 +116,37 @@ def test_remembered_pace_persists_in_paces_json_and_ignores_corrupt(
     assert Pace(t).remembered is None
     monkeypatch.setattr(pace, "_known_paces", {ih.hex(): 9999.0})
     assert Pace(t).remembered is None
+
+
+def test_smooth_seeds_smooths_bursts_tracks_steps_and_settles_to_zero():
+    from aceclient.pace import Smooth
+
+    s = Smooth(tau=2.5)
+    assert s.get(123) == 123
+    # first update seeds directly with no ramp from 0
+    assert s.update(10.0, 500_000) == 500_000
+    assert s.get() == 500_000
+
+    # non-positive dt leaves the value unchanged
+    assert s.update(10.0, 2_000_000) == 500_000
+    assert s.update(9.0, 2_000_000) == 500_000
+
+    # alternating bursts are damped between 0 and 600 KB/s
+    vals = []
+    for k in range(1, 9):
+        raw = 600_000 if k % 2 else 0
+        vals.append(s.update(10.0 + k, raw))
+    assert all(0 < v < 600_000 for v in vals)
+
+    # a large sustained step moves decisively within 2 s
+    base = s.update(20.0, 500_000)
+    s.update(21.0, 2_000_000)
+    after_2s = s.update(22.0, 2_000_000)
+    assert after_2s - base > 700_000
+
+    # dropping to 0 settles cleanly to 0 once below 500 B/s
+    t = 22.0
+    for _ in range(30):
+        t += 1.0
+        out = s.update(t, 0)
+    assert out == 0 and s.value == 0.0

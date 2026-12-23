@@ -24,7 +24,7 @@ from .net import hostport
 # rows below don't move at once, and you see who left), in seconds
 EVENTS = 200
 CLOSED = 10
-REFRESH = 1.0
+REFRESH = 2.0
 GONE = 30.0
 
 # log lines are numbered across channels, so the page asks only for the ones after

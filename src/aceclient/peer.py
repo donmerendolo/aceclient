@@ -13,6 +13,7 @@ import time
 from . import collect
 from .config import cfg
 from .net import source
+from .pace import Smooth
 from .trackers import usable
 from .wire import (
     BITFIELD,
@@ -118,6 +119,11 @@ class Peer:
         self.upload_ready = asyncio.Event()
         self.uploaded = 0  # bytes of chunks sent to it
         self.up_samples = collections.deque(maxlen=6)  # (time, uploaded) once a second
+        self.down_samples = collections.deque(
+            maxlen=6
+        )  # (time, got_bytes) once a second
+        self.up_smooth = Smooth()
+        self.down_smooth = Smooth()
         self.said_lagging = False  # logged that it lags
         self.lagging = False  # taken to be watching in time shift (see Swarm)
         self.deliveries = collections.deque()  # (time, bytes) of chunks it sent us

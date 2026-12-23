@@ -55,6 +55,7 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - `upload.keep` cuenta como mínimo lo que diga `stream.start_behind`: esas piezas ya están en memoria para los espectadores, así que también se ofrecen a otros peers, igual que las que espera un reproductor atrasado (en pausa, por ejemplo). Si pones menos, el log lo avisa. Con `0` sigue sin guardarse ninguna.
 - `upload.slots` pasa a ser `0` (automático) por defecto: aceclient ajusta solo cuántas plazas de subida abre en cada canal según la latencia de entrega y el margen sobre el bitrate real (con plazas optimistas dinámicas cuando hay peers esperando), en vez de quedarse fijo en 4. Si pones un número > 0 en la configuración, sigue fijando ese número de plazas.
 - `/status` muestra ahora la IP y puerto anunciados (cuando hay port forwarding) en la cabecera, y en cada canal el contador de repeticiones normales y remux y los segundos repetidos acumulados, en lugar del campo `repeating`.
+- `/status` se actualiza ahora cada 2 segundos, suaviza las velocidades de bajada y subida de cada canal y peer con una media móvil ligera para evitar saltos bruscos, y quita el reloj `actualizado HH:MM:SS` de la cabecera (solo aparece aviso si aceclient deja de responder).
 - Si un canal tiene todas las plazas ocupadas (`peers.max_peers`) y llega otro peer, aceclient le da la de uno que lleve más de un minuto sin haber dado, ofrecido ni pedido nada. Antes lo rechazaba, y esos peers mudos podían ocupar plazas durante horas.
 
 ## [0.7.0] - 2026-12-16

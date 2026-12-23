@@ -10,7 +10,7 @@ import struct
 import time
 
 from .config import cfg
-from .pace import rate
+from .pace import Smooth, rate
 from .wire import HAVE, LOST, MAX_BITFIELD
 
 # who gets the slots: when upload.slots == 0 (default, automatic), slot count
@@ -51,6 +51,7 @@ class Uploads:
         self.turns = []  # peer addresses, in the order slots go round
         self.rechoked_at, self.turned_at = -1e9, time.monotonic()
         self.rates = collections.deque(maxlen=6)  # (time, uploaded) once a second
+        self.smooth = Smooth()
         self.top_rate = 0
         self.auto_slots = INITIAL_AUTO_SLOTS
         self.shrunk_at = -1e9  # last auto shrink: ignore older stale latency samples
@@ -61,9 +62,18 @@ class Uploads:
         if self.store and not cfg.upload.enabled:
             self.drop()
         self.rates.append((now, self.uploaded))
+        up = rate(self.rates)
+        if len(self.rates) >= 2:
+            self.smooth.update(now, up)
         for p in self.connected.values():  # each peer's too, shown in /status
+            if p.since is None:
+                continue
             p.up_samples.append((now, p.uploaded))
-        self.top_rate = max(self.top_rate, rate(self.rates))
+            if (sm := getattr(p, "up_smooth", None)) is not None and len(
+                p.up_samples
+            ) >= 2:
+                sm.update(now, rate(p.up_samples))
+        self.top_rate = max(self.top_rate, up)
 
     def rate(self):
         return rate(self.rates)

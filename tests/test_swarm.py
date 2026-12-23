@@ -401,6 +401,26 @@ def test_status_and_describe_peer_report_node_roles():
             )
 
 
+def test_status_reports_smoothed_channel_and_peer_rates():
+    s = Swarm(T, [], None)
+    p = Peer(s, ("1.2.3.4", 1))
+    p.since = 1.0
+    s.connected[p.addr] = p
+    # raw rates are higher/lower than the smoothed values to prove status() uses Smooth
+    s.rates.extend([(1.0, 0), (6.0, 5_000_000)])
+    s.down_smooth.update(6.0, 400_000)
+    s.upload.rates.extend([(1.0, 0), (6.0, 2_500_000)])
+    s.upload.smooth.update(6.0, 200_000)
+    p.down_samples.extend([(1.0, 0), (6.0, 3_000_000)])
+    p.down_smooth.update(6.0, 300_000)
+    p.up_samples.extend([(1.0, 0), (6.0, 1_500_000)])
+    p.up_smooth.update(6.0, 100_000)
+    st = s.status(6.0)
+    assert (st["down"], st["up"]) == (400_000, 200_000)
+    (row,) = st["peers"]
+    assert (row["rate"], row["up"]) == (300_000, 100_000)
+
+
 def _video_piece(t0, dur, step=0.04):
     """Build a synthetic MPEG-TS piece spanning `dur` seconds starting at `t0`."""
     from tsdata import VIDEO_PID, pes

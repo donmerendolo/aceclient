@@ -67,6 +67,34 @@ def rate(samples):
     return int((b1 - b0) / (t1 - t0)) if t1 > t0 else 0
 
 
+SMOOTH_TAU = 2.5  # seconds: light EMA over 1s rate samples for /status display
+
+
+class Smooth:
+    """Light time-aware exponential moving average for /status speeds."""
+
+    def __init__(self, tau=SMOOTH_TAU):
+        self.tau = tau
+        self.value = None
+        self.at = None
+
+    def update(self, now, raw):
+        if self.value is None or self.at is None:
+            self.value = float(raw)
+        else:
+            dt = now - self.at
+            if dt > 0:
+                alpha = 1.0 - math.exp(-dt / self.tau)
+                self.value += alpha * (raw - self.value)
+        if raw == 0 and self.value < 500:  # < 0.5 KB/s: settle cleanly to 0
+            self.value = 0.0
+        self.at = now
+        return round(self.value)
+
+    def get(self, fallback=0):
+        return round(self.value) if self.value is not None else fallback
+
+
 class Pace:
     def __init__(self, t):
         self.t = t

@@ -127,9 +127,9 @@ Si llegas a aceclient a través de un proxy inverso (SWAG, nginx, Caddy...), tod
 
 ## Estado de los canales (`/status`)
 
-Con el servidor HTTP activo, `http://<máquina>:<puerto>/status` (o solo `http://<máquina>:<puerto>/`, que lleva ahí) muestra la dirección pública y el puerto con los que se anuncia aceclient cuando tiene port forwarding, los canales abiertos y los últimos cerrados, y se actualiza solo cada segundo. De cada canal enseña:
+Con el servidor HTTP activo, `http://<máquina>:<puerto>/status` (o solo `http://<máquina>:<puerto>/`, que lleva ahí) muestra la dirección pública y el puerto con los que se anuncia aceclient cuando tiene port forwarding, los canales abiertos y los últimos cerrados, y se actualiza solo cada 2 segundos. De cada canal enseña:
 
-- estado (abriendo: aún ningún peer ha dicho qué piezas tiene; cargando: ya ha elegido dónde empezar, pero no ha salido vídeo; reproduciendo; parado; o cerrado), cada uno con su símbolo, espectadores, retraso (segundos por detrás de la pieza más nueva que se conoce), bajada y subida, y lo recibido y enviado en total desde que se abrió;
+- estado (abriendo: aún ningún peer ha dicho qué piezas tiene; cargando: ya ha elegido dónde empezar, pero no ha salido vídeo; reproduciendo; parado; o cerrado), cada uno con su símbolo, espectadores, retraso (segundos por detrás de la pieza más nueva que se conoce), bajada y subida (con media móvil ligera), y lo recibido y enviado en total desde que se abrió;
 - ritmo real del emisor frente al declarado, y cuántas repeticiones normales y remux ha tenido el canal con los segundos acumulados;
 - un parón en curso, con su causa; y por qué terminó, si está cerrado (sus datos se quedan como estaban al cerrarse, en gris);
 - la antigüedad del vídeo que sale (cuánto hace que el emisor hizo esa pieza) y, si no se reproduce, por qué;

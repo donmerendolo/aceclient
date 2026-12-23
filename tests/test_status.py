@@ -245,3 +245,13 @@ def test_a_dead_infohash_and_its_channel_share_one_card(monkeypatch):
     (card,) = status.view()["channels"]
     assert card["id"] == "a" * 40 and card["closed"] is None
     assert [e["text"] for e in card["events"]] == ["no peer"]
+
+
+def test_status_refreshes_every_2s_and_omits_updated_clock():
+    assert status.REFRESH == 2.0
+    html = status.page()
+    assert '<span class="updated" id="updated" hidden></span>' in html
+    assert 'updated: t => "updated " + t' not in html
+    assert 'updated: t => "actualizado " + t' not in html
+    assert "noAnswer:" in html
+    assert "unreachable:" in html
