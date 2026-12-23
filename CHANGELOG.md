@@ -4,6 +4,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-23
+
 ### Añadido
 
 - `[collect]` guarda también los mensajes de los peers que aceclient no entiende, y el contenido de los avisos que se reenvían por el swarm que no usa, para saber qué dicen ([servidor](docs/servidor.md)).
@@ -11,6 +13,19 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - aceclient guarda en `stats.json`, en el directorio de estado, cuánto ha bajado y subido, cuántas veces y cuánto tiempo ha tenido canales abiertos, y sus parones y repeticiones, en total y de cada canal; también los picos históricos de subida y de bajada de todos juntos, con la fecha y los canales que había abiertos. Se conserva al reiniciar. Si el archivo no se puede leer, avisa y no lo sobrescribe.
 - Página nueva, `/stats`, con esas estadísticas: los totales, los picos de bajada y de subida (cuándo fueron y con qué canales) y una tabla con todos los canales que has abierto, que se puede ordenar y filtrar. `/stats.json` da lo mismo como datos. El directo está en `/live`, y arriba de cada página está el enlace a la otra ([servidor](docs/servidor.md#estadísticas-stats)).
 - Las grabaciones llevan un `summary.json` con el resumen de la sesión entera: duración, bajado y subido, picos, parones y repeticiones ([parones](docs/parones.md)). `[collect]` guarda también, de cada canal que se abre, lo bajado y subido, los parones y las repeticiones; una base de datos ya empezada se amplía sola.
+
+### Cambiado
+
+- La subida máxima que aceclient dice a los otros peers (MYINFO `d`) es ahora el pico real de los últimos 7 días, de todos los canales juntos, no solo el de la sesión, sin pasar de `upload.max_rate`.
+- Cuando un emisor repite un trozo, aceclient ya no salta sus piezas adivinando dónde acaba: las descarga (unos 10 MB por repetición) y deja fuera solo los fotogramas que ya habían salido, así que ya no tira vídeo nuevo por calcular mal ese final. La espera es casi siempre la misma. El log ya no dice `skipping pieces …` y las grabaciones ya no tienen `skipped.bin`: todas las piezas están en `pieces.bin`.
+- aceclient avisa si en `server.trusted_proxies` hay algo que no es una IP, como una subred (`10.0.0.0/8`) o un nombre. Antes lo ignoraba sin decir nada.
+- aceclient avisa también de las entradas de `log.record` y `trackers.extra` que no sirven, como un content id con `acestream://` delante o un tracker sin `udp://`.
+- `upload.keep` cuenta como mínimo lo que diga `stream.start_behind`: esas piezas ya están en memoria para los espectadores, así que también se ofrecen a otros peers, igual que las que espera un reproductor atrasado (en pausa, por ejemplo). Si pones menos, el log lo avisa. Con `0` sigue sin guardarse ninguna.
+- `upload.slots` pasa a ser `0` (automático) por defecto: aceclient ajusta solo cuántas plazas de subida abre en cada canal según la latencia de entrega y el margen sobre el bitrate real (con plazas optimistas dinámicas cuando hay peers esperando), en vez de quedarse fijo en 4. Si pones un número > 0 en la configuración, sigue fijando ese número de plazas.
+- La página del estado en directo está ahora en `/live`, y sus datos, en `/live.json`. No hace falta cambiar nada: `/status` lleva a `/live`, y `/status.json` sigue dando los mismos datos ([servidor](docs/servidor.md#estado-de-los-canales-live)).
+- `/live` muestra ahora la IP y puerto anunciados (cuando hay port forwarding) en la cabecera, y en cada canal el contador de repeticiones normales y remux y los segundos repetidos acumulados, en lugar del campo `repeating`.
+- `/live` se actualiza ahora cada 2 segundos, suaviza las velocidades de bajada y subida de cada canal y peer con una media móvil ligera para evitar saltos bruscos, y quita el reloj `actualizado HH:MM:SS` de la cabecera (solo aparece aviso si aceclient deja de responder).
+- Si un canal tiene todas las plazas ocupadas (`peers.max_peers`) y llega otro peer, aceclient le da la de uno que lleve más de un minuto sin haber dado, ofrecido ni pedido nada. Antes lo rechazaba, y esos peers mudos podían ocupar plazas durante horas.
 
 ### Corregido
 
@@ -55,19 +70,6 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - El log achacaba algunos parones a quien no era: una pausa del emisor podía salir como `download` o `late news`, una falta de piezas en los peers como `emitter`, y quedarse sin peers como otra cosa. Ahora se mira todo lo que pasa desde la última pieza que salió, y la causa es la de la pieza en la que se paró el vídeo, aunque luego se salte. Los parones que acaban justo al pasar el límite también se cuentan, y una ráfaga al abrir el canal ya no hace contar como parón pausas normales.
 - Un canal podía empezar con mucho menos colchón que `stream.start_behind` si, al abrirlo, los peers tardaban más de 3 s en dejarnos descargar o en mandar la primera pieza, y el bitrate que declara no era el real. Ahora el ritmo del emisor se mide igualmente, y el vídeo empieza donde toca.
 - Tras varios fallos de los servidores que resuelven los content ids, sin listas en `[playlists.sources]`, un solo fallo más bastaba para dejar de preguntarles 15 minutos, aunque entre medias hubieran contestado bien. Ahora, cuando contestan al abrir un canal, la espera vuelve a empezar desde 1 minuto.
-
-### Cambiado
-
-- La subida máxima que aceclient dice a los otros peers (MYINFO `d`) es ahora el pico real de los últimos 7 días, de todos los canales juntos, no solo el de la sesión, sin pasar de `upload.max_rate`.
-- Cuando un emisor repite un trozo, aceclient ya no salta sus piezas adivinando dónde acaba: las descarga (unos 10 MB por repetición) y deja fuera solo los fotogramas que ya habían salido, así que ya no tira vídeo nuevo por calcular mal ese final. La espera es casi siempre la misma. El log ya no dice `skipping pieces …` y las grabaciones ya no tienen `skipped.bin`: todas las piezas están en `pieces.bin`.
-- aceclient avisa si en `server.trusted_proxies` hay algo que no es una IP, como una subred (`10.0.0.0/8`) o un nombre. Antes lo ignoraba sin decir nada.
-- aceclient avisa también de las entradas de `log.record` y `trackers.extra` que no sirven, como un content id con `acestream://` delante o un tracker sin `udp://`.
-- `upload.keep` cuenta como mínimo lo que diga `stream.start_behind`: esas piezas ya están en memoria para los espectadores, así que también se ofrecen a otros peers, igual que las que espera un reproductor atrasado (en pausa, por ejemplo). Si pones menos, el log lo avisa. Con `0` sigue sin guardarse ninguna.
-- `upload.slots` pasa a ser `0` (automático) por defecto: aceclient ajusta solo cuántas plazas de subida abre en cada canal según la latencia de entrega y el margen sobre el bitrate real (con plazas optimistas dinámicas cuando hay peers esperando), en vez de quedarse fijo en 4. Si pones un número > 0 en la configuración, sigue fijando ese número de plazas.
-- La página del estado en directo está ahora en `/live`, y sus datos, en `/live.json`. No hace falta cambiar nada: `/status` lleva a `/live`, y `/status.json` sigue dando los mismos datos ([servidor](docs/servidor.md#estado-de-los-canales-live)).
-- `/live` muestra ahora la IP y puerto anunciados (cuando hay port forwarding) en la cabecera, y en cada canal el contador de repeticiones normales y remux y los segundos repetidos acumulados, en lugar del campo `repeating`.
-- `/live` se actualiza ahora cada 2 segundos, suaviza las velocidades de bajada y subida de cada canal y peer con una media móvil ligera para evitar saltos bruscos, y quita el reloj `actualizado HH:MM:SS` de la cabecera (solo aparece aviso si aceclient deja de responder).
-- Si un canal tiene todas las plazas ocupadas (`peers.max_peers`) y llega otro peer, aceclient le da la de uno que lleve más de un minuto sin haber dado, ofrecido ni pedido nada. Antes lo rechazaba, y esos peers mudos podían ocupar plazas durante horas.
 
 ## [0.7.0] - 2026-12-16
 
