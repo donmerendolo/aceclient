@@ -73,6 +73,23 @@ def test_everything_goes_in_and_only_the_last_minutes_stay(tmp_path, monkeypatch
     assert read(last, "out.ts") == b"TS3"
 
 
+def test_same_clock_time_on_two_days_keeps_separate_pieces(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    monkeypatch.setattr(cfg.log, "record_minutes", 1500.0)
+    now = 1_000_000.0
+    r = Recorder(T, now=now)
+    record._writer.join()
+    for i in range(2):
+        r.store(now + i * 86400, {"kind": "piece", "index": i, "data": bytes([i])})
+    r.close()
+    record._writer.join()
+    assert r.segments[0] < r.segments[1]
+    for i, seg in enumerate(r.segments):
+        (e,) = events(seg)
+        assert e["index"] == i and e["offset"] == 0
+        assert read(seg, "pieces.bin") == bytes([i])
+
+
 def test_a_disk_error_ends_the_recording_not_the_channel(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
     r = Recorder(T)
@@ -122,11 +139,25 @@ def test_a_disk_error_never_breaks_closing_with_a_summary(
     assert "a write failed" not in caplog.text
 
 
+def test_wire_and_log_data_count_against_the_recording_limit(tmp_path, monkeypatch):
+    monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    monkeypatch.setattr(record, "_writer", record.Writer("record", 4096))
+    r = Recorder(T)
+    r.wire(("192.0.2.1", 1), "in", bytes([5]) + bytes(5000))
+    assert r.gap is not None
+    r.gap = None
+    r.line(logging.makeLogRecord({"levelname": "INFO", "msg": "x" * 5000}))
+    assert r.gap is not None
+    r.close()
+    record._writer.join()
+
+
 def test_a_slow_disk_never_holds_up_the_channel(tmp_path, monkeypatch, caplog):
     import threading
 
     monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
-    monkeypatch.setattr(record, "_writer", record.Writer("record", 100))
+    limit = 2 * record.EVENT_COST + 100
+    monkeypatch.setattr(record, "_writer", record.Writer("record", limit))
     r = Recorder(T)
     go = threading.Event()
     real = r.store
@@ -179,10 +210,14 @@ def test_a_settings_change_while_recording_goes_in(tmp_path, monkeypatch):
 
 def test_reopening_in_the_same_second_still_records(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg.log, "record_dir", str(tmp_path))
+    monkeypatch.setattr(record.time, "time", lambda: 1_000_000.0)
     a = Recorder(T, now=1_000_000.0)
+    a.out(b"first")
     a.close()
     b = Recorder(T, now=1_000_000.0)
     b.out(b"TS")
     b.close()
     record._writer.join()
     assert not b.broken
+    assert read(a.segments[0], "out.ts") == b"first"
+    assert read(b.segments[0], "out.ts") == b"TS"

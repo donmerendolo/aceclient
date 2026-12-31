@@ -5,7 +5,7 @@ its last log.record_minutes, in a folder of its own (docs/parones.md).
         transport.acelive   the channel's transport file
         info.json           aceclient's version, the channel, the settings in use
         summary.json        how the whole session went, written as the channel closes
-        seg-<HHMMSS>/       one per minute, the older ones deleted as new ones come:
+        seg-<YYYYmmdd-HHMMSS>/  one per minute (UTC), older ones deleted as new ones come:
             events.jsonl    a line per thing: every message to and from each peer
                             (handshakes included; a PIECE's header only), every
                             piece kept, every log line of the channel (debug too)
@@ -27,6 +27,7 @@ import math
 import os
 import re
 import shutil
+import tempfile
 import time
 import weakref
 
@@ -47,6 +48,7 @@ BUFFER = 1 << 20  # bytes each file holds in memory between writes to disk
 # opening while the disk doesn't answer for 25 s, with 256 MB (Dec 2026): more
 # would be too much memory for a small server, so that much is left out
 MAX_WAITING = 256 << 20
+EVENT_COST = 1024  # allowance for the queued callback, event dict and small fields
 _open = weakref.WeakSet()  # the recordings going on
 _files = set()  # the recordings with files open (the writer thread's only)
 
@@ -134,9 +136,13 @@ class Recorder:
         if self.files and now - self.seg_start < SEGMENT:
             return self.files
         self.shut()
-        name = "seg-" + time.strftime("%H%M%S", time.localtime(now))
+        # UTC also distinguishes the two occurrences of an hour when DST ends.
+        name = "seg-" + time.strftime("%Y%m%d-%H%M%S", time.gmtime(now))
         path = os.path.join(self.dir, name)
-        os.makedirs(path, exist_ok=True)
+        try:
+            os.mkdir(path)
+        except FileExistsError:  # reopened in the same second: offsets start at zero
+            path = tempfile.mkdtemp(prefix=name + "-", dir=self.dir)
         # open for the whole minute, buffered, and flushed every second (see
         # flush): a recording cut short (aceclient killed) loses at most that and
         # what was still waiting. close() shuts them
@@ -166,7 +172,11 @@ class Recorder:
             secs, self.gap = round(now - self.gap, 1), None
             _writer.put(lambda: self.store(now, {"kind": "gap", "secs": secs}), 0)
             log.warning("recording again: %.1fs of it were left out", secs)
-        if not _writer.put(lambda: self.store(now, event), 1 + len(data or b"")):
+        # The wire body stays binary until written. A log character can occupy
+        # up to four bytes in memory, even before JSON encoding.
+        size = EVENT_COST + len(data or b"") + len(event.get("body", b""))
+        size += 4 * len(event.get("text", ""))
+        if not _writer.put(lambda: self.store(now, event), size):
             self.gap = now
             log.warning(
                 "the disk can't keep up: the recording leaves out what comes "
@@ -186,6 +196,8 @@ class Recorder:
                 event |= {"offset": self.offset, "len": len(data)}
                 files["pieces"].write(data)
                 self.offset += len(data)
+            if (body := event.pop("body", None)) is not None:
+                event["hex"] = body.hex()
             files["events"].write(json.dumps({"t": round(now, 6)} | event) + "\n")
         except OSError as e:
             self.fail(e)
@@ -199,7 +211,7 @@ class Recorder:
             dir=direction,
             id=m[0] if kind == "msg" and m else None,
             size=len(m),
-            hex=body.hex(),
+            body=body,
         )
 
     def piece(self, idx, ts, piece):
