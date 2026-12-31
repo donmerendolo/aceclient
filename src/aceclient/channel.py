@@ -364,10 +364,17 @@ class Channel:
                     asyncio.to_thread(known_paces),
                     asyncio.to_thread(stats.load),
                 )
-            except NoPeerHasIt as e:
+            except ResolveFailed as e:
+                # Another viewer may have opened this stream by content id
+                # while we waited for metadata. Share it and keep its live card.
+                if isinstance(e, NoPeerHasIt):
+                    index = await asyncio.to_thread(live_index)
+                if open_one and (chan := open_one(bytes.fromhex(ih))):
+                    return chan
+                if not isinstance(e, NoPeerHasIt):
+                    raise
                 # no transport, so no channel: its card says so, as a dead one's,
                 # under the name Ace's index gives it, or gave it
-                index = await asyncio.to_thread(live_index)
                 answered, asked, listed = e.trackers
                 asked = f"trackers: {answered} of {asked} answered, {listed} peers"
                 events = [

@@ -12,6 +12,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 - Las sondas de `[collect]` dejan de pedir las piezas que un peer ha retirado y, al reintentar, guardan la hora de la pieza que recibieron en ese intento.
 - Con el disco lento, los mensajes de los peers y el log también cuentan para el límite de memoria de las grabaciones.
 - Las grabaciones largas ya no mezclan piezas de días distintos ni de la hora que se repite al cambiar al horario de invierno. Las carpetas de cada minuto incluyen la fecha y la hora en UTC.
+- Con `server.idle_close = 0` el reproductor ya puede seguir la redirección de `getstream`. Si se accede al mismo canal por varios identificadores, se respeta el tiempo de espera desde que se fue el último espectador.
+- Si se abre un canal por content id mientras se busca su infohash, ambas peticiones comparten el canal aunque falle la búsqueda. El canal sigue apareciendo abierto en `/live` y `/stats`.
 
 ## [0.8.0] - 2026-12-23
 

@@ -386,6 +386,31 @@ def test_concurrent_open_for_same_infohash_reuses_channel_after_trackers_await(
     assert set(c1.record.ids) == {t1.content_id, t2.content_id}
 
 
+@pytest.mark.parametrize("network_error", [False, True])
+def test_infohash_failure_reuses_channel_opened_while_resolving(
+    monkeypatch, network_error
+):
+    from aceclient import metadata, status
+
+    t = transport()
+    opened = {}
+    monkeypatch.setattr(status, "records", {})
+    monkeypatch.setattr(channel, "live_index", dict)
+
+    async def no_peer(ih, extra):
+        record, _ = status.opened(t)
+        opened[t.infohash] = SimpleNamespace(record=record)
+        if network_error:
+            raise ResolveFailed("trackers unavailable")
+        raise metadata.NoPeerHasIt("no peer had it")
+
+    monkeypatch.setattr(channel, "resolve_infohash", no_peer)
+    ch = asyncio.run(Channel.open(f"infohash:{t.infohash.hex()}", open_one=opened.get))
+    assert ch is opened[t.infohash]
+    (card,) = status.view()["channels"]
+    assert card["id"] == t.content_id and card["closed"] is None
+
+
 def test_an_infohash_no_peer_has_is_a_dead_channel_with_a_card(monkeypatch):
     from aceclient import metadata, status
 

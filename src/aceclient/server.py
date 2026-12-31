@@ -37,6 +37,7 @@ LIVE_PATHS = (
 OLD_LIVE = {"/status": b"live", "/status/": b"../live"}
 STATS_PATHS = ("/stats", "/stats.json", "/stats/stats.json")
 HEAD_TIMEOUT = 10.0  # seconds a client has to send its request line and headers
+PLAYBACK_WAIT = 10.0  # seconds to follow getstream's redirect or JSON playback URL
 # seconds a write may block on a client that reads nothing (not video's: a
 # viewer has stream.viewer_backlog, see Output)
 WRITE_TIMEOUT = 30.0
@@ -75,6 +76,7 @@ class Session:
         self.id = secrets.token_hex(16)  # unguessable: it is all /ace/cmd asks for
         self.cid, self.infohash, self.pid = cid, infohash, pid
         self.readers = set()  # the Requests playing it: stop closes them
+        self.play_by = 0.0  # monotonic deadline for a player handed a new URL
 
 
 class Request:
@@ -88,7 +90,7 @@ class Request:
         self.t0 = time.monotonic()
         self.sent = 0  # bytes of body sent
         self.outcome = "error"
-        self.cid = None  # the channel it asked for, once known
+        self.channel = None  # the shared channel, once opened
         self.level = logging.INFO  # of its log lines
         self.host = None  # its Host header, for the URLs it is given
         self.scheme = "http"  # of those URLs: https behind a proxy that says so
@@ -177,19 +179,25 @@ class Server:
     def __init__(self, fixed=None):
         self.fixed = fixed
         self.channels = {}  # content_id -> task resolving to a Channel
-        self.reapers = {}  # content_id -> single pending close_if_idle task
+        self.reapers = {}  # swarm task -> single pending close_if_idle task
         self.sessions = {}  # session id -> Session, oldest first
         self.connections = 0
 
-    def schedule_reap(self, cid):
-        """Keep at most one idle-close timer per channel (resets on each departure)."""
-        if old := self.reapers.pop(cid, None):
+    def cancel_reap(self, chan):
+        if old := self.reapers.pop(chan.task, None):
             old.cancel()
-        task = asyncio.create_task(self.close_if_idle(cid))
-        self.reapers[cid] = task
+
+    def schedule_reap(self, chan):
+        """One idle timer for all content ids and the infohash of this channel."""
+        self.cancel_reap(chan)
+        if chan.out.queues:
+            return
+        key = chan.task
+        task = asyncio.create_task(self.close_if_idle(chan))
+        self.reapers[key] = task
         task.add_done_callback(
             lambda t: (
-                self.reapers.pop(cid, None) if self.reapers.get(cid) is t else None
+                self.reapers.pop(key, None) if self.reapers.get(key) is t else None
             )
         )
 
@@ -241,8 +249,8 @@ class Server:
                 r.outcome,
             )
             # cancelled: the server is shutting down, no channel to close later
-            if r.cid and not asyncio.current_task().cancelling():
-                self.schedule_reap(r.cid)
+            if r.channel is not None and not asyncio.current_task().cancelling():
+                self.schedule_reap(r.channel)
 
     async def playlist(self, r, method, url):
         name = urllib.parse.unquote(url.path)  # spaces, accents
@@ -340,20 +348,20 @@ class Server:
             ih = valid_infohash(ih_given)
             key = f"infohash:{ih}" if ih else None
             bad_what = f"not an infohash: {ih_given[:60]!r}"
-        r.cid = key
         if not key or len(pid) > MAX_PID:
             if as_json:
                 return await r.json(None, "failed to load content")
             what = bad_what if not key else "pid too long"
             return await r.status(b"400 Bad Request", f"400, {what}")
         try:
-            chan = await self.channel(key)
+            r.channel = chan = await self.channel(key)
         except Exception as e:  # noqa: BLE001 - reported to the HTTP client
             if as_json:
                 log.warning("cannot open %s: %s", key, e)
                 return await r.json(None, "failed to load content")
             return await cannot_open(r, key, e)
         s = self.session_for(key, chan.t.infohash.hex(), pid)
+        s.play_by = time.monotonic() + PLAYBACK_WAIT
         bind = f"[{cfg.server.bind}]" if ":" in cfg.server.bind else cfg.server.bind
         base = f"{r.scheme}://{r.host or f'{bind}:{cfg.server.port}'}/ace"
         where = f"{s.infohash}/{s.id}"
@@ -405,6 +413,8 @@ class Server:
             if method_ != "stop":
                 return await r.json(None, f"unknown method: {method_[:40]}")
             del self.sessions[sid]
+            if s.play_by:
+                r.channel = _ready_channel(self.channels.get(s.cid))
             for reader in s.readers:
                 reader.stopped.set()
             log.info("session %s stopped", sid[:8])
@@ -413,13 +423,12 @@ class Server:
             chan = _ready_channel(self.channels.get(s.cid))
             swarm = chan and (getattr(chan, "swarm", None) or chan.record.swarm)
             return await r.json(stat(swarm, s) if swarm else {})
-        r.cid = s.cid
         try:
-            chan = await self.channel(s.cid)
+            r.channel = chan = await self.channel(s.cid)
         except Exception as e:  # noqa: BLE001 - reported to the HTTP client
             return await cannot_open(r, s.cid, e)
-        if old := self.reapers.pop(s.cid, None):
-            old.cancel()
+        if method != "HEAD":
+            s.play_by = 0.0
         s.readers.add(r)
         try:
             await self.stream(r, method, chan)
@@ -436,7 +445,9 @@ class Server:
             )
         task = self.channels[cid]
         try:
-            return await asyncio.shield(task)
+            chan = await asyncio.shield(task)
+            self.cancel_reap(chan)
+            return chan
         except Exception:
             if self.channels.get(cid) is task:
                 del self.channels[cid]  # the next request tries again
@@ -447,6 +458,9 @@ class Server:
         for task in self.channels.values():
             chan = _ready_channel(task, alive=True)
             if chan is not None and chan.t.infohash == infohash:
+                # Claim it before the caller waiting on Channel.open wakes up:
+                # an idle timer can otherwise close it between the two tasks.
+                self.cancel_reap(chan)
                 return chan
         return None
 
@@ -532,18 +546,29 @@ class Server:
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
-    async def close_if_idle(self, cid):
-        await asyncio.sleep(cfg.server.idle_close)
-        chan = _ready_channel(self.channels.get(cid))
-        if chan is not None and not chan.out.queues:
-            log.warning("closing idle channel %s", cid)
-            chan.task.cancel()
-            # every content id of it (the same stream under other ids)
-            ids = {c for c, t in self.channels.items() if _ready_channel(t) is chan}
-            for c in ids:
-                del self.channels[c]
-            for sid in [k for k, s in self.sessions.items() if s.cid in ids]:
-                del self.sessions[sid]  # the engine's sessions end with their channel
+    async def close_if_idle(self, chan):
+        # A player between getstream and its video URL has not left. Give each
+        # pending session time to arrive even if another viewer leaves meanwhile.
+        now = time.monotonic()
+        deadline = now + cfg.server.idle_close
+        for s in self.sessions.values():
+            if (
+                s.play_by > deadline
+                and _ready_channel(self.channels.get(s.cid)) is chan
+            ):
+                deadline = s.play_by
+        await asyncio.sleep(deadline - now)
+        if chan.out.queues:
+            return
+        ids = {c for c, t in self.channels.items() if _ready_channel(t) is chan}
+        if not ids:  # already closed or reopened
+            return
+        log.warning("closing idle channel %s", min(ids))
+        chan.task.cancel()
+        for c in ids:
+            del self.channels[c]
+        for sid in [k for k, s in self.sessions.items() if s.cid in ids]:
+            del self.sessions[sid]  # the engine's sessions end with their channel
 
 
 async def cannot_open(r, cid, e):

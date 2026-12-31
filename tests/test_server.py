@@ -84,8 +84,8 @@ def test_only_a_channel_nobody_watches_is_closed(monkeypatch):
             )
             s.channels[cid] = asyncio.create_task(asyncio.sleep(0, chans[cid]))
         await asyncio.sleep(0)
-        await s.close_if_idle("a")
-        await s.close_if_idle("b")
+        await s.close_if_idle(chans["a"])
+        await s.close_if_idle(chans["b"])
         await asyncio.sleep(0)
         closed = {c for c, ch in chans.items() if ch.task.cancelled()}
         for ch in chans.values():
@@ -114,8 +114,13 @@ def test_content_ids_of_one_stream_share_a_channel_and_close_with_it(monkeypatch
     async def run():
         s = server.Server()
         a = await s.channel("a")
+        s.schedule_reap(a)
+        first = s.reapers[a.task]
         b = await s.channel("b")
-        await s.close_if_idle("b")
+        assert not s.reapers
+        await asyncio.sleep(0)
+        assert first.cancelled() and not a.task.done()
+        await s.close_if_idle(b)
         await asyncio.sleep(0)
         return a is b, made, set(s.channels), a.task.cancelled()
 
@@ -150,10 +155,12 @@ def api(monkeypatch):
     async def fake_open(cid, *a):
         out = Output()
         outs.append(out)
+        task = asyncio.create_task(asyncio.sleep(60))
+        task.add_done_callback(lambda _: out.close())
         return SimpleNamespace(
             t=SimpleNamespace(infohash=IH),
             out=out,
-            task=asyncio.create_task(asyncio.sleep(60)),
+            task=task,
             record=SimpleNamespace(swarm=None),
         )
 
@@ -170,6 +177,66 @@ def api(monkeypatch):
         return asyncio.run(main())
 
     return run
+
+
+def test_zero_idle_close_allows_redirect_then_closes_after_last_viewer(
+    api, monkeypatch
+):
+    from tsdata import IDR, PAT, PMT
+
+    monkeypatch.setattr(cfg.server, "idle_close", 0.0)
+
+    async def test(port, outs):
+        _, headers, _ = await ask(port, f"/ace/getstream?id={CID}")
+        await asyncio.sleep(0.01)  # let an immediate idle timer run
+        outs[0](PAT + PMT + IDR)
+        reader, writer = await connect(port)
+        path = headers["Location"]
+        writer.write(f"GET {path} HTTP/1.1\r\n\r\n".encode())
+        try:
+            assert (await reader.readline()).startswith(b"HTTP/1.1 200")
+        finally:
+            writer.close()
+            await writer.wait_closed()
+        while not outs[0].closed:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+        assert (await ask(port, path))[0].startswith("HTTP/1.1 404")
+
+    api(test)
+
+
+def test_unused_json_url_expires_with_no_viewers(api, monkeypatch):
+    monkeypatch.setattr(cfg.server, "idle_close", 0.0)
+    monkeypatch.setattr(server, "PLAYBACK_WAIT", 0.05)
+
+    async def test(port, outs):
+        _, _, body = await ask(port, f"/ace/getstream?id={CID}&format=json")
+        path = json.loads(body)["response"]["playback_url"].split(str(port), 1)[1]
+        while not outs[0].closed:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+        assert (await ask(port, path))[0].startswith("HTTP/1.1 404")
+
+    api(test)
+
+
+def test_head_keeps_the_video_url_pending_until_play_or_stop(api, monkeypatch):
+    monkeypatch.setattr(cfg.server, "idle_close", 0.0)
+
+    async def test(port, outs):
+        _, _, body = await ask(port, f"/ace/getstream?id={CID}&format=json")
+        urls = json.loads(body)["response"]
+        path = urls["playback_url"].split(str(port), 1)[1]
+        reader, writer = await connect(port)
+        writer.write(f"HEAD {path} HTTP/1.1\r\n\r\n".encode())
+        assert (await reader.read()).startswith(b"HTTP/1.1 200")
+        writer.close()
+        cmd = urls["command_url"].split(str(port), 1)[1]
+        _, _, stopped = await ask(port, cmd + "?method=stop")
+        assert json.loads(stopped)["response"] == "ok"
+        while not outs[0].closed:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+
+    api(test)
 
 
 def test_getstream_redirects_to_a_session_kept_per_pid(api):
@@ -499,10 +566,11 @@ def test_schedule_reap_resets_idle_timer_per_channel(monkeypatch):
 
     async def run():
         srv = server.Server()
-        srv.schedule_reap(CID)
-        first = srv.reapers[CID]
-        srv.schedule_reap(CID)
-        second = srv.reapers[CID]
+        chan = SimpleNamespace(task=object(), out=Output())
+        srv.schedule_reap(chan)
+        first = srv.reapers[chan.task]
+        srv.schedule_reap(chan)
+        second = srv.reapers[chan.task]
         await asyncio.sleep(0)
         assert first.cancelled() and second is not first
         second.cancel()
