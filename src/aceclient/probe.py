@@ -27,6 +27,7 @@ from .wire import (
     BROADCAST_V2,
     EXTEND,
     HAVE,
+    LOST,
     MYINFO,
     decode_bitfield,
     decode_broadcast,
@@ -129,6 +130,7 @@ class Fetch:
 
     def ask(self, peer, idx):
         self.peer, self.idx, self.started = peer, idx, time.monotonic()
+        self.parts, self.made = {}, None
         peer.ask_piece(idx)
 
     def got_chunk(self, peer, idx, chunk, data, ts=0.0):
@@ -158,6 +160,18 @@ class Fetch:
 class Quiet(Peer):
     """A probe's peer: asks for nothing itself, and leaves a row saying what it
     said once it is gone."""
+
+    def __init__(self, swarm, addr, incoming=False):
+        super().__init__(swarm, addr, incoming)
+        self.announced = set()  # still available by HAVE, excluding BITFIELD alone
+
+    def on_message(self, m):
+        changed = super().on_message(m)
+        if m[0] == HAVE and (idx := decode_have(m)) in self.have:
+            self.announced.add(idx)  # bounded by the peer's have set
+        elif m[0] == LOST and changed:
+            self.announced.intersection_update(self.have)
+        return changed
 
     def request(self, *args, **kwargs):
         pass
@@ -240,16 +254,12 @@ class ProbeSwarm(Swarm):
         ):
             return
         newest = [
-            (h.have["hi"], a)
-            for a, h in self.heard.items()
-            if h.have["n"]
-            and (p := self.connected.get(a)) is not None
-            and p.since is not None
-            and not p.choked
+            (max(p.announced), a)
+            for a, p in self.connected.items()
+            if p.since is not None and not p.choked and p.announced
         ]
         if newest:
             idx, addr = max(newest)
-            f.parts = {}
             f.ask(self.connected[addr], idx)
 
     def dead(self, now):

@@ -163,6 +163,20 @@ def test_keep_zero_sends_nothing(monkeypatch):
     assert s.store == {} and sent == []
 
 
+def test_changing_keep_to_zero_withdraws_stored_pieces_even_when_stalled(monkeypatch):
+    sent = []
+    p = peer(sent)
+    p.up_samples, p.uploaded = [], 0
+    s = uploads(p)
+    s.keep(10, b"x" * 12, 1.0)
+    monkeypatch.setattr(cfg.upload, "keep", 0.0)
+    assert s.bitfield() is None and s.chunk(10, 0) is None
+    s.sample(2.0)
+    s.sample(3.0)
+    assert not s.store
+    assert [kind for _, kind, _ in sent] == [HAVE, LOST]
+
+
 def test_cancelled_throttle_refunds_upload_clock(monkeypatch):
     import asyncio
     import contextlib

@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import struct
 import time
@@ -371,6 +372,32 @@ def test_duplicate_have_and_repeated_extend_and_pex_spam_are_ignored(monkeypatch
     p.on_message(bytes([PEERS]) + PEERS_MSG)
     p.on_message(bytes([PEERS]) + PEERS_MSG)
     assert len(pex) == 1
+
+
+def test_upload_stopped_while_waiting_for_the_rate_limit(monkeypatch):
+    from aceclient.upload import Uploads
+
+    async def run():
+        p = peer()
+        p.writer = SimpleNamespace(transport=SimpleNamespace(is_closing=lambda: False))
+        p.am_choking = False
+        up = p.swarm.upload = Uploads(p.swarm.t, {}, lambda: 1.0)
+        up.keep(10, b"x" * 12, 1.0)
+        p.uploads.append((10, 0))
+        p.upload_ready.set()
+
+        async def throttle(n):
+            monkeypatch.setattr(peer_mod.cfg.upload, "keep", 0.0)
+
+        up.throttle = throttle
+        task = asyncio.create_task(p.uploader())
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert not p.uploads and not p.sent and not up.uploaded
+
+    asyncio.run(run())
 
 
 def test_recent_rate_drops_to_zero_when_silent_or_choked():

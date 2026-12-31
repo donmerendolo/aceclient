@@ -8,6 +8,8 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 - Al abrir un canal, si se agotan los 3 segundos de espera, se aprovecha el vídeo ya recibido para ajustar el colchón inicial al ritmo real del canal.
 - Un reproductor que se incorpora a un canal con mucho vídeo acumulado ya no recibe un 503 si los primeros 16 MiB tienen paquetes MPEG-TS pero aún no aparece un fotograma clave.
+- Al cambiar `upload.keep` a 0 con un canal abierto, se dejan de ofrecer y servir las piezas que ya había en memoria.
+- Las sondas de `[collect]` dejan de pedir las piezas que un peer ha retirado y, al reintentar, guardan la hora de la pieza que recibieron en ese intento.
 
 ## [0.8.0] - 2026-12-23
 

@@ -355,6 +355,8 @@ class Peer:
                     await self.swarm.upload.throttle(len(data))
                     if self.am_choking or self.writer.transport.is_closing():
                         break
+                    if not self.swarm.upload.serving:  # changed while throttled
+                        continue
                     self.send(PIECE, struct.pack(">QdH", idx, ts, chunk) + data)
                     self.uploaded += len(data)
                     self.swarm.upload.uploaded += len(data)

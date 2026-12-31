@@ -57,9 +57,13 @@ class Uploads:
         self.shrunk_at = -1e9  # last auto shrink: ignore older stale latency samples
         self.throttled_at = -1e9  # last time upload.max_rate actively delayed a chunk
 
+    @property
+    def serving(self):
+        return cfg.upload.enabled and cfg.upload.keep > 0
+
     def sample(self, now):
         """Once a second: the upload rate, and the store if uploading was turned off."""
-        if self.store and not cfg.upload.enabled:
+        if self.store and not self.serving:
             self.drop()
         self.rates.append((now, self.uploaded))
         up = rate(self.rates)
@@ -112,7 +116,7 @@ class Uploads:
 
     def bitfield(self):
         """BITFIELD payload for the pieces we hold, or None."""
-        if not self.store:
+        if not self.store or not self.serving:
             return None
         last = max(self.store)
         # cap the span to MAX_BITFIELD: a huge gap in piece numbers would
@@ -127,7 +131,7 @@ class Uploads:
     def chunk(self, idx, chunk):
         """(source time, data) of a chunk we can serve, or None."""
         found = self.store.get(idx)
-        if found is None or not 0 <= chunk < self.t.n_chunks:
+        if found is None or not self.serving or not 0 <= chunk < self.t.n_chunks:
             return None
         ts, piece = found
         return ts, piece[chunk * self.t.chunk_len : (chunk + 1) * self.t.chunk_len]

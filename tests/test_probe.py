@@ -72,7 +72,7 @@ def test_a_probe_is_a_channel_that_asks_for_one_piece_and_stops_there(monkeypatc
     a.request(5)  # a probe's peers ask for nothing themselves
     for p, have in ((a, 7), (b, 9), (c, 30)):
         sw.connected[p.addr] = p
-        sw.on_wire(p.addr, "in", struct.pack(">BQ", 4, have))
+        p.on_message(struct.pack(">BQ", 4, have))
     a.since = b.since = time.monotonic()  # c is still connecting
     sw.schedule()
     assert asked == []  # choked peers are not asked
@@ -86,7 +86,7 @@ def test_a_probe_is_a_channel_that_asks_for_one_piece_and_stops_there(monkeypatc
     d = sw.peers.new_peer(("d", 1), False)
     d.since, d.choked = time.monotonic(), False
     sw.connected[d.addr] = d
-    sw.on_wire(d.addr, "in", struct.pack(">BQ", 4, 12))
+    d.on_message(struct.pack(">BQ", 4, 12))
     sw.schedule()
     assert asked[-1] == (d, 12)
     # the verdict is the channel's own: the one a viewer would get
@@ -94,6 +94,34 @@ def test_a_probe_is_a_channel_that_asks_for_one_piece_and_stops_there(monkeypatc
     assert sw.dead(now).startswith("no video within")
     sw.fetch.result = ("whole", True)
     assert sw.dead(now) == "got its piece"
+
+
+def test_probe_retries_only_pieces_still_announced_by_have():
+    sw = probe.ProbeSwarm(fake.transport())
+    a, b = (sw.peers.new_peer((x, 1), False) for x in "ab")
+    for p, idx in ((a, 8), (b, 9)):
+        sw.connected[p.addr] = p
+        p.since, p.choked, p.send = time.monotonic(), False, lambda *args: None
+        p.on_message(struct.pack(">BQ", probe.HAVE, idx))
+    b.on_message(struct.pack(">BQIB", probe.BITFIELD, 10, 1, 0x80))
+    sw.schedule()
+    assert sw.fetch.peer is b and sw.fetch.idx == 9
+    b.on_message(struct.pack(">BQ", 0x0A, 9))  # LOST
+    sw.schedule()
+    assert sw.fetch.peer is a and sw.fetch.idx == 8
+    assert sw.heard[b.addr].have["hi"] == 9  # still in the historical record
+
+
+def test_probe_does_not_mix_stamps_or_chunks_between_attempts():
+    f = probe.Fetch(fake.transport())
+    p = SimpleNamespace(got_bytes=0, ask_piece=lambda i: None, forget=lambda i: None)
+    f.ask(p, 9)
+    f.got_chunk(p, 9, 0, b"aaaa", 1000.0)
+    f.ask(p, 10)
+    assert f.bytes() == 0 and f.made is None
+    for c in range(3):
+        f.got_chunk(p, 10, c, b"bbbb", 2000.0)
+    assert f.result == ("whole", True) and f.made == 2000.0
 
 
 def test_huge_bitfield_in_probe_is_ignored_fast():
