@@ -43,6 +43,14 @@ def test_without_a_keyframe_starts_at_the_first_packet(monkeypatch):
     assert got == PAT + PMT + P_SLICE * 3
 
 
+def test_keyframe_search_at_byte_limit_still_uses_ts_sync(monkeypatch):
+    monkeypatch.setattr(channel, "MAX_START_BYTES", 3 * len(PAT))
+    packets = PAT + PMT + P_SLICE * 2
+    assert first_send([b"junk" + packets]) == packets
+    with pytest.raises(ValueError, match="no MPEG-TS sync"):
+        first_send([b"x" * (channel.MAX_START_BYTES * 2)])
+
+
 def test_a_viewer_is_kept_until_it_is_viewer_backlog_behind(monkeypatch):
     """However long it reads nothing (paused, or playing what it holds); and
     then it is cut even while blocked, as one that vanished would be forever."""

@@ -4,6 +4,11 @@ Los cambios de cada versión que se notan al usar aceclient. Una sección con ve
 
 ## [Unreleased]
 
+### Corregido
+
+- Al abrir un canal, si se agotan los 3 segundos de espera, se aprovecha el vídeo ya recibido para ajustar el colchón inicial al ritmo real del canal.
+- Un reproductor que se incorpora a un canal con mucho vídeo acumulado ya no recibe un 503 si los primeros 16 MiB tienen paquetes MPEG-TS pero aún no aparece un fotograma clave.
+
 ## [0.8.0] - 2026-12-23
 
 ### Añadido

@@ -593,23 +593,19 @@ class Swarm:
             st.probe = b = None
         oldest = min(min(p.have) for p in peers)
 
-        if st.started_at is not None and now - st.started_at >= PACE_WAIT:
-            info_a = st.dts_info.get(a)
-            info_b = st.dts_info.get(b) if b is not None else None
-            rate = (
-                info_a[0]
-                if _valid_video(info_a)
-                else info_b[0]
-                if _valid_video(info_b)
-                else None
-            )
-            self._finish_start(rate)
-            return
-
+        # At the deadline stop waiting for a second measurement. Still place
+        # the start with whatever video came in before this scheduler pass.
+        expired = st.started_at is not None and now - st.started_at >= PACE_WAIT
         a_done = a in self.pieces.done
         b_done = b is not None and b in self.pieces.done
 
-        if b is not None and not b_done:
+        if expired and b is not None and not b_done:
+            # A peer may take only one request. Free it for the actual start.
+            for p in peers:
+                if b in p.pending:
+                    p.forget(b, cancel=True)
+            st.probe = b = None
+        elif b is not None and not b_done:
             # if the chosen probe isn't on any unchoked peer, switch to one that is
             unchoked = [p for p in peers if not p.choked]
             if unchoked and not any(b in p.have for p in unchoked):
@@ -622,7 +618,7 @@ class Swarm:
                 )
                 st.probe = b = cand if cand is not None and cand > a else None
 
-        if b_done and not a_done:
+        if not expired and b_done and not a_done:
             info_b = st.dts_info.get(b)
             if not _valid_video(info_b):
                 # only step probe back when the piece did contain video frames
@@ -663,7 +659,7 @@ class Swarm:
                     st.hops += 1
             return
 
-        if not a_done or (b is not None and not b_done):
+        if not expired and (not a_done or (b is not None and not b_done)):
             return
 
         info_a = st.dts_info.get(a)
@@ -736,8 +732,11 @@ class Swarm:
             est_buf,
         )
         self._move_start(new_next)
-        self.pace.set_dts(rate)
         st.hops += 1
+        if expired:
+            self._finish_start(rate)
+            return
+        self.pace.set_dts(rate)
         if new_next in self.pieces.done:
             self._place_start(peers, newest, now)
 

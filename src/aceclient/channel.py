@@ -230,12 +230,13 @@ class Output:
                 data = b""
             if (start := finder.feed(data)) is not None:
                 return bytes(finder.buf[start:])
-            if time.monotonic() >= deadline:
+            full = len(finder.buf) > MAX_START_BYTES
+            if full or time.monotonic() >= deadline:
                 if (start := finder.first_sync()) is not None:
                     return bytes(finder.buf[start:])
+                if full:
+                    raise ValueError("no MPEG-TS sync in stream")
                 deadline = None  # no TS sync yet either: keep reading
-            if len(finder.buf) > MAX_START_BYTES:
-                raise ValueError("no MPEG-TS sync in stream")
 
     async def consume(self, send):
         q = asyncio.Queue()

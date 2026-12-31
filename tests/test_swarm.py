@@ -803,6 +803,30 @@ def test_startup_calibration_waits_for_a_peer_that_can_send(monkeypatch):
     assert s.phase is Phase.PLAYING and s.start_piece == 1049
 
 
+@pytest.mark.parametrize("arrived", ["start", "probe", "both"])
+def test_pace_timeout_places_the_start_with_the_video_already_here(
+    monkeypatch, arrived
+):
+    tick = ticking(monkeypatch)
+    s, p, out = _calibrating_swarm(2.0, range(1000, 1100))
+    s.schedule()
+    a, b = s.pieces.next, s.startup.probe
+    if arrived != "probe":
+        p.forget(a)
+        _deliver(s, a, _video_piece(a * 0.6, 0.6))
+    if arrived == "start":
+        s.schedule()  # still waiting for the probe
+    tick(swarm.PACE_WAIT)
+    if arrived != "start":
+        p.forget(b)
+        _deliver(s, b, _video_piece(b * 0.6, 0.6))
+    s.schedule()
+    assert not out and s.start_piece == 1049 and 1049 in p.pending
+    _deliver(s, 1049, _video_piece(1049 * 0.6, 0.6))
+    s.schedule()
+    assert out and s.phase is Phase.PLAYING
+
+
 def test_the_start_moves_back_when_the_first_video_comes_after_pace_wait(monkeypatch):
     tick = ticking(monkeypatch)
     s, _, out = _calibrating_swarm(2.0, range(1000, 1100))
